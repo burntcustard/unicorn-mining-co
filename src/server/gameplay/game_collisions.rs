@@ -481,10 +481,36 @@ pub struct ColliderMaterial {
     pub gate_panel: Option<GatePanelMotion>,
 }
 
+pub(crate) fn apply_contact_material<T>(
+    context: &mut ContactContext<'_, T>,
+    [a, b]: [ColliderMaterial; 2],
+    surface_speed: f64,
+    point: Vector,
+    normal: Vector,
+    speed_threshold: f64,
+) -> f64 {
+    let va = context.body_a.linear_velocity_from_world_point(point);
+    let vb = context.body_b.linear_velocity_from_world_point(point);
+    let impact = surface_speed - (vb - va).dot(normal);
+    context.contact.surface_speed = surface_speed;
+    context.contact.friction = (a.friction * b.friction).sqrt();
+    context.contact.restitution = if impact >= speed_threshold {
+        ((a.bounciness + b.bounciness) / 2.0).max(0.0)
+    } else {
+        0.0
+    };
+    impact
+}
+
 pub trait GameplayCollider: Copy {
     fn owner(self) -> i64;
     fn material(self) -> ColliderMaterial;
     fn can_contact(self, other: Self) -> bool;
+
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    fn part(self) -> Option<super::collision_world::ColliderPart> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -541,7 +567,7 @@ impl<T: GameplayCollider> ContactListener<T> for GameplayContacts<T> {
             && second.user_data.can_contact(first.user_data)
     }
 
-    fn pre_solve(&mut self, context: ContactContext<'_, T>) {
+    fn pre_solve(&mut self, mut context: ContactContext<'_, T>) {
         let manifold = context.world_manifold();
         if manifold.point_count == 0 {
             return;
@@ -567,16 +593,14 @@ impl<T: GameplayCollider> ContactListener<T> for GameplayContacts<T> {
                         * (rotation.cos * normal.x + rotation.sin * normal.y);
                 }
             }
-            let va = context.body_a.linear_velocity_from_world_point(point);
-            let vb = context.body_b.linear_velocity_from_world_point(point);
-            impact = surface_speed - (vb - va).dot(normal);
-            context.contact.surface_speed = surface_speed;
-            context.contact.friction = (a.friction * b.friction).sqrt();
-            context.contact.restitution = if impact >= self.contact_speed_threshold {
-                ((a.bounciness + b.bounciness) / 2.0).max(0.0)
-            } else {
-                0.0
-            };
+            impact = apply_contact_material(
+                &mut context,
+                [a, b],
+                surface_speed,
+                point,
+                normal,
+                self.contact_speed_threshold,
+            );
         }
         let depth = manifold.separations[..manifold.point_count]
             .iter()

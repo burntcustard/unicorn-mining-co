@@ -37,6 +37,8 @@ enum SavedKind {
     Projectile,
     Portal(PortalState),
     Asteroid {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<(i64, Vector)>,
         contents: Vec<i32>,
         max_health: f64,
         segments: Option<Vec<AsteroidSegment>>,
@@ -138,6 +140,8 @@ impl SavedModel {
                     None
                 };
                 SavedKind::Asteroid {
+                    source: (asteroid.source_id != object.id)
+                        .then_some((asteroid.source_id, asteroid.source_offset)),
                     contents: asteroid.contents.clone(),
                     max_health: asteroid.max_health,
                     segments,
@@ -202,6 +206,7 @@ impl SavedModel {
                 EntityKind::Portal(Box::new(Portal::restore_state(object, state, catalog)))
             }
             SavedKind::Asteroid {
+                source,
                 contents,
                 max_health,
                 segments,
@@ -236,6 +241,10 @@ impl SavedModel {
                     catalog,
                     outlines,
                 );
+                if let Some((id, offset)) = source {
+                    asteroid.source_id = id;
+                    asteroid.source_offset = offset;
+                }
                 object.mass = asteroid.object.mass;
                 object.angular_drag = asteroid.object.angular_drag;
                 asteroid.object = object;
@@ -571,6 +580,8 @@ mod tests {
         };
         assert!(restored.deferred_extent().is_some());
 
+        restored.source_id = 11;
+        restored.source_offset = Vector::new(12.0, 5.5);
         let health = restored.segments().expect("generated segments")[0].health;
         assert_eq!(restored.damage_segment(Some(0), health / 2.0), health / 2.0);
         let EntityKind::Asteroid(restored) = round_trip(EntityKind::Asteroid(restored), &catalog)?
@@ -578,6 +589,8 @@ mod tests {
             panic!("restored asteroid")
         };
         assert!(restored.damaged());
+        assert_eq!(restored.source_id, 11);
+        assert_eq!(restored.source_offset, Vector::new(12.0, 5.5));
         assert_eq!(
             restored.segments().expect("captured segments")[0].health,
             health / 2.0
@@ -620,6 +633,7 @@ mod tests {
             let saved = SavedModel {
                 object,
                 model: SavedKind::Asteroid {
+                    source: None,
                     contents: vec![1, 2],
                     max_health: health,
                     segments: None,

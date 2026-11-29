@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::objects::craft::CargoObject;
+use crate::objects::ship::Ship;
 use crate::protocol::{Input, SimulationEvent, StationDescription};
 use crate::simulation::game_object::GameObject;
 use crate::specs::Catalog;
@@ -52,8 +54,7 @@ pub struct State {
 
 pub struct CollectorShip {
     pub motion: ShipMotion,
-    pub dead: bool,
-    pub docked: bool,
+    pub docked_to: Option<i64>,
     pub stranded: bool,
     pub launching: bool,
     pub cargo_contents: Vec<i64>,
@@ -62,12 +63,73 @@ pub struct CollectorShip {
     pub modules: usize,
 }
 
+impl CollectorShip {
+    pub fn observe(ship: &Ship, catalog: &Catalog) -> Self {
+        let (hull_segments, modules) = Self::equipment(ship);
+        Self {
+            motion: ShipMotion::from_ship(ship, catalog, ship.craft.object.radius),
+            docked_to: ship.craft.docked_to,
+            stranded: ship.stranded()
+                || (ship.thruster_power == 0.0
+                    && ship.stored_power == 0.0
+                    && ship.power_rates().generation == 0.0),
+            launching: ship.craft.launching > 0.0,
+            cargo_contents: ship
+                .craft
+                .cargo_contents
+                .iter()
+                .map(CargoObject::id)
+                .collect(),
+            cargo_space: ship.cargo_space,
+            hull_segments,
+            modules,
+        }
+    }
+
+    pub fn equipment(ship: &Ship) -> (usize, usize) {
+        let hulls = ship
+            .craft
+            .hulls
+            .iter()
+            .filter(|hull| hull.present && hull.health >= 1.0)
+            .count();
+        let modules = ship
+            .craft
+            .mounts
+            .iter()
+            .filter(|mount| mount.module.is_some() && mount.health >= 1.0)
+            .count();
+        (hulls, modules)
+    }
+}
+
 pub trait CollectorEnvironment {
-    fn ship(&self, id: i64) -> Option<CollectorShip>;
+    fn ship(&self, id: i64) -> Option<&Ship>;
     /// Resolve an item in the live or sleeping world.
     fn item(&self, id: i64) -> Option<&GameObject>;
     fn live_items(&self) -> impl Iterator<Item = &GameObject>;
     fn return_station(&self, home: Vector) -> Option<DockingStation<'_>>;
+    fn pickup_approach(
+        &self,
+        ship: ShipMotion,
+        home: Vector,
+        mut movement: Movement,
+        mut next_positions: Vec<Vector>,
+    ) -> Movement {
+        if next_positions.is_empty() {
+            let elapsed = (ship.position.distance(movement.position) + ship.model_radius)
+                / ship.maximum_speed.max(1.0);
+            next_positions = return_waypoints(
+                ship,
+                home,
+                self.return_station(home),
+                elapsed,
+                Some(movement.position),
+            );
+        }
+        movement.next_positions = next_positions;
+        movement
+    }
     fn return_movement(
         &mut self,
         ship: i64,
@@ -123,8 +185,8 @@ impl Controller {
             environment.remove(self.ship_id, self.observer_id);
             return false;
         };
-        if ship.dead || ship.docked {
-            if ship.docked && !ship.dead {
+        if ship.craft.object.dead || ship.craft.docked_to.is_some() {
+            if !ship.craft.object.dead {
                 environment.sell_cargo(self.ship_id, &mut self.state.credits);
             }
             environment.remove(self.ship_id, self.observer_id);
@@ -132,6 +194,7 @@ impl Controller {
         }
         if now + 1e-9 >= self.state.think_after {
             self.state.think_after = now + catalog.npc_movement.decision_interval;
+            let ship = CollectorShip::observe(ship, catalog);
             self.input = self.input_for(now, catalog, &ship, environment);
             environment.set_state(self.ship_id, self.state.activity);
         }
@@ -261,7 +324,7 @@ impl Controller {
             }
             return Input::default();
         };
-        let mut next_positions: Vec<_> = self
+        let next_positions: Vec<_> = self
             .state
             .items
             .iter()
@@ -269,29 +332,13 @@ impl Controller {
             .filter_map(|position| environment.item(position.id).filter(|item| eligible(item)))
             .map(|item| item.position)
             .collect();
-        if next_positions.is_empty() {
-            let elapsed = (ship.motion.position.distance(item.position) + ship.motion.model_radius)
-                / ship.motion.maximum_speed.max(1.0);
-            next_positions = return_waypoints(
-                ship.motion,
-                self.state.home.position,
-                environment.return_station(self.state.home.position),
-                elapsed,
-                Some(item.position),
-            );
-        }
-        self.steer(
-            Movement {
-                position: item.position,
-                velocity,
-                ignore_id: item.id,
-                collect: true,
-                next_positions,
-                ..Movement::default()
-            },
-            rules.operating_radius,
-            environment,
-        )
+        let movement = environment.pickup_approach(
+            ship.motion,
+            self.state.home.position,
+            Movement::pickup(item.id, item.position, velocity),
+            next_positions,
+        );
+        self.steer(movement, rules.operating_radius, environment)
     }
 
     fn finish(&mut self, id: i64) {

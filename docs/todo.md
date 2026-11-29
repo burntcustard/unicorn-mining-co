@@ -166,6 +166,7 @@
 [ ] Redo path-outline.ts with different colors and stuff
 [ ] Make stars consistent with world location
 [ ] Module upgrades like autogun interval 150-160
+[ ] Module/gun that sets up traps like laser-wire or mines
 
 ## Js13kGames
 

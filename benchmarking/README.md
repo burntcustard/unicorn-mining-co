@@ -1,8 +1,9 @@
 # Benchmarks
 
 Run one suite at a time. The NPC collection command builds and starts its own
-services; other suites require `npm run build` first. Local benchmarks use the
-normal frontend and Rust server on ports 3000/3001. Captures are saved in
+services. NPC mining runs an in-memory Rust session. Other suites require
+`npm run build` first. Networked local benchmarks use the normal frontend and
+Rust server on ports 3000/3001. Captures are saved in
 `benchmarking/_local/`, including partial results when a run fails.
 
 | Suite                | Command                                       |
@@ -10,6 +11,7 @@ normal frontend and Rust server on ports 3000/3001. Captures are saved in
 | Rendering            | `npm run benchmark -- --browser chrome`       |
 | Mustang movement     | `npm run benchmark:movement`                  |
 | NPC collection       | `npm run benchmark:npc:collection -- --watch` |
+| NPC mining           | `npm run benchmark:npc:mining`                |
 | NPC                  | `npm run benchmark:npc -- --scenario all`     |
 | Server CPU, local    | `npm run benchmark:server:local -- --cores 2` |
 | Server CPU, live     | `npm run benchmark:server:live`               |
@@ -25,12 +27,12 @@ One visible browser runs at the monitor's native resolution and pixel density.
 Choose `--browser chrome` (default) or `--browser firefox`. A short idle calibration
 measures refresh cadence automatically; frame statistics use that measured period.
 
-| Scenario | Workload                                                          |
-| -------- | ----------------------------------------------------------------- |
-| `live`   | Networked flight with the search light active                     |
-| `large`  | Large asteroids, weapons and fractures                            |
-| `combat` | Turning and firing among asteroids                                |
-| `flight` | Flight and firing through an asteroid corridor                    |
+| Scenario | Workload                                                       |
+| -------- | -------------------------------------------------------------- |
+| `live`   | Networked flight with the search light active                  |
+| `large`  | Large asteroids, weapons and fractures                         |
+| `combat` | Turning and firing among asteroids                             |
+| `flight` | Flight and firing through an asteroid corridor                 |
 | `pirate` | Courser, Mustang, Arrow, and Excel-8 fighting around asteroids |
 
 The default runs all five. Select one with `--scenario pirate`, or pass a
@@ -124,6 +126,98 @@ Restart the normal watcher without the benchmark environment to return
 to your usual world.
 
 ## NPC
+
+### Miner trips
+
+Run one continuous five-trip shift, optionally opening the game client to follow the miner at gameplay speed.
+
+```sh
+npm run benchmark:npc:mining -- --watch
+npm run benchmark:npc:mining -- --output benchmarking/_local/mining.jsonl
+npm run benchmark:npc:mining -- --capture benchmarking/_local/miner-flight
+npm run benchmark:npc:mining -- --capture benchmarking/_local/miner-video --video
+npm run benchmark:npc:mining -- --watch --speed 2
+```
+
+For a frame-by-frame review, give `--capture` a new directory and open its
+`index.html` after finishing or stopping the shift. The client takes a screenshot
+each gameplay second and whenever activity changes, the miner releases or
+collects an item, the ship hits loose cargo or takes damage, or the review
+tracks a projectile during a return.
+Each image has a matching record in `frames.jsonl` with the authoritative tick,
+activity, target, approach point, planned and actual inputs, velocity, cargo value,
+released and collected item IDs, nearby ships, and collision events. The
+record groups released ore by its original asteroid and shows any known
+seams still holding up collection. It also tracks the assigned pirate's
+position, activity, and line of sight, including beyond the camera's view. The
+`nearbyOre` entries record the position, velocity, source, and sale value of
+each nearby piece the miner has released. The `workPlan` entry records the
+remembered surveys, the current prospect, and the planned pickup order. The
+record includes drill hits at the picture tick and drill damage by asteroid
+since the previous picture, with the last strike's position and segment. The
+review marks the installed horn's tip and records survey coverage for the
+target and nearby rocks, including rocks lit while the miner was aiming
+elsewhere. For a close pickup, the review shows the aimed hatch, entry offset,
+contact speed and the installed sensor reached by the collision forecast.
+The telemetry includes both hatches' opening progress, collision geometry, and
+the control phases the pilot has checked for the pickup.
+The forecast also checks for collisions while the ship coasts after a catch.
+The contact record identifies the hull segment or module that touched the
+item. During retreat, it shows incoming projectiles and any alternate
+controls that cleared the projected shot.
+The gallery also shows the pilot's route waypoint and marks detours and blocked routes.
+The capture renders the miner and nearby bodies at their positions and rotations on that tick.
+The live viewer uses paced server frames, with screenshots rendered in a
+separate browser process. `--capture` plays at up to twice gameplay speed,
+and `--watch` defaults to gameplay speed. Use `--speed` to choose a multiplier
+from `0.25` to `4`. The benchmark clock shows the gameplay time to look up in
+the recording.
+With GStreamer and its JPEG, VP8, and WebM plugins installed, `--video`
+also encodes the captured frames into `flight.webm`. The video plays the
+samples at 12 frames per second. The optional `flight.vtt` subtitle track
+shows the exact gameplay time, tick, and AI activity for each frame.
+Use `--samples-per-second N` for more detail, for example to inspect a short
+run around a specific pickup or docking approach. Search light changes also
+get a frame at the tick when they occur.
+
+The stock Mustang launches from its home station and searches for ore with its
+search light in the normal procedural field. On the way out it can detour for
+reachable loose ore from an earlier trip. When a deposit has more ore than the
+hold can take, the miner chooses individual seams it has seen and remembers the
+remaining ore for later trips. The miner returns to its home station as soon as
+the hold fills or a pirate demands its cargo in chat. Pirate encounters use the
+game's cargo-value threshold and cooldown. With space left in the hold, the
+miner can finish verified catches for up to two gameplay seconds after the
+demand. The benchmark checks the departure timing and that the miner sells its
+cargo. The ship, asteroid field, wallet and station stock carry over between
+trips.
+
+The report includes per-trip and total gameplay time, items collected and sold,
+sale proceeds, completed repair transactions (`repairCount`), credits spent on
+repairs (`repairCost`), refuel charges, and net credits. Each trip records when
+the cargo passes the pirate's threshold, when the encounter cooldown permits
+dispatch, when the pirate sends its chat demand, and when the hold fills and the
+miner starts returning. `pickupGraceTicks` measures the time spent finishing
+verified catches after a demand. Pickup time and rapid
+reversals of ship rotation are reported for the whole shift. `asteroidCollisionDamage`
+sums the damage the miner took in contacts with asteroids. `clearingPickupContacts`
+counts contact events with the targeted item above impact 10 while clearing rock.
+`earlyBatchPickups` counts catches while the miner is still cutting the selected
+batch. `partialBatchPickups` counts catches after the miner finishes that batch
+with other known ore still inside the source asteroid.
+The shift passes the earnings and service targets when it exceeds 100 net
+unicredits per gameplay minute and costs zero unicredits in repairs.
+Net earnings subtract repair and refuel charges from sale proceeds. The benchmark
+also checks that the miner turns on the search light only while scanning or
+drilling ore and keeps its previous light state while clearing rock. The
+command exits unsuccessfully on a missed target. The benchmark uses the regular
+server's `WORLD_SEED` setting and defaults to seed 25. `--seed N` overrides the
+setting. The default timeout is 3,600 gameplay seconds. Use `--seconds N` to
+change it and `--trace` for five-second samples.
+`--stop-on-repair` ends a trial at its first charged repair and still
+saves a report and any requested video.
+
+### Collection trips
 
 Run the complete collection comparison with one command:
 

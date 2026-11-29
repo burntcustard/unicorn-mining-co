@@ -9,7 +9,7 @@ use crate::gameplay::collision_world::{
     PreparedCollisionBody,
 };
 use crate::gameplay::game_collisions::{ColliderGeometry, GameplayContact};
-use crate::objects::craft::{CargoObject, Craft};
+use crate::objects::craft::{CargoObject, Craft, apply_drill_grip};
 use crate::objects::craft_damage::{CraftDamage, CraftSpawn};
 use crate::objects::item::Item;
 use crate::objects::modules::WeaponTarget;
@@ -179,9 +179,11 @@ impl Effects {
                 Change::Remove(id) => {
                     world.destroy_entity(id);
                 }
-                Change::Asteroid(id, fragment) => {
-                    let asteroid =
+                Change::Asteroid(id, source, offset, fragment) => {
+                    let mut asteroid =
                         Asteroid::from_fragment(id, fragment, &world.catalog, &mut world.outlines);
+                    asteroid.source_id = source;
+                    asteroid.source_offset = offset;
                     world.add_entity(EntityKind::Asteroid(Box::new(asteroid)), false);
                 }
                 Change::Mined(id, item) => {
@@ -828,9 +830,7 @@ impl RunningWorld {
             return;
         };
         let spec = &module.spec;
-        if part.activation_progress <= spec.activation_threshold
-            || target_entity.model.object().dead
-        {
+        if !part.drill_ready(spec) || target_entity.model.object().dead {
             return;
         }
         let steps = dt * spec.damage_steps_per_second;
@@ -851,11 +851,7 @@ impl RunningWorld {
             if asteroid.damage_segment(segment, damage) <= 0.0 {
                 return;
             }
-            let ship_object = &mut ship.craft.object;
-            let pull = (asteroid.object.position - ship_object.position).normalized();
-            let factor = 1.0 - spec.grip_decay.powf(steps);
-            ship_object.velocity += (asteroid.object.velocity - ship_object.velocity) * factor
-                + pull * (factor / spec.grip_scale);
+            apply_drill_grip(&mut ship.craft.object, &asteroid.object, spec, dt);
             resource = asteroid.object.resource;
             fracture = asteroid.fracture_after_damage(segment, catalog);
         } else {
@@ -872,6 +868,8 @@ impl RunningWorld {
         part.biting = true;
         events.push(SimulationEvent::DrillDamage {
             target_id: target.owner,
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            asteroid_segment: asteroid_index(target),
             by: player_number,
             damage,
             color,
@@ -918,7 +916,7 @@ fn own_contact(id: i64, contact: &Contact) -> (ObjectCollider, ObjectCollider) {
 
 enum Change {
     Remove(i64),
-    Asteroid(i64, AsteroidFragment),
+    Asteroid(i64, i64, Vector, AsteroidFragment),
     Mined(i64, MinedItem),
 }
 
@@ -940,31 +938,50 @@ impl Effects {
         let mut ids = self.ids.get();
         let mut changes = self.changes.borrow_mut();
         changes.push(Change::Remove(id));
+        // Fracture recenters each child but preserves its local axes.
+        let fragment_change = |id, part: AsteroidFragment| {
+            let offset = super::geometry::rotate_point(
+                part.motion.position - asteroid.object.position,
+                -asteroid.object.rotation,
+            );
+            Change::Asteroid(
+                id,
+                asteroid.source_id,
+                asteroid.source_offset + offset,
+                part,
+            )
+        };
         match fracture {
             FractureEffect::Split(children) => {
                 let child_ids = children
                     .into_iter()
                     .map(|child| {
                         let id = ids.entity();
-                        changes.push(Change::Asteroid(id, child));
+                        changes.push(fragment_change(id, child));
                         id
                     })
                     .collect();
                 events.push(SimulationEvent::AsteroidSplit {
                     asteroid_id: id,
+                    by,
                     child_ids,
                 });
             }
             FractureEffect::Destroyed { drops, debris } => {
-                changes.extend(
-                    drops
-                        .into_iter()
-                        .map(|item| Change::Mined(ids.entity(), item)),
-                );
+                for item in drops {
+                    let item_id = ids.entity();
+                    changes.push(Change::Mined(item_id, item));
+                    events.push(SimulationEvent::ItemMined {
+                        asteroid_id: id,
+                        source_id: asteroid.source_id,
+                        item_id,
+                        by,
+                    });
+                }
                 changes.extend(
                     debris
                         .into_iter()
-                        .map(|part| Change::Asteroid(ids.entity(), part)),
+                        .map(|part| fragment_change(ids.entity(), part)),
                 );
                 events.push(SimulationEvent::AsteroidDestroyed {
                     asteroid_id: id,

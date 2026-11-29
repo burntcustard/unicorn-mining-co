@@ -172,36 +172,46 @@ pub fn clear_segment<'a>(
 }
 
 pub(super) fn point_segment_distance_squared(point: Vector, from: Vector, to: Vector) -> f64 {
+    point.distance_squared(closest_point_on_segment(point, from, to))
+}
+
+pub(super) fn closest_point_on_segment(point: Vector, from: Vector, to: Vector) -> Vector {
     let direction = to - from;
     let length = direction.length_squared();
     if length == 0.0 {
-        return point.distance_squared(from);
+        return from;
     }
     let along = ((point - from).dot(direction) / length).clamp(0.0, 1.0);
-    point.distance_squared(from.add_scaled(direction, along))
+    from.add_scaled(direction, along)
 }
 
-fn crosses_ray(point: Vector, from: Vector, to: Vector) -> bool {
+pub(super) fn crosses_ray(point: Vector, from: Vector, to: Vector) -> bool {
     (from.y > point.y) != (to.y > point.y)
         && point.x < (to.x - from.x) * (point.y - from.y) / (to.y - from.y) + from.x
 }
 
-fn segments_intersect(a: Vector, b: Vector, c: Vector, d: Vector, tolerance: f64) -> bool {
+pub(super) fn segment_crossing(
+    a: Vector,
+    b: Vector,
+    c: Vector,
+    d: Vector,
+    tolerance: f64,
+) -> Option<f64> {
     let (ab, cd) = (b - a, d - c);
     let denominator = ab.cross(cd);
     if denominator.abs() <= tolerance {
-        return false;
+        return None;
     }
     let offset = c - a;
     let (u, v) = (
         offset.cross(cd) / denominator,
         offset.cross(ab) / denominator,
     );
-    (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)
+    ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some(u)
 }
 
-fn segment_distance_squared(a: Vector, b: Vector, c: Vector, d: Vector) -> f64 {
-    if segments_intersect(a, b, c, d, 0.0) {
+pub(super) fn segment_distance_squared(a: Vector, b: Vector, c: Vector, d: Vector) -> f64 {
+    if segment_crossing(a, b, c, d, 0.0).is_some() {
         return 0.0;
     }
     point_segment_distance_squared(a, c, d)
@@ -266,6 +276,10 @@ impl ObstacleGeometry {
 
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    pub(super) fn points(&self) -> &[Vector] {
+        &self.points
     }
 
     pub fn distance(&self, point: Vector) -> f64 {
@@ -525,13 +539,23 @@ pub fn can_see<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
     if distance > SIGHT_RANGE * SIGHT_RANGE {
         return false;
     }
+    clear_sight(origin.position, target.position, target.id, entities)
+}
+
+pub(super) fn clear_sight<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
+    from: Vector,
+    to: Vector,
+    target_id: i64,
+    entities: impl IntoIterator<Item = &'a E>,
+) -> bool {
     for entity in entities {
         let object = entity.object();
         let station = object.kind == "station";
-        if object.dead
+        if object.id == target_id
+            || object.dead
             || object.buried
             || !station && object.kind != "asteroid" && object.kind != "jumpGate"
-            || point_segment_distance_squared(object.position, origin.position, target.position)
+            || point_segment_distance_squared(object.position, from, to)
                 > object.radius * object.radius
         {
             continue;
@@ -542,7 +566,7 @@ pub fn can_see<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
                 !collider.pickup_point
                     && (collider.physical
                         || station && matches!(collider.user_data.part, ColliderPart::Hull(_)))
-                    && blocks_sight(origin.position, target.position, collider)
+                    && blocks_sight(from, to, collider)
             });
         });
         if blocked {
@@ -566,7 +590,7 @@ fn blocks_sight(from: Vector, to: Vector, collider: &ColliderGeometry<'_, Object
         let [next_x, next_y] = outline[(index + 1) % outline.len()];
         let start = Vector::new(x, y);
         let end = Vector::new(next_x, next_y);
-        if segments_intersect(from, to, start, end, 1e-9) {
+        if segment_crossing(from, to, start, end, 1e-9).is_some() {
             return true;
         }
         if crosses_ray(from, start, end) {

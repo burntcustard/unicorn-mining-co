@@ -38,6 +38,8 @@ struct Uncut {
 }
 
 pub struct Asteroid {
+    pub source_id: i64,
+    pub source_offset: Vector,
     pub object: GameObject,
     pub contents: Vec<i32>,
     pub max_health: f64,
@@ -130,6 +132,8 @@ impl Asteroid {
                 OnceLock::from(segments)
             });
         Self {
+            source_id: object.id,
+            source_offset: Vector::ZERO,
             object,
             contents: properties.contents,
             max_health,
@@ -215,6 +219,11 @@ impl Asteroid {
             .as_ref()
             .or(self.outline.as_deref())
             .expect("asteroid outline")
+    }
+
+    /// The client draws ore in a detached, unsegmented piece without a lamp.
+    pub fn exposed_contents(&self) -> bool {
+        self.uncut.is_none() && self.segments.get().is_none()
     }
 
     pub fn segments(&self) -> Option<&[AsteroidSegment]> {

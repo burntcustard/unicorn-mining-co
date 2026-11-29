@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::simulation::game_object::GameObject;
 use crate::specs::{
-    DEFAULT_ACTIVATION_DURATION, HULL_Z_INDEX, HullSegment, ModelPart, Module, MountPoint,
+    DEFAULT_ACTIVATION_DURATION, HULL_BOUNCINESS, HULL_Z_INDEX, HullSegment, ModelPart, Module,
+    MountPoint,
 };
 use crate::utilities::approach;
 use crate::utilities::vector::Vector;
@@ -124,6 +125,14 @@ pub struct ModulePart {
 }
 
 impl ModulePart {
+    pub(crate) fn activation_rate(&self, target: f64, spec: &Module) -> f64 {
+        if target == 0.0 && spec.discharge_duration > 0.0 {
+            1.0 / (1.0 / self.rate + spec.discharge_duration)
+        } else {
+            self.rate
+        }
+    }
+
     pub(crate) fn set_active(
         &mut self,
         spec: &Module,
@@ -151,6 +160,30 @@ impl ModulePart {
         self.active = active;
         previous != [self.active.to_bits(), self.activation_progress.to_bits()]
     }
+
+    pub(crate) fn drill_ready(&self, spec: &Module) -> bool {
+        self.activation_progress > spec.activation_threshold
+    }
+
+    pub(crate) fn drill_bounciness(&self, spec: &Module) -> f64 {
+        if self.drill_ready(spec) {
+            -0.4
+        } else {
+            HULL_BOUNCINESS
+        }
+    }
+}
+
+pub(crate) fn apply_drill_grip(
+    ship: &mut GameObject,
+    asteroid: &GameObject,
+    spec: &Module,
+    dt: f64,
+) {
+    let pull = (asteroid.position - ship.position).normalized();
+    let factor = 1.0 - spec.grip_decay.powf(dt * spec.damage_steps_per_second);
+    ship.velocity +=
+        (asteroid.velocity - ship.velocity) * factor + pull * (factor / spec.grip_scale);
 }
 
 #[derive(Debug)]
@@ -419,11 +452,7 @@ impl Craft {
                 let previous = part.activation_progress;
                 let was_expanding =
                     part.covers && previous_tick.is_some() && part.expanding_tick == previous_tick;
-                let rate = if target == 0.0 && spec.discharge_duration > 0.0 {
-                    1.0 / (1.0 / part.rate + spec.discharge_duration)
-                } else {
-                    part.rate
-                };
+                let rate = part.activation_rate(target, spec);
                 part.activation_progress = approach(previous, target, rate * duration);
                 if index == 0 && spec.charge_duration > 0.0 {
                     let ready_time = (duration - (1.0 - previous) / part.rate).max(0.0);

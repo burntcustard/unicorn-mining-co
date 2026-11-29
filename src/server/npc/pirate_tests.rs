@@ -6,10 +6,10 @@ use crate::npc::flight::FlightContext;
 struct Host<'a> {
     tick: u64,
     catalog: &'a Catalog,
-    player: Player,
+    player: PilotView,
     pirate: Option<ShipView>,
     speech: Vec<(u64, String)>,
-    demands: Vec<(String, bool)>,
+    demands: Vec<(PilotId, bool)>,
     input: Input,
 }
 
@@ -17,14 +17,18 @@ impl PirateEnvironment for Host<'_> {
     fn tick(&self) -> u64 {
         self.tick
     }
-    fn players(&self) -> impl Iterator<Item = Player> {
+    fn pilots(&self) -> impl Iterator<Item = PilotView> {
         std::iter::once(self.player.clone())
     }
-    fn player(&self, account: &str) -> Option<Player> {
-        (self.player.account == account).then(|| self.player.clone())
+    fn pilot(&self, id: &PilotId) -> Option<PilotView> {
+        (&self.player.identity == id).then(|| self.player.clone())
     }
     fn all_player_identities(&self) -> impl Iterator<Item = (String, i64)> {
-        std::iter::once((self.player.account.clone(), self.player.observer_id))
+        match &self.player.identity {
+            PilotId::Account(account) => Some((account.clone(), self.player.observer_id)),
+            PilotId::Miner(_) => None,
+        }
+        .into_iter()
     }
     fn observer_ship(&self, observer: i64) -> Option<ShipView> {
         if self.player.observer_id == observer {
@@ -63,7 +67,7 @@ impl PirateEnvironment for Host<'_> {
             ..StationDescription::default()
         })
     }
-    fn set_cooldown(&mut self, _account: &str, tick: u64) {
+    fn set_cooldown(&mut self, _id: &PilotId, tick: u64) {
         self.player.encounter_after = tick;
     }
     fn spawn(&mut self, _request: SpawnRequest<'_>) -> Option<SpawnedPirate> {
@@ -82,7 +86,7 @@ impl PirateEnvironment for Host<'_> {
         self.input = input;
     }
     fn set_state(&mut self, _ship: i64, _activity: Activity) {}
-    fn cargo_demand(&mut self, _ship: i64, victim: &str, active: bool) {
+    fn cargo_demand(&mut self, _ship: i64, victim: &PilotId, active: bool) {
         self.demands.push((victim.to_owned(), active));
     }
     fn release_cargo(&mut self, _ship: i64) -> bool {
@@ -205,8 +209,8 @@ fn host(catalog: &Catalog) -> Host<'_> {
     Host {
         tick: 0,
         catalog,
-        player: Player {
-            account: "account".into(),
+        player: PilotView {
+            identity: PilotId::Account("account".into()),
             display_name: "Player".into(),
             observer_id: 1,
             connected: true,
@@ -286,6 +290,23 @@ fn surrender_during_countdown_pauses_before_collection() {
         assert!(pirate.state.collect_after > second as f64);
         assert!(pirate.aggressors.is_empty());
         assert!(!host.input.fire);
-        assert_eq!(host.demands.last(), Some(&("account".into(), false)));
+        assert_eq!(
+            host.demands.last(),
+            Some(&(PilotId::Account("account".into()), false))
+        );
     }
+}
+
+#[test]
+fn saved_account_victims_keep_their_string_identity() {
+    let catalog = Catalog::load().unwrap();
+    let mut host = host(&catalog);
+    host.player.identity = PilotId::Account("42".into());
+    let mut pirates = Manager::default();
+    pirates.dispatch(&catalog, &mut host);
+    let saved = serde_json::to_value(&pirates.capture(&host)[0]).unwrap();
+    assert_eq!(saved["victim"], "42");
+    let mut restored = Manager::default();
+    assert!(restored.restore(-3, serde_json::from_value(saved).unwrap(), &mut host));
+    assert!(restored.references_player("42", 1));
 }

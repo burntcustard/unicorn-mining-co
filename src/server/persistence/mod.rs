@@ -66,6 +66,8 @@ pub struct SectorState {
     pub next_entity_id: i64,
     pub next_object_id: i64,
     pub pirate_dispatch_at: u64,
+    #[serde(default)]
+    pub miner_dispatch_at: u64,
     pub pirate_cooldowns: BTreeMap<String, u64>,
     pub npcs: Vec<SavedNpc>,
     pub npc_dispatch: serde_json::Value,

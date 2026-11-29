@@ -13,6 +13,18 @@ pub struct NpcMovement {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Miner {
+    pub name: String,
+    pub ship: String,
+    pub operating_radius: f64,
+    pub threat_radius: f64,
+    pub launch_interval: f64,
+    #[serde(default)]
+    pub item_filter: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Marauder {
     pub ship: String,
     pub check_interval: f64,

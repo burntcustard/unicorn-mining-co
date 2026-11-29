@@ -25,6 +25,7 @@ import {
 import { colors, paintColors } from '../src/specs/colors';
 import { pirateDialog } from '../src/specs/dialog/pirate';
 import { marauderSpec } from '../src/specs/npcs/marauder';
+import { minerSpec } from '../src/specs/npcs/miner';
 import { pirateSpec } from '../src/specs/npcs/pirate';
 import { collectorSpec } from '../src/specs/npcs/collector';
 import { collectorDialog } from '../src/specs/dialog/collector';
@@ -103,6 +104,7 @@ const simulation = {
 const catalog = {
   npcMovement,
   marauderSpec,
+  minerSpec,
   pirateSpec,
   collectorSpec,
   collectorDialog,

@@ -10,6 +10,41 @@ import {
   npcBrowserCall,
 } from '../../benchmarking/npc/browser.ts';
 
+const realFrames = new Map<number, FrameRequestCallback>();
+const frameTimers = new Map<number, () => void>();
+let nextCallback = 0;
+
+const covered: Record<string, any> = {
+  EventTarget,
+  performance,
+  requestAnimationFrame(callback: FrameRequestCallback) {
+    realFrames.set(++nextCallback, callback);
+    return nextCallback;
+  },
+  cancelAnimationFrame(id: number) {
+    realFrames.delete(id);
+  },
+  setTimeout(callback: () => void) {
+    frameTimers.set(++nextCallback, callback);
+    return nextCallback;
+  },
+  clearTimeout(id: number) {
+    frameTimers.delete(id);
+  },
+};
+
+covered.window = covered;
+runInNewContext(npcBrowserCall(installNPCMirror, true), covered);
+let framesWhileCovered = 0;
+const delayed = covered.requestAnimationFrame(() => framesWhileCovered++);
+const watchdog = frameTimers.values().next().value;
+
+assert(watchdog);
+watchdog();
+assert.equal(framesWhileCovered, 1);
+assert(!realFrames.has(delayed));
+assert.equal(frameTimers.size, 0);
+
 const original =
   'import {foo} from "./first.js"; const later=()=>import("./later.js"); export{foo,later};';
 const exposed = exposeLatencyBindings(original);
@@ -30,6 +65,7 @@ const page = {
     }
   },
   atob,
+  performance,
   queueMicrotask,
   addEventListener() {},
   requestAnimationFrame(callback: (now: number) => void) {
@@ -139,6 +175,7 @@ const player = {
 
 const network = {
   shipId: ownShip.id,
+  serverTick: 0,
   world: {
     entities: new Map([
       [background.id, background],
@@ -215,6 +252,7 @@ assert.equal(
   'a menu/start flag is insufficient without a rendered frame',
 );
 assert.equal(initial.targetID, worker.id);
+assert.equal(initial.renderedTargetFrames, 0);
 assert.equal(debugPanel.className, 'ui-surface ui-card');
 assert.match(debugPanel.style.cssText, /font:14px\/1.5 .*monospace/);
 assert.equal(debugPanel.style.left, '20px');
@@ -226,10 +264,23 @@ assert.deepEqual(debugPanel.textContent.split('\n'), [
   'Seed: 42',
   'Ship: Collection finch',
   'State: collecting',
-  'Visible NPCs: 1',
+  'Visible NPCs: 2',
 ]);
+const progress = 'Ore freed 3 · collected 2 · sold 1';
+
+runInNewContext(
+  npcBrowserCall(installNPCCamera, {
+    properties: {},
+    scenario: 'collection-finch',
+    progress,
+  }),
+  page,
+);
+
+assert.equal(debugPanel.textContent.split('\n').at(-1), progress);
 chatHeight = 200;
 page.npcCamera();
+assert.equal(debugPanel.textContent.split('\n').at(-1), progress);
 assert.equal(
   debugPanel.style.top,
   '248px',
@@ -266,6 +317,7 @@ assert.equal(network.predictFrame(), network.world);
 assert.equal(player.ship, ownShip);
 
 for (let frame = 1; frame <= 180; frame++) {
+  network.serverTick = frame;
   worker.position.x += 8;
   worker.position.y += 2;
   followTarget(game, game.viewShip || player.ship, 1 / 60);
@@ -276,7 +328,9 @@ const moved = page.npcCamera();
 
 assert.equal(moved.ready, true);
 assert.equal(moved.frames, 180);
+assert.equal(moved.renderedTargetFrames, 180);
 assert.equal(moved.lastFrame.targetID, worker.id);
+assert.equal(moved.lastFrame.serverTick, 180);
 assert.equal(
   moved.lastFrame.onScreen,
   true,
@@ -319,15 +373,33 @@ assert.deepEqual(
   [replacement.position.x - 640, replacement.position.y - 400],
 );
 assert.equal(player.ship, ownShip);
+game.sprites = game.sprites.filter((ship) => ship.id !== replacement.id);
+page.__latencyComplete(4000);
 const idle = page.npcCamera();
 
 assert.equal(idle.targetID, replacement.id);
 assert.equal(idle.workers, 0);
 assert.equal(idle.ready, true, 'idle scenes remain ready without an NPC');
+assert.equal(idle.lastFrame.inScene, false);
+assert.equal(
+  idle.renderedTargetFrames,
+  180,
+  'a docked or absent NPC retains the evidence it rendered in flight',
+);
 assert(
   !game.sprites.includes(ownShip as any),
   'the protocol anchor never appears in the scene',
 );
+
+network.world.entities.set(replacement.id, replacement);
+game.sprites.push(replacement as any);
+page.__latencyComplete(4100);
+assert.equal(
+  page.npcCamera().renderedTargetFrames,
+  181,
+  'relaunch resumes the view',
+);
+network.world.entities.delete(replacement.id);
 
 const ordinary = runInNewContext(
   npcBrowserCall(installNPCCamera, {
@@ -343,3 +415,142 @@ assert.equal(
   'ordinary CPU scenes still follow any available NPC',
 );
 assert.equal(ordinary.workers, 1);
+
+const recordingNetwork = { ...network, presentedPoses: () => new Map() };
+
+const recording: Record<string, any> = {
+  ...page,
+  window: { requestAnimationFrame: page.requestAnimationFrame },
+  npcCamera: undefined,
+  __latencyComplete: undefined,
+  __latencyRefs: [recordingNetwork, player, game],
+};
+
+runInNewContext(
+  npcBrowserCall(installNPCCamera, {
+    properties: {},
+    scenario: 'mining',
+    capturing: true,
+  }),
+  recording,
+);
+
+recording.npcCapturePoses(181, background.id, [
+  [background.id, 12, 24, 0.5],
+  [10, 25, 30, -1],
+]);
+assert.equal(recordingNetwork.presentedPoses().size, 0);
+recording.__latencyComplete(4200);
+assert.equal(recording.npcCamera().lastFrame.captureTick, undefined);
+recordingNetwork.serverTick = 181;
+const sampled = recordingNetwork.presentedPoses();
+
+assert.deepEqual({ ...sampled.get(10).position }, { x: 25, y: 30 });
+assert.equal(sampled.get(10).rotation, -1);
+recording.__latencyComplete(4250);
+const captured = recording.npcHoldFrame(true);
+
+assert.equal(captured.captureTick, 181);
+assert.deepEqual({ ...captured.position }, { x: 12, y: 24 });
+assert.deepEqual(background.position, { x: -100, y: -200 });
+
+recording.npcHoldFrame(false);
+
+const rock = { id: 10, position: { x: 80, y: 90 }, rotation: 0 };
+
+const playbackNetwork = {
+  ...network,
+  world: {
+    entities: new Map<number, Record<string, unknown>>([
+      ...network.world.entities,
+      [rock.id, rock],
+    ]),
+  },
+  prediction: { reset() {} },
+  step() {
+    this.world.entities.delete(rock.id);
+  },
+  authoritativeEntities: new Map([
+    [
+      background.id,
+      { id: background.id, position: { x: 20, y: 30 }, rotation: 3.1 },
+    ],
+    [rock.id, rock],
+  ]),
+  presentedPoses(_options: { now: number }): Map<number, any> {
+    throw new Error('Playback must present the authoritative timeline');
+  },
+};
+
+const playback: Record<string, any> = {
+  ...recording,
+  npcCamera: undefined,
+  __latencyComplete: undefined,
+  __latencyRefs: [playbackNetwork, player, game],
+};
+
+runInNewContext(
+  npcBrowserCall(installNPCCamera, {
+    properties: {},
+    scenario: 'mining playback',
+    capturing: true,
+    playbackStepMs: 20,
+  }),
+  playback,
+);
+
+const playbackPose = (now: number) =>
+  playbackNetwork.presentedPoses({ now }).get(background.id);
+
+playbackNetwork.step();
+assert(
+  playbackNetwork.world.entities.has(rock.id),
+  'the observer cannot predict a fracture',
+);
+assert.equal(playbackNetwork.predictFrame(), playbackNetwork.world);
+assert.deepEqual({ ...playbackPose(0).position }, { x: 20, y: 30 });
+playbackNetwork.serverTick += 1;
+
+playbackNetwork.authoritativeEntities.set(background.id, {
+  id: background.id,
+  position: { x: 40, y: 50 },
+  rotation: -3.1,
+});
+
+assert.deepEqual({ ...playbackPose(20).position }, { x: 20, y: 30 });
+const between = playbackPose(30);
+
+assert.deepEqual({ ...between.position }, { x: 30, y: 40 });
+assert(Math.abs(between.rotation - Math.PI) < 1e-9, 'takes the short rotation');
+assert.deepEqual({ ...playbackPose(100).position }, { x: 40, y: 50 });
+playback.npcCapturePoses(playbackNetwork.serverTick, background.id, [
+  [background.id, 40.123, 50.456, -3.101],
+]);
+assert.deepEqual({ ...playbackPose(100).position }, { x: 40.123, y: 50.456 });
+const exact = recording.npcCaptureExact(182, background.id, [
+  [background.id, 31, 42, 1],
+]);
+
+recordingNetwork.serverTick = 182;
+recordingNetwork.presentedPoses();
+recording.__latencyComplete(4300);
+const nextFrame = await exact;
+
+assert.equal(nextFrame.captureTick, 182);
+assert.deepEqual({ ...nextFrame.position }, { x: 31, y: 42 });
+assert.equal(nextFrame.captureRotation, 1);
+assert.equal(recording.npcHoldFrame(false), nextFrame);
+
+recording.document = { ...recording.document, hidden: true };
+const backgroundCapture = recording.npcCaptureExact(183, background.id, [
+  [background.id, 32, 43, 1.1],
+]);
+
+recordingNetwork.serverTick = 183;
+recordingNetwork.presentedPoses();
+const backgroundFrame = await backgroundCapture;
+
+assert.equal(backgroundFrame.captureTick, 183);
+assert.equal(backgroundFrame.captureRotation, 1.1);
+assert.equal(recording.npcFrameHeld(), true);
+recording.npcHoldFrame(false);

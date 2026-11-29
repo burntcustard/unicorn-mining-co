@@ -10,7 +10,9 @@ use crate::specs::Catalog;
 use crate::utilities::OrderedMap;
 use crate::utilities::vector::Vector;
 
-use super::region_generation::{NavBeaconDescription, RegionGenerator, region_seed};
+use super::region_generation::{
+    NavBeaconDescription, RegionGenerator, expected_asteroid_items, mixed_ore_fraction, region_seed,
+};
 use super::sector_generation::{Sector, SectorConnectionSite};
 
 const MAX_STATION_LISTS: usize = 64;
@@ -168,6 +170,81 @@ impl RegionManager {
     pub(crate) fn share_cold_budget(&mut self, budget: Arc<ColdRegionBudget>) {
         assert!(self.cold_descriptions.is_empty());
         self.cold_budget = Some(budget);
+    }
+
+    /// Pick a prospecting waypoint inside a nearby field, even when its rocks
+    /// are beyond the observer's streaming range.
+    pub(crate) fn mining_field(
+        &mut self,
+        position: Vector,
+        reach: f64,
+        item_filter: Option<&str>,
+        catalog: &Catalog,
+    ) -> Option<Vector> {
+        let rules = &catalog.region_generation;
+        let filter =
+            item_filter.and_then(|id| catalog.item_specs.get(id).map(|item| item.resource));
+        let price = |resource: i32| {
+            if filter.is_some_and(|wanted| wanted != resource) {
+                return 0.0;
+            }
+            catalog
+                .item_ids
+                .get(resource as usize)
+                .and_then(|id| catalog.item_specs.get(id))
+                .and_then(|item| item.price)
+                .unwrap_or_default()
+        };
+        let mixed_price: f64 = (0..4)
+            .map(|resource| mixed_ore_fraction(resource) * price(resource))
+            .sum();
+        let extent = Vector::new(reach, reach);
+        self.generator
+            .nearby_fields(self.world_seed, position - extent, position + extent)
+            .into_iter()
+            .filter_map(|field| {
+                let (radius, spread, item_price) = match field.resource {
+                    1 => (
+                        rules.asteroid_amethyst_radius,
+                        rules.asteroid_amethyst_range,
+                        price(1),
+                    ),
+                    2 => (
+                        rules.asteroid_gold_radius,
+                        rules.asteroid_gold_range,
+                        price(2),
+                    ),
+                    _ => (
+                        rules.asteroid_mixed_radius,
+                        rules.asteroid_mixed_range,
+                        mixed_price,
+                    ),
+                };
+                if item_price == 0.0 {
+                    return None;
+                }
+                let radius = rules.asteroid_base_radius + radius + spread * 0.5;
+                let expected_items =
+                    expected_asteroid_items(radius, field.resource, rules, usize::MAX);
+                let offset = field.position - position;
+                let distance = offset.length();
+                // Aim halfway into the field so the approach streams a patch of rocks.
+                let approach = distance - field.radius * 0.5;
+                (approach < reach).then(|| {
+                    let waypoint = if approach > 0.0 {
+                        position + offset * (approach / distance)
+                    } else {
+                        field.position
+                    };
+                    // Compare the trip to the field with the cost of finding
+                    // ore there. The estimate uses the field type and average
+                    // deposits, without examining any individual asteroid.
+                    let survey_cost = 1800.0 / (expected_items * item_price / 30.0).sqrt().max(0.4);
+                    (waypoint.distance(position) + survey_cost, waypoint)
+                })
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, waypoint)| waypoint)
     }
 
     pub fn map_stations(&mut self) -> &[MapMarker] {
@@ -526,6 +603,40 @@ impl Drop for RegionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_deposit_contributes_the_ore_the_ship_can_carry() {
+        let catalog = Catalog::load().unwrap();
+        let rules = &catalog.region_generation;
+        let smaller = expected_asteroid_items(162.0, 2, rules, 8);
+        let larger = expected_asteroid_items(215.0, 2, rules, 8);
+        assert!(larger > smaller && larger <= 8.0);
+        assert!(
+            expected_asteroid_items(215.0, 2, rules, usize::MAX)
+                > expected_asteroid_items(162.0, 2, rules, usize::MAX)
+        );
+        assert_eq!(expected_asteroid_items(162.0, 2, rules, 0), 0.0);
+    }
+
+    #[test]
+    fn mining_prospect_compares_field_yield_and_respects_the_item_filter() {
+        let catalog = Catalog::load().unwrap();
+        let map = super::super::sector_generation::generate_sector_map(25, &catalog).unwrap();
+        let sector = map
+            .sectors
+            .iter()
+            .find(|sector| sector.name == "Patroclus")
+            .unwrap();
+        let mut manager = RegionManager::new(25, &catalog, Some(sector));
+        let home = Vector::new(-3400.0, 6100.0);
+        let useful = manager
+            .mining_field(home, 10_000.0, None, &catalog)
+            .unwrap();
+        let diamonds = manager
+            .mining_field(home, 10_000.0, Some("diamond"), &catalog)
+            .unwrap();
+        assert!(useful.y < home.y && diamonds.y > home.y);
+    }
 
     #[test]
     fn cold_regions_share_extra_capacity_across_sectors() {

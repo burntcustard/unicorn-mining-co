@@ -1,10 +1,11 @@
 //! Cargo pickup recovery, candidate forecasts, and departure scoring.
 
+use crate::simulation::game_object::GameObject;
 use crate::specs::NpcMovement;
 use crate::utilities::vector::Vector;
 
 use super::contact_forecast::{COLLECTION_TURN_GAIN, ContactForecast};
-use super::flight::{FlightContext, Movement, direction_of};
+use super::flight::{FlightContext, Movement, approach_thrust_limit, direction_of};
 use super::perception::Obstacle;
 use super::prediction::{PREDICTION_STEP, PredictionOptions, Predictor, ShipMotion};
 use super::steering::{Avoidance, heading_error, turn_command};
@@ -106,17 +107,37 @@ pub(super) fn collect_controls(
     let target = forecast.target();
     let offset = target.position - ship.position;
     let bearing = offset.y.atan2(offset.x);
-    let gain = if forecast.rocks {
+    let careful_pickup = forecast.rocks || forecast.precise_pickup;
+    let gain = if careful_pickup {
         1.8
     } else {
         COLLECTION_TURN_GAIN
     };
-    let desired = turn_command(
+    let direct = turn_command(
         heading_error(bearing - ship.rotation),
         ship.maximum_turn_rate,
         gain,
     );
-    let turns = [desired, 0.0, -1.0, 1.0];
+    let (approach_thrust, desired) = if careful_pickup {
+        forecast.pickup_controls()
+    } else {
+        (1.0, direct)
+    };
+    // Evaluate attainable changes in rotation against the same contact model
+    // that selects the hatch pass. This avoids alternating full-lock turns.
+    let turns = [desired, 0.0, -1.0, 1.0].map(|turn| {
+        if careful_pickup {
+            super::contact_forecast::pickup_turn(ship, turn)
+        } else {
+            turn
+        }
+    });
+    let maximum_thrust = if careful_pickup {
+        approach_thrust_limit(ship, rules, obstacles, 1.0)
+    } else {
+        1.0
+    }
+    .min(forecast.pickup_thrust_limit());
     let (mut best, mut best_thrust, mut best_turn) = (f64::INFINITY, 0.0, desired);
     for (index, turn) in turns.into_iter().enumerate() {
         if turns[..index]
@@ -125,8 +146,16 @@ pub(super) fn collect_controls(
         {
             continue;
         }
-        for thrust in [1.0, 0.0] {
-            let horizon = COLLECTION_PREDICTION_TIME.min(best);
+        let thrusts = [approach_thrust.min(maximum_thrust), 0.0, maximum_thrust];
+        for (index, thrust) in thrusts.into_iter().enumerate() {
+            if thrusts[..index].contains(&thrust) {
+                continue;
+            }
+            let horizon = COLLECTION_PREDICTION_TIME.min(if forecast.precise_pickup {
+                best.max(0.25) + 1.0
+            } else {
+                best
+            });
             let Some(prediction) = forecast.predict(thrust, turn, horizon, 0.0) else {
                 let thrust = if recovery_constrained(ship, target.position, obstacles) {
                     0.0
@@ -145,23 +174,39 @@ pub(super) fn collect_controls(
             if !prediction.safe {
                 continue;
             }
-            let score = if prediction.arrived {
-                let future = ShipMotion {
-                    position: prediction.ship.position,
-                    velocity: prediction.ship.velocity,
-                    rotation: prediction.ship.rotation,
-                    ..ship
-                };
-                let departure = movement
-                    .next_positions
-                    .iter()
-                    .map(|&position| pickup_departure(future, position))
-                    .reduce(f64::min)
-                    .unwrap_or(0.0);
+            let arrives = prediction.arrived
+                && (!forecast.precise_pickup
+                    || forecast.reliable_pickup(&prediction, (thrust, turn), horizon));
+            let score = if arrives {
+                let departure =
+                    pickup_departure_time(ship, &prediction.ship, &movement.next_positions);
                 prediction.seconds + 0.25 * departure
+                    - forecast.additional_pickup_savings(&prediction, &movement.next_positions)
             } else {
-                1000.0 + prediction.distance
+                // Favor a pass that brings a real hatch near the item, with the
+                // endpoint favoring control over a fast overshoot.
+                let knocked_away = if forecast.precise_pickup && prediction.pickup_impact > 8.0 {
+                    60.0 + prediction.pickup_impact
+                } else {
+                    0.0
+                };
+                1000.0
+                    + (0.75 * prediction.closest_distance + 0.25 * prediction.distance)
+                    + knocked_away
             };
+            let change = if careful_pickup {
+                // Among similarly good passes, prefer a steady approach along the
+                // hatch bearing over steering hard for a marginally earlier contact.
+                (turn - desired).abs()
+                    * if arrives {
+                        0.3
+                    } else {
+                        ship.model_radius * 0.4
+                    }
+            } else {
+                0.0
+            };
+            let score = score + change;
             if score < best {
                 best = score;
                 best_thrust = thrust;
@@ -193,6 +238,29 @@ pub fn collection_hatch(ship: ShipMotion, base_radius: f64, position: Vector) ->
     ship.position.distance_squared(position) <= reach * reach
 }
 
+/// Check the actual catch circles even while the doors are closed. The short
+/// sightline lets a hatch take an item beside a rock that obscures the bow.
+pub(super) fn pickup_at_hatch(
+    ship: &crate::objects::ship::Ship,
+    item: &crate::simulation::game_object::GameObject,
+    clear: impl Fn(Vector, Vector) -> bool,
+) -> bool {
+    let hull = &ship.craft.object;
+    if hull.position.distance_squared(item.position) > (2.0 * hull.radius + item.radius).powi(2) {
+        return false;
+    }
+    let mut reachable = false;
+    ship.craft.with_hitboxes(|colliders| {
+        reachable = colliders.iter().any(|c| {
+            c.catches
+                && c.collides
+                && c.pose.position.distance_squared(item.position) <= c.radius.powi(2)
+                && clear(c.pose.position, item.position)
+        });
+    });
+    reachable
+}
+
 pub fn pickup_departure(ship: ShipMotion, position: Vector) -> f64 {
     let offset = position - ship.position;
     let maximum = ship.maximum_speed.max(1.0);
@@ -204,6 +272,24 @@ pub fn pickup_departure(ship: ShipMotion, position: Vector) -> f64 {
             heading_error(offset.y.atan2(offset.x) - ship.rotation).abs() / ship.maximum_turn_rate;
     }
     duration
+}
+
+pub(super) fn pickup_departure_time(
+    ship: ShipMotion,
+    predicted: &GameObject,
+    destinations: &[Vector],
+) -> f64 {
+    let future = ShipMotion {
+        position: predicted.position,
+        velocity: predicted.velocity,
+        rotation: predicted.rotation,
+        ..ship
+    };
+    destinations
+        .iter()
+        .map(|&position| pickup_departure(future, position))
+        .reduce(f64::min)
+        .unwrap_or(0.0)
 }
 
 /// The authored pickup throat centers expressed in ship-local coordinates.

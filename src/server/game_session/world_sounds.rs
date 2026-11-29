@@ -255,6 +255,8 @@ mod tests {
             shield,
             a,
             b,
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            parts: [None; 2],
             impact: 400.0,
             colors: [String::new(), String::new()],
             damage: [2.0, 2.0],
@@ -265,12 +267,15 @@ mod tests {
     fn split() -> SimulationEvent {
         SimulationEvent::AsteroidSplit {
             asteroid_id: -99,
+            by: ACTOR,
             child_ids: vec![],
         }
     }
 
     fn drill(target_id: i64) -> SimulationEvent {
         SimulationEvent::DrillDamage {
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            asteroid_segment: None,
             target_id,
             by: ACTOR,
             position: CONTACT,
@@ -395,6 +400,7 @@ mod tests {
 
         let unrelated = SimulationEvent::AsteroidSplit {
             asteroid_id: -100,
+            by: ACTOR,
             child_ids: vec![],
         };
         build_world_sounds(

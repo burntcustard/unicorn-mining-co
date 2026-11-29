@@ -6,6 +6,7 @@ pub mod collector_control;
 pub mod contact_forecast;
 pub mod flight;
 pub mod marauder;
+pub mod miner;
 pub mod navigation;
 pub mod perception;
 pub mod pirate;

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::game_session::world_checkpoint::{CHECKPOINT_BUDGET, WorldCheckpoint};
-use crate::npc::pirate::SavedPirate;
+use crate::npc::pirate::{PilotId, SavedPirate};
 use crate::npc::world_host::NpcWorld;
 use crate::objects::saved_ship::SavedShip;
 use crate::persistence::{
@@ -119,7 +119,9 @@ impl AuthoritativeSession {
                 for npc in state.npcs.iter().filter(|npc| npc.kind == "pirate") {
                     let pirate: SavedPirate =
                         serde_json::from_value(npc.state.clone()).map_err(io::Error::other)?;
-                    encounter_accounts.insert(pirate.victim);
+                    if let PilotId::Account(id) = pirate.victim {
+                        encounter_accounts.insert(id);
+                    }
                     encounter_accounts.extend(pirate.aggressors);
                 }
             }

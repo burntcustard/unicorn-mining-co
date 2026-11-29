@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, delimiter } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import WebSocket from 'ws';
 import type { parseLatencyOptions } from './options.ts';
@@ -17,6 +18,7 @@ type CommandOptions = { timeoutMs?: number; duringShutdown?: boolean };
 
 export type LatencyPage = {
   evaluate: (expression: string, options?: CommandOptions) => Promise<any>;
+  screenshot: () => Promise<Buffer>;
   key: (type: 'keyDown' | 'keyUp', key: string) => Promise<void>;
   activate: () => Promise<void>;
   navigate: (url: string, options?: CommandOptions) => Promise<void>;
@@ -70,6 +72,7 @@ export async function openLatencyBrowser({
   pageCount = 4,
   columns = 2,
   backgroundRendering = false,
+  headless = false,
   preloadSource = '',
 }: {
   options: ReturnType<typeof parseLatencyOptions>;
@@ -79,6 +82,7 @@ export async function openLatencyBrowser({
   pageCount?: number;
   columns?: number;
   backgroundRendering?: boolean;
+  headless?: boolean;
   preloadSource?: string;
 }) {
   signal.throwIfAborted();
@@ -127,6 +131,7 @@ export async function openLatencyBrowser({
     const args = [
       '--no-first-run',
       '--no-default-browser-check',
+      ...(headless ? ['--headless=new', '--mute-audio'] : []),
       ...(backgroundRendering
         ? [
             '--disable-background-timer-throttling',
@@ -142,7 +147,15 @@ export async function openLatencyBrowser({
 
     signal.throwIfAborted();
 
-    child = spawn(process.env.CHROME_BIN || 'google-chrome', args, {
+    const executable =
+      process.env.CHROME_BIN ||
+      ((process.env.PATH || '')
+        .split(delimiter)
+        .some((directory) => existsSync(join(directory, 'google-chrome')))
+        ? 'google-chrome'
+        : 'chromium');
+
+    child = spawn(executable, args, {
       stdio: ['ignore', 'ignore', 'pipe'],
     });
 
@@ -360,20 +373,22 @@ export async function openLatencyBrowser({
         source: latencyBrowserPreload(preloadSource),
       });
 
-      const { windowId } = await browser.send('Browser.getWindowForTarget', {
-        targetId,
-      });
+      if (!headless) {
+        const { windowId } = await browser.send('Browser.getWindowForTarget', {
+          targetId,
+        });
 
-      await browser.send('Browser.setWindowBounds', {
-        windowId,
-        bounds: {
-          left: (index % columns) * (options.width + 24),
-          top: Math.floor(index / columns) * (options.height + 120),
-          width: options.width + 24,
-          height: options.height + 120,
-          windowState: 'normal',
-        },
-      });
+        await browser.send('Browser.setWindowBounds', {
+          windowId,
+          bounds: {
+            left: (index % columns) * (options.width + 24),
+            top: Math.floor(index / columns) * (options.height + 120),
+            width: options.width + 24,
+            height: options.height + 120,
+            windowState: 'normal',
+          },
+        });
+      }
 
       await send('Emulation.setDeviceMetricsOverride', {
         width: options.width,
@@ -435,6 +450,15 @@ export async function openLatencyBrowser({
           }
 
           return reply.result.value;
+        },
+        screenshot: async () => {
+          const { data } = await send('Page.captureScreenshot', {
+            format: 'jpeg',
+            quality: 78,
+            optimizeForSpeed: true,
+          });
+
+          return Buffer.from(data, 'base64');
         },
         key: async (type, key) => {
           await send('Input.dispatchKeyEvent', {

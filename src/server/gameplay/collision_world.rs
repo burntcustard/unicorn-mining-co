@@ -141,6 +141,11 @@ impl GameplayCollider for ObjectCollider {
         (!(self.part == ColliderPart::PickupPoint || self.catches))
             || self.cargo_contact_allowed(other)
     }
+
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    fn part(self) -> Option<ColliderPart> {
+        Some(self.part)
+    }
 }
 
 impl ObjectCollider {
@@ -585,6 +590,8 @@ impl<C: GameplayCollider> GameCollisions<C> {
                 shield,
                 a: id_a,
                 b: id_b,
+                #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+                parts: [collider_a.part(), collider_b.part()],
                 impact: impact.impact,
                 colors,
                 damage,
@@ -709,6 +716,8 @@ impl<C: GameplayCollider> GameCollisions<C> {
                         shield: [false; 2],
                         a: ship_id,
                         b: gate_id,
+                        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+                        parts: [entry.hit.part(), entry.panel.part()],
                         impact: 0.0,
                         colors,
                         damage: [damage, 0.0],

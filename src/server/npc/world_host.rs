@@ -10,6 +10,7 @@ use smallvec::SmallVec;
 
 use crate::objects::craft::{CargoObject, InstalledModule};
 use crate::objects::item::Item;
+use crate::objects::projectile::Projectile;
 use crate::objects::ship::Ship;
 use crate::objects::station::Station;
 use crate::persistence::{SavedNpc, SectorState};
@@ -31,13 +32,25 @@ use super::collector::{
     CollectorDispatch, CollectorDispatchEnvironment, PickupItem, StationDispatch,
 };
 use super::collector_control::{self, CollectorEnvironment, CollectorShip, Controller};
-use super::contact_forecast::{ContactForecast, ForecastKind, ForecastOptions, ForecastSource};
-use super::flight::{AttackOptions, AttackWeapon, FlightContext, FlightTarget, Movement, Pilot};
+use super::contact_forecast::{
+    ContactForecast, ForecastKind, ForecastOptions, ForecastSource, HeldControls,
+    MAX_PROJECTILE_FORECASTS,
+};
+use super::flight::{
+    AttackOptions, AttackWeapon, FlightContext, FlightTarget, Movement, Pilot, ProjectileDodge,
+};
 use super::marauder::{self, MarauderEnvironment, MarauderSpawn};
+use super::miner;
 use super::navigation::{DockingGuide, DockingStation, Search};
-use super::perception::{CaptureOptions, ObstacleSnapshot, SIGHT_RANGE, can_see, physical_bounds};
-use super::pirate::{self, LootView, PirateEnvironment, ShipView, SpawnRequest, SpawnedPirate};
+use super::perception::{
+    CaptureOptions, ObstacleSnapshot, SIGHT_RANGE, can_see, clear_sight, physical_bounds,
+};
+use super::pirate::{
+    self, LootView, PilotId, PirateEnvironment, ShipView, SpawnRequest, SpawnedPirate,
+};
 use super::prediction::ShipMotion;
+
+mod miners;
 
 pub struct NpcPlayer {
     pub account: String,
@@ -70,6 +83,8 @@ pub struct SectorNpcs {
     pirates: pirate::Manager,
     collector_dispatch: CollectorDispatch,
     collectors: Vec<Controller>,
+    miners: Vec<miner::Controller>,
+    miner_dispatch_at: u64,
     marauders: marauder::Manager,
     host: HostState,
 }
@@ -93,6 +108,8 @@ impl SectorNpcs {
             pirates: pirate::Manager::default(),
             collector_dispatch: CollectorDispatch::default(),
             collectors: Vec::new(),
+            miners: Vec::new(),
+            miner_dispatch_at: 0,
             marauders: marauder::Manager::new(tick, catalog),
             host: HostState {
                 obstacles: HashMap::new(),
@@ -123,6 +140,18 @@ impl SectorNpcs {
     #[cfg(feature = "benchmark-fixtures")]
     pub(crate) fn prepare_benchmark_dispatch(&mut self, station: StationDispatch) {
         self.collector_dispatch.restore(vec![station]);
+    }
+
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    pub(crate) fn benchmark_miner(&self, home_id: i64) -> Option<&miner::Controller> {
+        self.miners
+            .iter()
+            .find(|miner| miner.state.home_id == home_id)
+    }
+
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    pub(crate) fn benchmark_mining_encounter(&self, miner: i64) -> Option<(i64, &pirate::State)> {
+        self.pirates.benchmark_encounter(miner)
     }
 
     #[cfg(feature = "benchmark-fixtures")]
@@ -157,23 +186,34 @@ impl SectorNpcs {
     pub fn dispatch(&mut self, world: NpcWorld<'_>) {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut host = Host::new(world, &mut self.host);
+        host.miners = Some(&mut self.miners);
         self.pirates.dispatch(&catalog, &mut host);
+        let miners = host.miners.take().expect("pirate pilot roster");
         host.collectors = Some(&mut self.collectors);
         self.collector_dispatch
             .update(host.tick(), &catalog, &mut host);
         host.collectors = None;
         self.marauders.dispatch(&mut host, &catalog);
+        host.pirates = Some(&self.pirates);
+        host.dispatch_miners(&catalog, miners, &mut self.miner_dispatch_at);
     }
 
     pub fn update(&mut self, world: NpcWorld<'_>) {
         let catalog = Arc::clone(&world.running.world.catalog);
         let now = world.running.world.tick as f64 * catalog.simulation.simulation_step;
         let mut host = Host::new(world, &mut self.host);
+        host.miners = Some(&mut self.miners);
         self.pirates.update(&catalog, &mut host);
+        let miners = host.miners.take().expect("pirate pilot roster");
+        host.pirates = Some(&self.pirates);
+        miners.retain_mut(|controller| controller.update(now, &catalog, &mut host));
         self.collectors
             .retain_mut(|controller| controller.update(now, &catalog, &mut host));
         host.state.other_npcs.clear();
         host.state.other_npcs.extend(self.pirates.ship_ids());
+        host.state
+            .other_npcs
+            .extend(miners.iter().map(|miner| miner.ship_id));
         host.state
             .other_npcs
             .extend(self.collectors.iter().map(|collector| collector.ship_id));
@@ -183,12 +223,28 @@ impl SectorNpcs {
     pub fn after_tick(&mut self, world: NpcWorld<'_>, events: &[SimulationEvent]) {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut host = Host::new(world, &mut self.host);
+        host.miners = Some(&mut self.miners);
         self.pirates.items_collected(events, &catalog, &mut host);
         for controller in &mut self.collectors {
             controller.items_collected(events);
         }
         self.collector_dispatch.items_collected(events);
         self.pirates.hits(events, &catalog, &mut host);
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                SimulationEvent::DrillDamage { .. }
+                    | SimulationEvent::AsteroidSplit { .. }
+                    | SimulationEvent::ItemMined { .. }
+                    | SimulationEvent::ItemCollected { .. }
+            )
+        }) {
+            let now = host.tick() as f64 * catalog.simulation.simulation_step;
+            let miners = host.miners.take().expect("miner pilot roster");
+            for miner in miners {
+                miner.observe_mining_events(now, &host, events);
+            }
+        }
     }
 
     pub fn drain_messages(&mut self) -> impl Iterator<Item = NpcMessage> + '_ {
@@ -231,6 +287,10 @@ impl SectorNpcs {
         for (id, marauder) in self.marauders.states(&host) {
             capture_npc(world, "marauder", id, marauder, &mut npcs)?;
         }
+        for miner in &self.miners {
+            capture_npc(world, "miner", miner.ship_id, &miner.state, &mut npcs)?;
+        }
+        saved.miner_dispatch_at = self.miner_dispatch_at;
         saved.pirate_dispatch_at = self.pirates.dispatch_at;
         saved.npc_dispatch = serde_json::to_value(self.collector_dispatch.stations())
             .map_err(|error| error.to_string())?;
@@ -243,6 +303,7 @@ impl SectorNpcs {
     pub fn restore(&mut self, world: NpcWorld<'_>, saved: &SectorState) -> Result<(), String> {
         let mut host = Host::new(world, &mut self.host);
         self.pirates.dispatch_at = saved.pirate_dispatch_at;
+        self.miner_dispatch_at = saved.miner_dispatch_at;
         if !saved.npc_dispatch.is_null() {
             let stations: Vec<StationDispatch> = serde_json::from_value(saved.npc_dispatch.clone())
                 .map_err(|error| format!("collector dispatch: {error}"))?;
@@ -272,7 +333,10 @@ impl SectorNpcs {
             let observer = *host.world.next_observer_id;
             *host.world.next_observer_id = observer.wrapping_add(1);
             ship.craft.object.player_number = Some(observer);
-            ship.craft.object.hostile = !matches!(controller, SavedController::Collector(_));
+            ship.craft.object.hostile = matches!(
+                controller,
+                SavedController::Pirate(_) | SavedController::Marauder(_)
+            );
             ship.craft.suppress_drops = matches!(controller, SavedController::Marauder(_));
             world.ids.record_entity(entry.id);
             world.add_entity(model, false);
@@ -285,13 +349,10 @@ impl SectorNpcs {
         }
 
         // All restored observers are present before restoring cross-NPC aggressors.
+        let mut pirates = Vec::new();
         for (id, observer, controller) in controllers {
             match controller {
-                SavedController::Pirate(state) => {
-                    if !self.pirates.restore(observer, state, &mut host) {
-                        host.remove(id, observer);
-                    }
-                }
+                SavedController::Pirate(state) => pirates.push((id, observer, state)),
                 SavedController::Collector(state) => {
                     CollectorEnvironment::set_state(&mut host, id, state.activity);
                     self.collectors
@@ -300,6 +361,17 @@ impl SectorNpcs {
                 SavedController::Marauder(state) => {
                     self.marauders.restore(&mut host, id, observer, state)
                 }
+                SavedController::Miner(state) => {
+                    host.set_state(id, state.activity.label());
+                    self.miners
+                        .push(miner::Controller::restore(id, observer, state));
+                }
+            }
+        }
+        host.miners = Some(&mut self.miners);
+        for (id, observer, state) in pirates {
+            if !self.pirates.restore(observer, state, &mut host) {
+                host.remove(id, observer);
             }
         }
         Ok(())
@@ -335,6 +407,7 @@ enum SavedController {
     Pirate(pirate::SavedPirate),
     Collector(collector_control::State),
     Marauder(marauder::State),
+    Miner(miner::State),
 }
 
 impl SavedController {
@@ -344,6 +417,7 @@ impl SavedController {
             "pirate" => serde_json::from_value(state).map(Self::Pirate),
             "collector" => serde_json::from_value(state).map(Self::Collector),
             "marauder" => serde_json::from_value(state).map(Self::Marauder),
+            "miner" => serde_json::from_value(state).map(Self::Miner),
             kind => return Err(format!("unknown NPC role {kind:?}")),
         }
         .map_err(|error| format!("NPC {}: {error}", entry.id))?;
@@ -362,6 +436,8 @@ impl SavedController {
 struct Host<'a, 'world> {
     world: NpcWorld<'world>,
     collectors: Option<&'a mut Vec<Controller>>,
+    miners: Option<&'a mut Vec<miner::Controller>>,
+    pirates: Option<&'a pirate::Manager>,
     state: &'a mut HostState,
 }
 
@@ -371,7 +447,21 @@ impl<'a, 'world> Host<'a, 'world> {
             world,
             state,
             collectors: None,
+            miners: None,
+            pirates: None,
         }
+    }
+
+    fn miner_pilot(&self, miner: &miner::Controller) -> Option<pirate::PilotView> {
+        let ship = self.live_ship(miner.ship_id)?;
+        Some(pirate::PilotView {
+            identity: PilotId::Miner(miner.ship_id),
+            display_name: ship.craft.object.name.clone(),
+            observer_id: miner.observer_id,
+            connected: true,
+            encounter_after: miner.state.encounter_after,
+            ship: pirate_ship(ship, &self.live().catalog, true),
+        })
     }
 
     fn tick(&self) -> u64 {
@@ -413,6 +503,26 @@ impl<'a, 'world> Host<'a, 'world> {
 
     fn station_id(&self, home: &StationDescription) -> i64 {
         self.world.regions.id_offset + i64::from(home.id)
+    }
+
+    fn launch_from_station(
+        &mut self,
+        definition: &str,
+        name: String,
+        home: &StationDescription,
+        home_id: i64,
+        configure: impl FnOnce(&mut Ship, &mut World),
+    ) -> Option<(i64, i64)> {
+        self.spawn_ship(
+            definition,
+            ObjectProperties {
+                position: home.position,
+                name: Some(name),
+                ..ObjectProperties::default()
+            },
+            Some(home_id),
+            configure,
+        )
     }
 
     fn spawn_ship(
@@ -576,16 +686,35 @@ impl<'a, 'world> Host<'a, 'world> {
             id,
             movement,
         );
-        let collect_nearby = movement.collect
-            && context.ship.position.distance(movement.position)
-                <= (context.ship.radius * 4.0)
-                    .max(context.ship.maximum_speed * COLLECTION_APPROACH_TIME);
+        let staged_pickup = !movement.collect
+            && pilot.careful()
+            && running
+                .world
+                .entity(movement.ignore_id)
+                .is_some_and(|entity| {
+                    let object = entity.model.object();
+                    let ship = context.ship;
+                    let close = ship.position.distance_squared(object.position)
+                        <= (ship.radius * 4.0).powi(2);
+                    // The working pose can be close even while the ore is
+                    // outside the range for a routine hatch pass.
+                    let stalled_near_stage = movement.arrival_heading.is_some()
+                        && ship.position.distance_squared(movement.position)
+                            <= (ship.model_radius * 3.7).powi(2)
+                        && (ship.velocity - object.velocity).length_squared() < 8.0_f64.powi(2);
+                    object.item && (close || stalled_near_stage)
+                });
+        let collect_nearby = staged_pickup
+            || movement.collect
+                && context.ship.position.distance(movement.position)
+                    <= (context.ship.radius * 4.0)
+                        .max(context.ship.maximum_speed * COLLECTION_APPROACH_TIME);
         let centers = if collect_nearby {
             collection_centers(running, id)
         } else {
             SmallVec::new()
         };
-        let forecast = if collect_nearby {
+        let mut forecast = if collect_nearby {
             contact_forecast(
                 running,
                 context.ship,
@@ -597,11 +726,181 @@ impl<'a, 'world> Host<'a, 'world> {
         } else {
             None
         };
+        if let Some(forecast) = &mut forecast {
+            if pilot.careful()
+                && (staged_pickup || collection_hatch_open(pilot, context.ship, movement))
+                && let Some(ship) = running.world.entity(id).and_then(as_ship)
+            {
+                forecast.predict_hatch_opening(ship);
+                add_mining_pickup_neighbors(running, forecast);
+            }
+            pilot.select_pickup_hatch(forecast);
+        }
+        let hatch_pass = movement.collect
+            && context.ship.position.distance_squared(movement.position)
+                <= (context.ship.radius * 2.7).powi(2)
+            && (context.ship.velocity - movement.velocity).length_squared() <= 48.0_f64.powi(2);
         let controls = if let Some((origin, radius)) = area {
             pilot.steer_within_with_pickup(context, movement, origin, radius, forecast.as_ref())
         } else {
             pilot.steer_with_pickup(context, movement, forecast.as_ref())
         };
+        let controls = if pilot.careful()
+            && movement.drilling
+            && !context.launching
+            && movement.controls.is_none()
+        {
+            find_drill_feed(running, id, context, movement, controls)
+        } else {
+            controls
+        };
+        let controls = if pilot.careful()
+            && !context.launching
+            && (!hatch_pass || movement.guard_collection_departure)
+            && movement.controls.is_none()
+        {
+            movement
+                .departure_station
+                .filter(|_| {
+                    pilot
+                        .nominal_controls
+                        .is_some_and(|input| input.thrust >= 0.98)
+                })
+                .and_then(|station| {
+                    miners::verified_departure_thrust(running, id, station, context, controls)
+                })
+                .or_else(|| {
+                    (movement.reserve_station_envelope
+                        && movement.evade_fire
+                        && pilot
+                            .nominal_controls
+                            .is_some_and(|input| input.thrust >= 0.98)
+                        && pilot.route_waypoint.is_none_or(|waypoint| {
+                            waypoint.position.distance_squared(movement.position)
+                                < context.ship.model_radius.powi(2)
+                        }))
+                    .then(|| {
+                        miners::verified_station_approach(running, id, context, movement, controls)
+                    })
+                    .flatten()
+                })
+                .unwrap_or_else(|| protect_miner_hull(running, id, context, controls))
+        } else {
+            controls
+        };
+        let approach_to_cut = pilot.careful()
+            && movement.drilling
+            && movement.controls.is_none()
+            && (context.ship.radius * 2.0..context.ship.model_radius * 4.8)
+                .contains(&context.ship.position.distance(movement.position));
+        #[cfg(feature = "benchmark-fixtures")]
+        let before_assisted_approach = controls;
+        let steady_stage = if (movement.staged_cut
+            || staged_pickup && movement.arrival_heading.is_some())
+            && pilot.route_waypoint.is_none_or(|waypoint| {
+                waypoint.position.distance_squared(movement.position)
+                    <= (context.ship.model_radius * 0.45).powi(2)
+            }) {
+            miners::steady_stage(running, id, context, movement, controls, forecast.as_ref())
+        } else {
+            None
+        };
+        // A checked hatch approach can pass a wall that the navigation
+        // envelope treats as solid. Test the short leg to its next waypoint
+        // with the real hull and the loose ore still in the scene.
+        let hatch_leg = steady_stage.is_none()
+            && pilot.careful()
+            && movement.arrival_heading.is_some()
+            && !movement.collect
+            && !movement.staged_cut
+            && movement.controls.is_none()
+            && context.ship.velocity.length_squared() < 12.0_f64.powi(2)
+            && controls.0 < 0.045
+            && pilot.route_waypoint.is_some_and(|waypoint| {
+                let gap = context.ship.position.distance(waypoint.position);
+                let radius = context.ship.model_radius;
+                (radius * 1.2..=radius * 4.3).contains(&gap)
+            })
+            && running
+                .world
+                .entity(movement.ignore_id)
+                .is_some_and(|entity| entity.model.object().item);
+        let controls = if let Some(controls) = steady_stage {
+            controls
+        } else if movement.escape_terrain || movement.staged_cut || approach_to_cut || hatch_leg {
+            let guarded_movement = hatch_leg.then(|| Movement {
+                protected_pickup: Some(movement.ignore_id),
+                ..movement.clone()
+            });
+            verify_stalled_miner_move(
+                running,
+                id,
+                context,
+                guarded_movement.as_ref().unwrap_or(movement),
+                pilot.route_waypoint.map(|waypoint| waypoint.position),
+                controls,
+            )
+        } else {
+            controls
+        };
+        #[cfg(feature = "benchmark-fixtures")]
+        let assisted_approach = ((approach_to_cut
+            || movement.staged_cut && steady_stage.is_some())
+            && controls != before_assisted_approach)
+            .then_some(controls);
+        let controls = if staged_pickup && let Some(forecast) = &forecast {
+            forecast.guard_pickup_controls(controls, false)
+        } else {
+            controls
+        };
+        let aiming_at_rock = movement.waiting
+            && super::contact_forecast::sustained_clearance_turn(context.ship, controls)
+            && running
+                .world
+                .entity(movement.target_id)
+                .is_some_and(|entity| matches!(entity.model, EntityKind::Asteroid(_)));
+        let controls = if steady_stage.is_none()
+            && pilot.careful()
+            && (movement.protected_pickup.is_some()
+                || movement.staged_cut
+                || movement.drilling
+                || aiming_at_rock
+                || movement.avoid_deflecting_ore)
+        {
+            guard_mining_pickup(
+                running,
+                id,
+                context.ship,
+                movement.protected_pickup,
+                movement.avoid_deflecting_ore,
+                controls,
+            )
+        } else {
+            controls
+        };
+        let controls =
+            miners::recover_terrain_turn(running, id, pilot, context, movement, controls);
+        let controls = if movement.evade_fire {
+            let controls =
+                miners::avoid_pursuer_line(running, id, pilot, context, movement, controls);
+            miners::avoid_retreat_traffic(running, id, context, movement, controls)
+        } else {
+            controls
+        };
+        #[cfg(feature = "benchmark-fixtures")]
+        let before_evasion = controls;
+        let controls = if movement.evade_fire {
+            evade_mining_projectiles(running, id, pilot, context, movement, controls)
+        } else {
+            controls
+        };
+        #[cfg(feature = "benchmark-fixtures")]
+        {
+            pilot.assisted_cut_approach = assisted_approach == Some(controls);
+            pilot.evading_fire =
+                controls != before_evasion || movement.evade_fire && pilot.pursuer_dodge.is_some();
+            pilot.record_pickup_forecast(context, forecast.as_ref(), controls);
+        }
         (context, controls)
     }
 
@@ -653,20 +952,35 @@ impl PirateEnvironment for Host<'_, '_> {
         self.tick()
     }
 
-    fn players(&self) -> impl Iterator<Item = pirate::Player> {
+    fn pilots(&self) -> impl Iterator<Item = pirate::PilotView> {
         self.world
             .players
             .iter()
             .filter(|player| player.in_sector)
             .map(|player| pirate_player(self.live(), player))
+            .chain(
+                self.miners
+                    .iter()
+                    .flat_map(|miners| miners.iter())
+                    .filter_map(|miner| self.miner_pilot(miner)),
+            )
     }
 
-    fn player(&self, account: &str) -> Option<pirate::Player> {
-        self.world
-            .players
-            .iter()
-            .find(|player| player.account == account)
-            .map(|player| pirate_player(self.live(), player))
+    fn pilot(&self, id: &PilotId) -> Option<pirate::PilotView> {
+        match id {
+            PilotId::Account(account) => self
+                .world
+                .players
+                .iter()
+                .find(|player| &player.account == account)
+                .map(|player| pirate_player(self.live(), player)),
+            PilotId::Miner(id) => self
+                .miners
+                .as_ref()?
+                .iter()
+                .find(|miner| miner.ship_id == *id)
+                .and_then(|miner| self.miner_pilot(miner)),
+        }
     }
 
     fn all_player_identities(&self) -> impl Iterator<Item = (String, i64)> {
@@ -703,14 +1017,27 @@ impl PirateEnvironment for Host<'_, '_> {
         self.world.regions.nearest_station(position)
     }
 
-    fn set_cooldown(&mut self, account: &str, tick: u64) {
-        if let Some(player) = self
-            .world
-            .players
-            .iter_mut()
-            .find(|player| player.account == account)
-        {
-            player.encounter_after = tick;
+    fn set_cooldown(&mut self, id: &PilotId, tick: u64) {
+        match id {
+            PilotId::Account(account) => {
+                if let Some(player) = self
+                    .world
+                    .players
+                    .iter_mut()
+                    .find(|p| &p.account == account)
+                {
+                    player.encounter_after = tick;
+                }
+            }
+            PilotId::Miner(id) => {
+                if let Some(miner) = self
+                    .miners
+                    .as_mut()
+                    .and_then(|miners| miners.iter_mut().find(|m| m.ship_id == *id))
+                {
+                    miner.state.encounter_after = tick;
+                }
+            }
         }
     }
 
@@ -718,20 +1045,12 @@ impl PirateEnvironment for Host<'_, '_> {
         let name = self.select_dialog(request.names);
         let home_id = self.station_id(request.home);
         let mut ammunition_id = 0;
-        let (ship_id, observer_id) = self.spawn_ship(
-            request.ship,
-            ObjectProperties {
-                position: request.home.position,
-                name: Some(name),
-                ..ObjectProperties::default()
-            },
-            Some(home_id),
-            |ship, world| {
+        let (ship_id, observer_id) =
+            self.launch_from_station(request.ship, name, request.home, home_id, |ship, world| {
                 ship.craft.object.hostile = true;
                 ship.npc_state = "Pursuing";
                 ammunition_id = add_ammunition(ship, world, request.ammunition);
-            },
-        )?;
+            })?;
         Some(SpawnedPirate {
             ship_id,
             observer_id,
@@ -761,13 +1080,28 @@ impl PirateEnvironment for Host<'_, '_> {
         self.set_state(id, label);
     }
 
-    fn cargo_demand(&mut self, id: i64, victim: &str, active: bool) {
+    fn cargo_demand(&mut self, id: i64, victim: &PilotId, active: bool) {
+        let victim = match victim {
+            PilotId::Miner(ship) => {
+                let now = self.tick() as f64 * self.live().catalog.simulation.simulation_step;
+                if active
+                    && let Some(miner) = self
+                        .miners
+                        .as_deref_mut()
+                        .and_then(|miners| miners.iter_mut().find(|miner| miner.ship_id == *ship))
+                {
+                    miner.receive_cargo_demand(id, now);
+                }
+                return;
+            }
+            PilotId::Account(account) => account,
+        };
         if let Some(sender) = self.ship_name(id).map(str::to_owned)
             && self
                 .world
                 .players
                 .iter()
-                .any(|player| player.account == victim && player.connected)
+                .any(|player| &player.account == victim && player.connected)
         {
             self.state.messages.push(NpcMessage {
                 recipient: Some(victim.to_owned()),
@@ -776,6 +1110,18 @@ impl PirateEnvironment for Host<'_, '_> {
                 text: String::new(),
                 cargo_demand: Some(if active { id } else { 0 }),
             });
+        }
+    }
+
+    fn announce_attack(&mut self, id: i64, victim: &PilotId, lines: &[String]) {
+        self.say(id, "hostile", lines, &[]);
+        if let PilotId::Miner(ship) = victim
+            && let Some(miner) = self
+                .miners
+                .as_deref_mut()
+                .and_then(|miners| miners.iter_mut().find(|miner| miner.ship_id == *ship))
+        {
+            miner.receive_attack_warning(id);
         }
     }
 
@@ -910,21 +1256,17 @@ impl Host<'_, '_> {
     ) {
         let rules = &catalog.collector_spec;
         let name = name.unwrap_or_else(|| self.select_dialog(&rules.names));
-        let Some((ship_id, observer_id)) = self.spawn_ship(
-            definition,
-            ObjectProperties {
-                position: home.position,
-                name: Some(name),
-                ..ObjectProperties::default()
-            },
-            Some(home_id),
-            |ship, _| {
+        let Some((ship_id, observer_id)) =
+            self.launch_from_station(definition, name, home, home_id, |ship, _| {
                 ship.npc_state = "Collecting";
-            },
-        ) else {
+            })
+        else {
             return;
         };
-        let (hull_segments, modules) = self.live_ship(ship_id).map(equipment).unwrap_or_default();
+        let (hull_segments, modules) = self
+            .live_ship(ship_id)
+            .map(CollectorShip::equipment)
+            .unwrap_or_default();
         if let Some(collectors) = &mut self.collectors {
             collectors.push(Controller::restore(
                 ship_id,
@@ -949,27 +1291,8 @@ impl Host<'_, '_> {
 }
 
 impl CollectorEnvironment for Host<'_, '_> {
-    fn ship(&self, id: i64) -> Option<CollectorShip> {
-        let entity = self.live().entity(id)?;
-        let ship = as_ship(entity)?;
-        let catalog = &self.live().catalog;
-        let (hull_segments, modules) = equipment(ship);
-        Some(CollectorShip {
-            motion: ShipMotion::from_ship(ship, catalog, ship.craft.object.radius),
-            dead: ship.craft.object.dead,
-            docked: ship.craft.docked_to.is_some(),
-            stranded: ship.stranded(),
-            launching: ship.craft.launching > 0.0,
-            cargo_contents: ship
-                .craft
-                .cargo_contents
-                .iter()
-                .map(CargoObject::id)
-                .collect(),
-            cargo_space: ship.cargo_space,
-            hull_segments,
-            modules,
-        })
+    fn ship(&self, id: i64) -> Option<&Ship> {
+        self.live_ship(id)
     }
 
     fn item(&self, id: i64) -> Option<&GameObject> {
@@ -1017,8 +1340,8 @@ impl CollectorEnvironment for Host<'_, '_> {
         Input {
             thrust,
             turn,
-            cargo_hatch: movement.collect
-                && collection_hatch(context.ship, context.ship.model_radius, movement.position),
+            cargo_hatch: !pilot.terrain_turn_recovering()
+                && collection_hatch_open(pilot, context.ship, &movement),
             ..Input::default()
         }
     }
@@ -1174,22 +1497,6 @@ fn docking_station(station: &Station) -> DockingStation<'_> {
     }
 }
 
-fn equipment(ship: &Ship) -> (usize, usize) {
-    let hulls = ship
-        .craft
-        .hulls
-        .iter()
-        .filter(|hull| hull.present && hull.health >= 1.0)
-        .count();
-    let modules = ship
-        .craft
-        .mounts
-        .iter()
-        .filter(|mount| mount.module.is_some() && mount.health >= 1.0)
-        .count();
-    (hulls, modules)
-}
-
 fn add_ammunition(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
     let id = world.ids.entity();
     if let Some(item) = Item::new(id, definition, ObjectProperties::default(), &world.catalog) {
@@ -1200,7 +1507,7 @@ fn add_ammunition(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
     id
 }
 
-fn pirate_player(world: &World, player: &NpcPlayer) -> pirate::Player {
+fn pirate_player(world: &World, player: &NpcPlayer) -> pirate::PilotView {
     let ship = world
         .entity(player.ship_id)
         .and_then(as_ship)
@@ -1220,8 +1527,8 @@ fn pirate_player(world: &World, player: &NpcPlayer) -> pirate::Player {
                 )
             },
         );
-    pirate::Player {
-        account: player.account.clone(),
+    pirate::PilotView {
+        identity: PilotId::Account(player.account.clone()),
         display_name: player.display_name.clone(),
         observer_id: player.observer_id,
         connected: player.connected,
@@ -1395,9 +1702,9 @@ pub(crate) fn flight_context<'a>(
     context.obstacles = snapshot.capture(
         CaptureOptions {
             ship_id: id,
-            ignore_id,
+            ignore_id: if movement.drilling { 0 } else { ignore_id },
             target_id: movement.target_id,
-            can_collect: ship.craft.cargo_contents.len() < ship.cargo_space,
+            can_collect: !movement.drilling && ship.craft.cargo_contents.len() < ship.cargo_space,
             collecting: movement.collect,
             following: movement.follow_distance > 0.0,
             tick: world.tick,
@@ -1417,6 +1724,578 @@ pub(crate) fn flight_context<'a>(
         },
     );
     context
+}
+
+/// Choose a gentle feed when the real cutter is slipping off the mining face.
+fn find_drill_feed(
+    running: &RunningWorld,
+    id: i64,
+    context: FlightContext<'_>,
+    movement: &Movement,
+    controls: (f64, f64),
+) -> (f64, f64) {
+    let ship = context.ship;
+    let Some(craft) = running.world.entity(id).and_then(as_ship) else {
+        return controls;
+    };
+    if ship.position.distance_squared(movement.position) > (ship.model_radius * 1.7).powi(2)
+        || (ship.velocity - movement.velocity).length_squared() > 20.0_f64.powi(2)
+        || !craft.craft.module_active("hornDrill")
+    {
+        return controls;
+    }
+    let Some(forecast) = contact_forecast(running, ship, id, movement.ignore_id, false, &[]) else {
+        return controls;
+    };
+    let horizon = context.rules.decision_interval * 3.0;
+    let adequate = (horizon * 0.55 / context.simulation_step).ceil() as u32;
+    let mut hits = forecast.drill_contact_ticks(controls, horizon).unwrap_or(0);
+    if hits >= adequate {
+        return controls;
+    }
+    let mut chosen = controls;
+    let held = (craft.forward, craft.turn);
+    if held != controls
+        && intact_modules(craft).any(|module| {
+            module.spec.behavior == "hornDrill" && module.parts.iter().any(|part| part.biting)
+        })
+        && let Some(contact) = forecast.drill_contact_ticks(held, horizon)
+        && contact > hits + 2
+    {
+        if contact >= adequate {
+            return held;
+        }
+        (chosen, hits) = (held, contact);
+    }
+    let current = ship.spin / ship.maximum_turn_rate.max(0.01);
+    for (thrust, turn) in [
+        (controls.0, controls.1 - 0.16),
+        (controls.0, controls.1 + 0.16),
+        (0.08, controls.1),
+        (0.08, controls.1 - 0.18),
+        (0.08, controls.1 + 0.18),
+        (0.16, controls.1),
+    ] {
+        let next = (
+            thrust,
+            turn.clamp(current - 0.3, current + 0.3).clamp(-1.0, 1.0),
+        );
+        if let Some(contact) = forecast.drill_contact_ticks(next, horizon)
+            && contact > hits + 2
+        {
+            chosen = next;
+            hits = contact;
+            if hits >= adequate {
+                break;
+            }
+        }
+    }
+    chosen
+}
+
+fn guard_mining_pickup(
+    running: &RunningWorld,
+    id: i64,
+    ship: ShipMotion,
+    pickup: Option<i64>,
+    allow_adjustment: bool,
+    controls: (f64, f64),
+) -> (f64, f64) {
+    let Some(target) = nearby_mining_pickup(running, ship, pickup) else {
+        return controls;
+    };
+    let Some(craft) = running.world.entity(id).and_then(as_ship) else {
+        return controls;
+    };
+    let Some(mut forecast) = contact_forecast(running, ship, id, target, false, &[]) else {
+        return controls;
+    };
+    forecast.predict_hatch_closing(craft);
+    forecast.protect_loose_ore(pickup, allow_adjustment);
+    add_mining_pickup_neighbors(running, &mut forecast);
+    forecast.guard_clearance_controls(controls)
+}
+
+fn nearby_mining_pickup(
+    running: &RunningWorld,
+    ship: ShipMotion,
+    pickup: Option<i64>,
+) -> Option<i64> {
+    running
+        .world
+        .entities()
+        .filter_map(|entity| match &entity.model {
+            EntityKind::Item(item) if item.object.mined || pickup == Some(item.object.id) => {
+                Some(&item.object)
+            }
+            _ => None,
+        })
+        .filter_map(|item| {
+            let relative_speed = (ship.velocity - item.velocity).length().min(110.0);
+            let reach = item.radius + ship.radius + relative_speed * 1.3 + ship.acceleration * 0.08;
+            let distance = ship.position.distance_squared(item.position);
+            (!item.dead && !item.buried && distance < reach.powi(2)).then_some((distance, item.id))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+        .map(|(_, id)| id)
+}
+
+/// When broad clearance checks leave the miner stationary, try a short
+/// physically checked move toward the escape route.
+fn verify_stalled_miner_move(
+    running: &RunningWorld,
+    id: i64,
+    context: FlightContext<'_>,
+    movement: &Movement,
+    waypoint: Option<Vector>,
+    controls: (f64, f64),
+) -> (f64, f64) {
+    let ship = context.ship;
+    let waypoint =
+        waypoint.filter(|point| point.distance_squared(ship.position) > 10.0_f64.powi(2));
+    let destination = waypoint.unwrap_or(movement.position);
+    let course = destination - ship.position;
+    // A stage beyond the current bend can need the same checked pivot as
+    // an escape. Nearby cutting poses still use the staging controls.
+    let detour_to_cut = movement.staged_cut
+        && ship.position.distance_squared(movement.position) > (ship.model_radius * 4.0).powi(2)
+        && waypoint.is_some_and(|point| {
+            point.distance_squared(movement.position) > ship.model_radius.powi(2)
+        });
+    let can_pivot = movement.escape_terrain || detour_to_cut;
+    let angle = super::steering::heading_error(course.y.atan2(course.x) - ship.rotation);
+    if context.launching
+        || controls.0 > 0.045
+        || ship.velocity.length_squared() > 32.0_f64.powi(2)
+        || course.length_squared()
+            < if movement.staged_cut || waypoint.is_some() {
+                10.0_f64.powi(2)
+            } else {
+                ship.radius.powi(2)
+            }
+        || !can_pivot && angle.abs() > 0.85
+    {
+        return controls;
+    }
+    let world = &running.world;
+    let nearby = context
+        .obstacles
+        .iter()
+        .filter(|object| object.distance(ship.position) < ship.radius * 3.8)
+        .filter(|object| {
+            object.asteroid || world.entity(object.entity_id).and_then(as_ship).is_some()
+        })
+        .min_by(|a, b| {
+            // Include the pursuing craft as the target if it is nearby.
+            // The forecast already includes the neighboring asteroids.
+            a.asteroid.cmp(&b.asteroid).then_with(|| {
+                a.distance(ship.position)
+                    .total_cmp(&b.distance(ship.position))
+            })
+        });
+    let target = if movement.drilling {
+        (movement.ignore_id != 0).then_some(movement.ignore_id)
+    } else {
+        None
+    };
+    let target = target.or_else(|| nearby.map(|obstacle| obstacle.entity_id));
+    let Some(mut forecast) =
+        target.and_then(|target| contact_forecast(running, ship, id, target, false, &[]))
+    else {
+        return controls;
+    };
+    if let Some(pickup) = movement.protected_pickup
+        && nearby_mining_pickup(running, ship, Some(pickup)).is_some()
+        && let Some(craft) = world.entity(id).and_then(as_ship)
+        && let Some(item) = world.entity(pickup).map(|entity| entity.model.object())
+        && let Some(prepared) = running.prepared_collision_body(pickup)
+    {
+        forecast.predict_hatch_closing(craft);
+        forecast.track_ore_near_cut(
+            ForecastSource {
+                object: item,
+                kind: ForecastKind::GameObject,
+                prepared: Some(prepared),
+            },
+            Some(pickup),
+        );
+        add_mining_pickup_neighbors(running, &mut forecast);
+    }
+    let desired = super::steering::turn_command(angle, ship.maximum_turn_rate, 1.8);
+    let direction = course.normalized();
+    let horizon = 1.35;
+    let progress = |prediction: &super::contact_forecast::ContactPrediction| {
+        course.length() - prediction.ship.position.distance(destination)
+            + direction.dot(prediction.ship.velocity) * 0.3
+    };
+    let baseline = forecast
+        .coast_motion(controls, horizon)
+        .as_ref()
+        .map_or(0.0, progress);
+    let thrust = if movement.staged_cut {
+        [0.08, 0.16, 0.25]
+    } else {
+        [0.12, 0.23, 0.36]
+    };
+    let feed = [controls.1, desired, desired - 0.18, desired + 0.18]
+        .into_iter()
+        .filter(|_| angle.abs() <= 0.85)
+        .flat_map(|turn| thrust.map(|thrust| (thrust, turn.clamp(-1.0, 1.0))))
+        .filter_map(|input| {
+            let path = forecast.coast_motion(input, horizon)?;
+            let gain = progress(&path) - input.1.abs() * 1.5;
+            (path.safe && gain > baseline + 3.0).then_some((gain, input))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((_, input)) = feed {
+        return input;
+    }
+    if !can_pivot || angle.abs() < 0.25 || ship.maximum_turn_rate <= 0.0 {
+        return controls;
+    }
+    // A stalled ship can have clearance to rotate the long way onto a
+    // waypoint. Test both turns, including the forward leg after the turn.
+    let interval = context.rules.decision_interval.max(context.simulation_step);
+    let spin = ship.spin / ship.maximum_turn_rate;
+    [angle, angle - angle.signum() * std::f64::consts::TAU]
+        .into_iter()
+        .flat_map(|turn| {
+            let duration = turn.abs() / (ship.maximum_turn_rate * 0.8);
+            [-0.10, 0.14].map(move |change| {
+                let delay = ((duration + change) / interval).round().max(1.0) * interval;
+                (turn.signum() * 0.8, delay)
+            })
+        })
+        .filter(|(_, delay)| *delay <= 1.8)
+        .filter_map(|(turn, delay)| {
+            let input = (0.0, turn);
+            let plan = HeldControls {
+                initial: input,
+                after: Some((delay, (0.16, 0.0))),
+            };
+            let path = forecast.held_motion(plan, delay + 0.75)?;
+            let gain = progress(&path) - delay * 4.0 - (spin - turn).abs() * 2.0;
+            (path.safe && gain > baseline + 2.0).then_some((gain, input))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(controls, |(_, input)| input)
+}
+
+const PROJECTILE_EVASION_TIME: f64 = 1.2;
+
+fn incoming_projectiles(
+    world: &World,
+    position: Vector,
+    velocity: Vector,
+    radius: f64,
+    owner: Option<i64>,
+) -> impl Iterator<Item = (f64, &Projectile)> {
+    world.entities().filter_map(move |entity| {
+        let EntityKind::Projectile(shot) = &entity.model else {
+            return None;
+        };
+        let object = &shot.object;
+        if object.dead || owner.is_some() && owner == object.player_number {
+            return None;
+        }
+        let offset = object.position - position;
+        if offset.length_squared() > SIGHT_RANGE.powi(2) {
+            return None;
+        }
+        let relative = object.velocity - velocity;
+        let time = -offset.dot(relative) / relative.length_squared().max(1.0);
+        ((0.0..=PROJECTILE_EVASION_TIME).contains(&time)
+            && offset.add_scaled(relative, time).length_squared()
+                < (radius + object.radius + 65.0).powi(2))
+        .then_some((time, shot.as_ref()))
+    })
+}
+
+fn evade_mining_projectiles(
+    running: &RunningWorld,
+    id: i64,
+    pilot: &mut Pilot,
+    context: FlightContext<'_>,
+    movement: &Movement,
+    controls: (f64, f64),
+) -> (f64, f64) {
+    let world = &running.world;
+    let ship = context.ship;
+    let Some(craft) = world.entity(id).and_then(as_ship) else {
+        return controls;
+    };
+    let horizon = PROJECTILE_EVASION_TIME;
+    let held = pilot.projectile_dodge.take();
+    let follow_through = held.and_then(|dodge| {
+        let elapsed = (context.tick - dodge.starts_at) as f64 * context.simulation_step;
+        let pulse = dodge.controls.after?.0;
+        let until = (dodge.expires_at - dodge.starts_at) as f64 * context.simulation_step
+            + context.rules.decision_interval * 3.0;
+        let pursuer = world.entity(movement.hostile_pursuer?).and_then(as_ship)?;
+        let object = &pursuer.craft.object;
+        (elapsed >= pulse
+            && elapsed < until - context.simulation_step
+            && movement.controls.is_none()
+            && ship.position.distance_squared(movement.position)
+                > (ship.model_radius * 14.0).powi(2)
+            && !object.dead
+            && pursuer.craft.docked_to.is_none()
+            && pursuer.npc_state == "Fighting"
+            && object.position.distance_squared(ship.position)
+                <= world.catalog.pirate_spec.firing_distance.powi(2)
+            && clear_sight(object.position, ship.position, id, world.entities()))
+        .then_some((dodge, until - elapsed))
+    });
+    let mut threats: SmallVec<[_; MAX_PROJECTILE_FORECASTS]> = incoming_projectiles(
+        world,
+        ship.position,
+        ship.velocity,
+        ship.radius,
+        craft.craft.object.player_number,
+    )
+    .collect();
+    if threats.is_empty() && follow_through.is_none() {
+        return controls;
+    }
+    let has_threats = !threats.is_empty();
+    #[cfg(feature = "benchmark-fixtures")]
+    if has_threats {
+        pilot.projectile_forecast = Some(super::flight::ProjectileForecast {
+            tracked: threats.len().min(MAX_PROJECTILE_FORECASTS),
+            ..Default::default()
+        });
+    }
+    threats.sort_unstable_by(|(a, shot_a), (b, shot_b)| {
+        a.total_cmp(b)
+            .then_with(|| shot_a.object.id.cmp(&shot_b.object.id))
+    });
+    let remaining = threats
+        .iter()
+        .take(MAX_PROJECTILE_FORECASTS)
+        .next_back()
+        .map_or(horizon, |(time, _)| (time + 0.12).min(horizon));
+    let anchor = context
+        .obstacles
+        .iter()
+        .filter(|object| {
+            object.asteroid
+                || object.station
+                || world.entity(object.entity_id).and_then(as_ship).is_some()
+        })
+        .filter(|object| running.prepared_collision_body(object.entity_id).is_some())
+        .min_by(|a, b| {
+            a.distance(ship.position)
+                .total_cmp(&b.distance(ship.position))
+        })
+        .map(|object| object.entity_id)
+        .or_else(|| {
+            // Docking can provide already verified controls without filling
+            // the pilot's obstacle list. The station still has a collider.
+            world
+                .entities()
+                .filter_map(as_station)
+                .map(|station| &station.craft.object)
+                .filter(|object| running.prepared_collision_body(object.id).is_some())
+                .min_by(|a, b| {
+                    a.position
+                        .distance_squared(ship.position)
+                        .total_cmp(&b.position.distance_squared(ship.position))
+                })
+                .map(|object| object.id)
+        });
+    let Some(mut forecast) = anchor.and_then(|target| {
+        let docking =
+            movement.controls.is_some() && world.entity(target).and_then(as_station).is_some();
+        contact_forecast(running, ship, id, target, docking, &[])
+    }) else {
+        return controls;
+    };
+    forecast.avoid_projectiles(threats.into_iter().map(|(_, shot)| shot));
+    let hold = |initial| HeldControls {
+        initial,
+        after: None,
+    };
+    let Some(baseline) = forecast.held_motion(hold(controls), horizon) else {
+        return controls;
+    };
+    #[cfg(feature = "benchmark-fixtures")]
+    if let Some(sample) = &mut pilot.projectile_forecast {
+        sample.projected = true;
+        sample.danger = baseline.projectile_hit;
+    }
+    if let Some(dodge) = held.filter(|dodge| has_threats && context.tick < dodge.expires_at) {
+        let elapsed = (context.tick - dodge.starts_at) as f64 * context.simulation_step;
+        let plan = dodge.controls.remaining(elapsed);
+        // A different turn can put the hull back in front of the same
+        // volley. Keep the checked maneuver while it still clears the shots.
+        if forecast
+            .held_motion(plan, horizon)
+            .is_some_and(|path| path.safe)
+        {
+            pilot.projectile_dodge = Some(dodge);
+            return plan.initial;
+        }
+    }
+    if let Some((dodge, seconds)) = follow_through {
+        // Avoid undoing the lateral departure as the pirate lines up its
+        // next shot. Keep advancing while the checked lane stays clear.
+        let plan = HeldControls {
+            initial: (controls.0.max(0.7), 0.0),
+            after: Some((seconds, controls)),
+        };
+        if forecast.held_motion(plan, horizon).is_some_and(|path| {
+            path.safe
+                && path.ship.position.distance(movement.position)
+                    <= baseline.ship.position.distance(movement.position) + ship.model_radius
+        }) {
+            pilot.projectile_dodge = Some(dodge);
+            return plan.initial;
+        }
+    }
+    if !baseline.projectile_hit {
+        return controls;
+    }
+    let initial_gap = ship.position.distance(movement.position);
+    let interval = context.rules.decision_interval;
+    // A turn while coasting may leave the hull on the shot's path. Give
+    // the same collision forecast powered options even at zero throttle.
+    let thrusts = [0.0, controls.0 * 0.6, controls.0, 0.35, 0.7, 1.0];
+    #[cfg(feature = "benchmark-fixtures")]
+    let mut accepted = 0;
+    let choice = [-1.0, -0.7, -0.36, 0.0, 0.36, 0.7, 1.0]
+        .into_iter()
+        .flat_map(|turn| {
+            thrusts
+                .into_iter()
+                .enumerate()
+                .filter(|(index, thrust)| {
+                    (*index < 3 || controls.0 < 0.35) && !thrusts[..*index].contains(thrust)
+                })
+                .map(move |(_, thrust)| (thrust, (controls.1 + turn).clamp(-1.0, 1.0)))
+        })
+        .flat_map(|input| [interval * 2.0, interval * 3.0].map(|delay| (input, delay)))
+        .filter_map(|(input, delay)| {
+            let plan = HeldControls {
+                initial: input,
+                after: Some((delay, controls)),
+            };
+            let path = forecast.held_motion(plan, horizon)?;
+            let gain = initial_gap
+                - path.ship.position.distance(movement.position)
+                - (input.1 - controls.1).abs() * 18.0;
+            #[cfg(feature = "benchmark-fixtures")]
+            {
+                accepted += usize::from(path.safe);
+            }
+            path.safe.then_some((gain, plan))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    #[cfg(feature = "benchmark-fixtures")]
+    if let Some(sample) = &mut pilot.projectile_forecast {
+        sample.clear_inputs = accepted;
+    }
+    if let Some((_, plan)) = choice {
+        pilot.projectile_dodge = Some(ProjectileDodge {
+            controls: plan,
+            starts_at: context.tick,
+            expires_at: context.tick + (remaining / context.simulation_step).ceil() as u64,
+        });
+        return plan.initial;
+    }
+    controls
+}
+
+fn protect_miner_hull(
+    running: &RunningWorld,
+    id: i64,
+    context: FlightContext<'_>,
+    controls: (f64, f64),
+) -> (f64, f64) {
+    use super::perception::closest_point_on_segment;
+
+    let motion = context.ship;
+    let horizon = 1.4;
+    let forward = super::flight::direction_of(motion.rotation);
+    let ahead = motion.position
+        + motion.velocity * horizon
+        + forward * (motion.acceleration * controls.0 * context.rules.decision_interval * horizon);
+    let nearby = context
+        .obstacles
+        .iter()
+        .filter(|obstacle| {
+            let craft = running
+                .world
+                .entity(obstacle.entity_id)
+                .is_some_and(|entity| {
+                    as_ship(entity).is_some_and(|ship| {
+                        !ship.craft.object.dead && ship.craft.docked_to.is_none()
+                    })
+                });
+            (obstacle.asteroid || obstacle.station || craft)
+                && closest_point_on_segment(
+                    obstacle.position,
+                    motion.position,
+                    ahead - obstacle.velocity * horizon,
+                )
+                .distance_squared(obstacle.position)
+                    <= (obstacle.radius + motion.radius + 10.0).powi(2)
+        })
+        .min_by(|a, b| {
+            a.distance(motion.position)
+                .total_cmp(&b.distance(motion.position))
+        });
+    let Some(forecast) = nearby
+        .and_then(|obstacle| contact_forecast(running, motion, id, obstacle.entity_id, false, &[]))
+    else {
+        return controls;
+    };
+    let Some(mut least_damage) = forecast
+        .coast_motion(controls, horizon)
+        .filter(|path| !path.safe)
+    else {
+        return controls;
+    };
+    let mut best = controls;
+    for input in [
+        (controls.0 * 0.5, controls.1),
+        (0.0, controls.1),
+        (controls.0 * 0.5, controls.1 * 0.4),
+        (0.0, controls.1 * 0.4),
+        (0.0, 0.0),
+        (0.0, (controls.1 + 0.55).clamp(-1.0, 1.0)),
+        (0.0, (controls.1 - 0.55).clamp(-1.0, 1.0)),
+        (0.3, (controls.1 + 0.55).clamp(-1.0, 1.0)),
+        (0.3, (controls.1 - 0.55).clamp(-1.0, 1.0)),
+    ] {
+        let Some(path) = forecast.coast_motion(input, horizon) else {
+            continue;
+        };
+        if path.safe {
+            return input;
+        }
+        if path.collision_damage < least_damage.collision_damage
+            || path.collision_damage == least_damage.collision_damage
+                && path.seconds > least_damage.seconds + context.rules.decision_interval * 0.5
+        {
+            (best, least_damage) = (input, path);
+        }
+    }
+    best
+}
+
+fn collection_hatch_open(pilot: &Pilot, ship: ShipMotion, movement: &Movement) -> bool {
+    if !movement.collect {
+        return false;
+    }
+    if !pilot.careful() {
+        return collection_hatch(ship, ship.model_radius, movement.position);
+    }
+    let offset = movement.position - ship.position;
+    let closing = (ship.velocity - movement.velocity)
+        .dot(offset.normalized())
+        .max(0.0);
+    !movement.guard_collection_departure
+        && offset.length_squared() <= (ship.radius * 3.8 + closing * 0.35).powi(2)
 }
 
 fn collection_centers(running: &RunningWorld, id: i64) -> SmallVec<[Vector; 4]> {
@@ -1443,6 +2322,18 @@ fn contact_forecast<'a>(
     docking: bool,
     centers: &'a [Vector],
 ) -> Option<ContactForecast<'a>> {
+    contact_forecast_with_terrain_reach(running, motion, ship, target, docking, centers, 0.0)
+}
+
+fn contact_forecast_with_terrain_reach<'a>(
+    running: &'a RunningWorld,
+    motion: ShipMotion,
+    ship: i64,
+    target: i64,
+    docking: bool,
+    centers: &'a [Vector],
+    terrain_reach: f64,
+) -> Option<ContactForecast<'a>> {
     let world = &running.world;
     let ship_entity = world.entity(ship)?;
     let ship_model = as_ship(ship_entity)?;
@@ -1451,10 +2342,21 @@ fn contact_forecast<'a>(
     let source = |entity: &'a Entity| {
         let object = entity.model.object();
         let kind = match &entity.model {
+            EntityKind::Ship(other)
+                if object.id != ship
+                    && other.craft.docked_to.is_none()
+                    && other.craft.transit_time == 0.0 =>
+            {
+                ForecastKind::PoweredShip {
+                    motion: ShipMotion::from_ship(other, &world.catalog, object.radius),
+                    controls: (other.forward, other.turn),
+                }
+            }
             EntityKind::Ship(_) => ForecastKind::Ship,
             EntityKind::Station(station) => ForecastKind::Station {
                 local_movement_radius: station.local_movement_radius,
             },
+            EntityKind::Asteroid(rock) if rock.decaying() => ForecastKind::DecayingAsteroid,
             EntityKind::Asteroid(_) => ForecastKind::Asteroid,
             _ => ForecastKind::GameObject,
         };
@@ -1464,7 +2366,7 @@ fn contact_forecast<'a>(
             prepared: running.prepared_collision_body(object.id),
         }
     };
-    Some(ContactForecast::new(
+    let mut forecast = ContactForecast::with_terrain_reach(
         ForecastOptions {
             catalog: &world.catalog,
             ship_motion: motion,
@@ -1482,14 +2384,30 @@ fn contact_forecast<'a>(
         source(target_entity),
         world
             .entities()
-            .filter(|entity| {
-                matches!(
-                    entity.model,
-                    EntityKind::Station(_) | EntityKind::Asteroid(_)
-                )
+            .filter(|entity| match &entity.model {
+                EntityKind::Station(_) | EntityKind::Asteroid(_) => true,
+                EntityKind::Ship(craft) => craft.craft.docked_to.is_none(),
+                _ => false,
             })
             .map(source),
-    ))
+        terrain_reach,
+    );
+    forecast.prepare_drill(ship_model);
+    Some(forecast)
+}
+
+fn add_mining_pickup_neighbors<'a>(running: &'a RunningWorld, forecast: &mut ContactForecast<'a>) {
+    forecast.add_pickup_neighbors(running.world.entities().filter_map(|entity| {
+        let EntityKind::Item(item) = &entity.model else {
+            return None;
+        };
+        let object = &item.object;
+        Some(ForecastSource {
+            object,
+            kind: ForecastKind::GameObject,
+            prepared: running.prepared_collision_body(object.id),
+        })
+    }));
 }
 
 #[cfg(test)]

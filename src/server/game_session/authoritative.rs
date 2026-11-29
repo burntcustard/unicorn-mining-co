@@ -31,6 +31,8 @@ use crate::websocket::{MAX_SOCKET_BUFFER, WebSocket};
 
 #[cfg(feature = "benchmark-fixtures")]
 mod benchmark_fixtures;
+#[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+pub use benchmark_fixtures::mining::MiningCase;
 mod connection;
 mod snapshot;
 use snapshot::send_snapshot;

@@ -55,9 +55,18 @@ pub struct State {
     pub input: Input,
 }
 
+/// Existing saves identify a human pilot by account. An NPC keeps its ship ID
+/// when observers are reassigned after a restart.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum PilotId {
+    Account(String),
+    Miner(i64),
+}
+
 #[derive(Clone, Debug)]
-pub struct Player {
-    pub account: String,
+pub struct PilotView {
+    pub identity: PilotId,
     pub display_name: String,
     pub observer_id: i64,
     pub connected: bool,
@@ -138,20 +147,27 @@ pub struct SpawnedPirate {
 
 pub trait PirateEnvironment {
     fn tick(&self) -> u64;
-    fn players(&self) -> impl Iterator<Item = Player>;
-    fn player(&self, account: &str) -> Option<Player>;
+    fn pilots(&self) -> impl Iterator<Item = PilotView>;
+    fn pilot(&self, id: &PilotId) -> Option<PilotView>;
     fn all_player_identities(&self) -> impl Iterator<Item = (String, i64)>;
     fn observer_ship(&self, observer: i64) -> Option<ShipView>;
     fn ship(&self, id: i64) -> Option<ShipView>;
     fn loot(&self, id: i64) -> Option<LootView>;
     fn can_see(&self, ship: i64, target: i64) -> bool;
     fn nearest_station(&mut self, position: Vector) -> Option<StationDescription>;
-    fn set_cooldown(&mut self, account: &str, tick: u64);
+    fn set_cooldown(&mut self, id: &PilotId, tick: u64);
     fn spawn(&mut self, request: SpawnRequest<'_>) -> Option<SpawnedPirate>;
     fn remove(&mut self, ship: i64, observer: i64);
     fn set_input(&mut self, observer: i64, input: Input);
     fn set_state(&mut self, ship: i64, activity: Activity);
-    fn cargo_demand(&mut self, ship: i64, victim: &str, active: bool);
+    fn cargo_demand(&mut self, ship: i64, victim: &PilotId, active: bool);
+    fn announce_cargo_demand(&mut self, ship: i64, victim: &PilotId, lines: &[String]) {
+        self.say(ship, lines, &[]);
+        self.cargo_demand(ship, victim, true);
+    }
+    fn announce_attack(&mut self, ship: i64, _victim: &PilotId, lines: &[String]) {
+        self.say(ship, lines, &[]);
+    }
     fn release_cargo(&mut self, ship: i64) -> bool;
     fn sell_cargo(&mut self, ship: i64, credits: &mut f64, exclude: Option<i64>);
     fn say(&mut self, ship: i64, lines: &[String], replacements: &[(&str, &str)]);
@@ -177,7 +193,7 @@ pub trait PirateEnvironment {
 pub struct SavedPirate {
     pub ship_id: i64,
     pub state: State,
-    pub victim: String,
+    pub victim: PilotId,
     pub aggressors: Vec<String>,
     pub aggressor_ships: Vec<i64>,
     pub loot: Vec<i64>,
@@ -189,7 +205,7 @@ struct Pirate {
     ship_id: i64,
     observer_id: i64,
     state: State,
-    victim: String,
+    victim: PilotId,
     aggressors: HashSet<i64>,
     loot: Vec<i64>,
     loot_target: Option<i64>,
@@ -206,9 +222,10 @@ pub struct Manager {
 
 impl Manager {
     pub fn references_player(&self, account: &str, observer: i64) -> bool {
-        self.pirates
-            .iter()
-            .any(|pirate| pirate.victim == account || pirate.aggressors.contains(&observer))
+        self.pirates.iter().any(|pirate| {
+            matches!(&pirate.victim, PilotId::Account(id) if id == account)
+                || pirate.aggressors.contains(&observer)
+        })
     }
 
     pub fn dispatch(&mut self, catalog: &Catalog, environment: &mut impl PirateEnvironment) {
@@ -225,7 +242,7 @@ impl Manager {
             return;
         }
         let players: Vec<_> = environment
-            .players()
+            .pilots()
             .filter(|player| {
                 player.connected
                     && player.ship.available()
@@ -234,7 +251,7 @@ impl Manager {
             })
             .collect();
         for player in players {
-            if self.pirates.iter().any(|npc| npc.victim == player.account) {
+            if self.pirates.iter().any(|npc| npc.victim == player.identity) {
                 continue;
             }
             let Some(home) = environment
@@ -253,7 +270,7 @@ impl Manager {
             let Some(spawned) = environment.spawn(request) else {
                 continue;
             };
-            let mut npc = Pirate::new(spawned.ship_id, spawned.observer_id, player.account);
+            let mut npc = Pirate::new(spawned.ship_id, spawned.observer_id, player.identity);
             npc.state = State {
                 destination: player.ship.motion.position,
                 credits: rules.starting_credits,
@@ -278,6 +295,14 @@ impl Manager {
 
     pub fn ship_ids(&self) -> impl Iterator<Item = i64> + '_ {
         self.pirates.iter().map(|npc| npc.ship_id)
+    }
+
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    pub(super) fn benchmark_encounter(&self, victim: i64) -> Option<(i64, &State)> {
+        self.pirates
+            .iter()
+            .find(|pirate| pirate.victim == PilotId::Miner(victim))
+            .map(|pirate| (pirate.ship_id, &pirate.state))
     }
 
     pub fn hits(
@@ -349,7 +374,7 @@ impl Manager {
             let SimulationEvent::ItemCollected { by, item_id, .. } = event else {
                 continue;
             };
-            let Some(player) = environment.players().find(|player| {
+            let Some(player) = environment.pilots().find(|player| {
                 player.observer_id == *by && player.connected && player.ship.available()
             }) else {
                 continue;
@@ -366,10 +391,10 @@ impl Manager {
                     continue;
                 }
                 environment.cargo_demand(npc.ship_id, &npc.victim, false);
-                if npc.victim != player.account {
+                if npc.victim != player.identity {
                     environment.set_cooldown(&npc.victim, cooldown(tick, catalog));
                 }
-                npc.victim.clone_from(&player.account);
+                npc.victim.clone_from(&player.identity);
                 let state = &mut npc.state;
                 state.victim_ship_id = player.ship.id;
                 state.victim_visible = environment.can_see(npc.ship_id, player.ship.id);
@@ -437,7 +462,7 @@ impl Manager {
         saved: SavedPirate,
         environment: &mut impl PirateEnvironment,
     ) -> bool {
-        if environment.player(&saved.victim).is_none() {
+        if environment.pilot(&saved.victim).is_none() {
             return false;
         }
         let mut npc = Pirate::new(saved.ship_id, observer, saved.victim);
@@ -445,12 +470,12 @@ impl Manager {
         npc.loot = saved.loot;
         npc.loot_target = saved.loot_target;
         npc.ammunition = saved.ammunition;
-        npc.aggressors.extend(
-            saved
-                .aggressors
-                .iter()
-                .filter_map(|account| environment.player(account).map(|player| player.observer_id)),
-        );
+        npc.aggressors
+            .extend(saved.aggressors.into_iter().filter_map(|account| {
+                environment
+                    .pilot(&PilotId::Account(account))
+                    .map(|player| player.observer_id)
+            }));
         npc.aggressors.extend(
             saved
                 .aggressor_ships
@@ -465,7 +490,7 @@ impl Manager {
 }
 
 impl Pirate {
-    fn new(ship_id: i64, observer_id: i64, victim: String) -> Self {
+    fn new(ship_id: i64, observer_id: i64, victim: PilotId) -> Self {
         Self {
             ship_id,
             observer_id,
@@ -515,7 +540,7 @@ impl Pirate {
         let dialog = &catalog.pirate_dialog;
         if self.collecting() {
             if environment
-                .player(&self.victim)
+                .pilot(&self.victim)
                 .is_some_and(|victim| victim.observer_id == attacker)
             {
                 &dialog.broken_truce
@@ -559,7 +584,7 @@ impl Pirate {
         state.countdown = -1;
         state.input.fire = false;
         environment.set_state(self.ship_id, state.activity);
-        environment.say(self.ship_id, lines, &[]);
+        environment.announce_attack(self.ship_id, &self.victim, lines);
     }
 
     fn update_attack(&mut self, now: f64, catalog: &Catalog, environment: &impl PirateEnvironment) {
@@ -596,7 +621,7 @@ impl Pirate {
     fn update_warning(
         &mut self,
         now: f64,
-        victim: &Player,
+        victim: &PilotView,
         catalog: &Catalog,
         environment: &mut impl PirateEnvironment,
     ) {
@@ -612,8 +637,7 @@ impl Pirate {
             state.warned_at = state.re_demand_after + rules.re_demand_delay - rules.demand_delay;
             state.re_demand_after = 0.0;
             state.countdown = rules.countdown_from + 1;
-            environment.say(self.ship_id, &dialog.cargo_re_demand, &[]);
-            environment.cargo_demand(self.ship_id, &self.victim, true);
+            environment.announce_cargo_demand(self.ship_id, &self.victim, &dialog.cargo_re_demand);
         }
         let elapsed = now - state.warned_at + 1e-9;
         let remaining =
@@ -639,12 +663,12 @@ impl Pirate {
 
     fn call_off_docked(&mut self, environment: &mut impl PirateEnvironment, catalog: &Catalog) {
         let docked: Vec<_> = environment
-            .players()
+            .pilots()
             .filter(|player| player.ship.docked)
             .collect();
         for player in docked {
             let victim =
-                player.account == self.victim && player.ship.id == self.state.victim_ship_id;
+                player.identity == self.victim && player.ship.id == self.state.victim_ship_id;
             if !(self.aggressors.contains(&player.observer_id)
                 || victim && self.state.activity <= Activity::Search && !self.state.cargo_accepted)
             {
@@ -682,7 +706,7 @@ impl Pirate {
         if self.state.activity > Activity::Search && !returning {
             return;
         }
-        let Some(victim) = environment.player(&self.victim) else {
+        let Some(victim) = environment.pilot(&self.victim) else {
             return;
         };
         self.state.victim_visible = victim.ship.id == self.state.victim_ship_id
@@ -758,7 +782,7 @@ impl Pirate {
             return;
         }
         let nearest = environment
-            .players()
+            .pilots()
             .filter(|player| {
                 player.connected
                     && (self.aggressors.is_empty() || self.aggressors.contains(&player.observer_id))
@@ -780,15 +804,15 @@ impl Pirate {
                 state.spawned_at = now;
             }
             state.search_expired = false;
-            if self.victim != player.account {
+            if self.victim != player.identity {
                 environment.set_cooldown(&self.victim, cooldown(environment.tick(), catalog));
             }
-            if self.victim != player.account || state.victim_ship_id != player.ship.id {
+            if self.victim != player.identity || state.victim_ship_id != player.ship.id {
                 self.loot.clear();
                 state.victim_releasing_cargo = false;
                 state.cargo_accepted = false;
             }
-            self.victim = player.account;
+            self.victim = player.identity;
             state.victim_ship_id = player.ship.id;
             state.player_seen = true;
             state.activity = Activity::Pursuing;
@@ -838,7 +862,7 @@ impl Pirate {
             self.loot.clear();
             self.aggressors.clear();
             environment.cargo_demand(self.ship_id, &self.victim, false);
-            if let Some(victim) = environment.player(&self.victim) {
+            if let Some(victim) = environment.pilot(&self.victim) {
                 environment.say(
                     self.ship_id,
                     &dialog.defeat,
@@ -889,7 +913,7 @@ impl Pirate {
         if now + 1e-9 >= self.state.think_after {
             self.observe(&ship, now, catalog, environment);
         }
-        let Some(victim) = environment.player(&self.victim) else {
+        let Some(victim) = environment.pilot(&self.victim) else {
             self.remove(tick, catalog, environment);
             return false;
         };
@@ -912,7 +936,7 @@ impl Pirate {
     fn track_surrender(
         &mut self,
         ship: &ShipView,
-        victim: &Player,
+        victim: &PilotView,
         now: f64,
         catalog: &Catalog,
         environment: &mut impl PirateEnvironment,
@@ -984,15 +1008,14 @@ impl Pirate {
             state.countdown = rules.countdown_from + 1;
             state.following = false;
             state.think_after = 0.0;
-            environment.say(self.ship_id, &dialog.cargo_demand, &[]);
-            environment.cargo_demand(self.ship_id, &self.victim, true);
+            environment.announce_cargo_demand(self.ship_id, &self.victim, &dialog.cargo_demand);
         }
     }
 
     fn input_for(
         &mut self,
         ship: &ShipView,
-        victim: &Player,
+        victim: &PilotView,
         now: f64,
         catalog: &Catalog,
         environment: &mut impl PirateEnvironment,
@@ -1138,13 +1161,7 @@ impl Pirate {
                 input.cargo_hatch =
                     collection_hatch(ship.motion, ship.motion.model_radius, item.position);
                 input.autogun_active = false;
-                let movement = Movement {
-                    position: item.position,
-                    velocity: item.velocity,
-                    ignore_id: id,
-                    collect: true,
-                    ..Movement::default()
-                };
+                let movement = Movement::pickup(id, item.position, item.velocity);
                 return self.steer(input, &movement, environment);
             }
             if !full && victim.ship.releasing_cargo && waiting {

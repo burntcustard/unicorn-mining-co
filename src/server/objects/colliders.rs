@@ -17,6 +17,7 @@ use crate::specs::{
     CargoGeometry, GAME_OBJECT_FRICTION, HULL_BOUNCINESS, HULL_Z_INDEX, HullSegment, ModelPart,
     Module, Point,
 };
+use crate::utilities::approach::approach;
 use crate::utilities::vector::Vector;
 
 use super::craft::Craft;
@@ -308,12 +309,52 @@ impl Craft {
         &self,
         use_colliders: impl FnOnce(&[ColliderGeometry<'_, ObjectCollider>]),
     ) {
+        self.hitboxes(None, use_colliders);
+    }
+
+    pub(crate) fn with_open_hatches(
+        &self,
+        use_colliders: impl FnOnce(&[ColliderGeometry<'_, ObjectCollider>]),
+    ) {
+        self.with_projected_hatches(f64::INFINITY, 1.0, true, use_colliders);
+    }
+
+    pub(crate) fn with_projected_hatches(
+        &self,
+        seconds: f64,
+        power: f64,
+        open: bool,
+        use_colliders: impl FnOnce(&[ColliderGeometry<'_, ObjectCollider>]),
+    ) {
+        self.hitboxes(Some((seconds, power, open)), use_colliders);
+    }
+
+    fn hitboxes(
+        &self,
+        projected_hatches: Option<(f64, f64, bool)>,
+        use_colliders: impl FnOnce(&[ColliderGeometry<'_, ObjectCollider>]),
+    ) {
         if self.docked() || self.transit_time != 0.0 {
             use_colliders(&[]);
             return;
         }
 
         let object = &self.object;
+        let hatch_state = |part: &super::craft::ModulePart, mount: &super::craft::Mount, spec| {
+            let Some((seconds, power, open)) = projected_hatches else {
+                return (part.active, part.activation_progress);
+            };
+            let mut projected = *part;
+            projected.set_active(spec, mount.health_activated, f64::from(open));
+            let target = projected.active * power;
+            let rate = projected.activation_rate(target, spec);
+            let progress = if seconds.is_infinite() {
+                target
+            } else {
+                approach(projected.activation_progress, target, rate * seconds)
+            };
+            (projected.active, progress)
+        };
         let mut cache = self
             .collider_cache
             .lock()
@@ -339,7 +380,7 @@ impl Craft {
                 open_hatches[mount.hull] |= module
                     .parts
                     .iter()
-                    .any(|part| part.activation_progress > self.hatch_opening_threshold);
+                    .any(|part| hatch_state(part, mount, spec).1 > self.hatch_opening_threshold);
             }
             let mount_side = if mount.position.y < 0.0 {
                 -1.0
@@ -361,12 +402,18 @@ impl Craft {
                     definition,
                     mirror: model.mirror_with_mount && mount.position.y < 0.0,
                     mount_side,
-                    progress: if dynamic {
+                    progress: if hatch {
+                        hatch_state(part, mount, spec).1
+                    } else if dynamic {
                         part.activation_progress
                     } else {
                         0.0
                     },
-                    active: part.active == 1.0,
+                    active: if hatch {
+                        hatch_state(part, mount, spec).0
+                    } else {
+                        part.active
+                    } == 1.0,
                     aim_rotation: module.aim_rotation,
                     retraction,
                 };
@@ -454,20 +501,19 @@ impl Craft {
                 if retracts && part.activation_progress == 0.0 {
                     continue;
                 }
+                let (active, progress) = if hatch {
+                    hatch_state(part, mount, spec)
+                } else {
+                    (part.active, part.activation_progress)
+                };
                 let physical = object.physics
                     && !spec.disable_physics
                     && !model.catches
-                    && !(hatch && part.active == 0.0 && part.activation_progress == 0.0);
+                    && (!hatch || active != 0.0 || progress != 0.0);
                 let collides = physical
-                    || model.catches
-                        && part.active != 0.0
-                        && part.activation_progress > self.hatch_opening_threshold;
+                    || model.catches && active != 0.0 && progress > self.hatch_opening_threshold;
                 let bounciness = if drill {
-                    if part.activation_progress > spec.activation_threshold {
-                        -0.4
-                    } else {
-                        HULL_BOUNCINESS
-                    }
+                    part.drill_bounciness(spec)
                 } else {
                     spec.bounciness.unwrap_or(HULL_BOUNCINESS)
                 };
@@ -986,6 +1032,113 @@ mod tests {
         ship.craft.update_modules(4.0, 1.0, Some(27));
         assert_eq!(ship.craft.tracked_collision_source(), settled);
         assert_eq!(ship.craft.collision_source(), exact_settled);
+    }
+
+    #[test]
+    fn hatch_projection_matches_the_open_ship_and_keeps_the_live_hatches_closed() {
+        let catalog = Catalog::load().unwrap();
+        let mut next = 0;
+        let mut ship =
+            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
+                next -= 1;
+                next
+            })
+            .expect("stock ship");
+        let mut projected = Vec::new();
+        ship.craft.with_open_hatches(|colliders| {
+            projected.extend(
+                colliders
+                    .iter()
+                    .filter(|collider| collider.catches)
+                    .map(|collider| (collider.pose, collider.radius, collider.collides)),
+            );
+        });
+        assert_eq!(projected.len(), 2);
+        assert!(projected.iter().all(|(_, _, collides)| *collides));
+        assert!(!ship.craft.module_active("cargoHatch"));
+        ship.craft.with_hitboxes(|colliders| {
+            assert!(
+                colliders
+                    .iter()
+                    .all(|collider| !collider.catches || !collider.collides)
+            );
+        });
+
+        ship.craft.set_module_active("cargoHatch", true);
+        ship.craft.update_modules(4.0, 1.0, Some(30));
+        let mut opened = Vec::new();
+        ship.craft.with_hitboxes(|colliders| {
+            opened.extend(
+                colliders
+                    .iter()
+                    .filter(|collider| collider.catches)
+                    .map(|collider| (collider.pose, collider.radius, collider.collides)),
+            );
+        });
+        assert_eq!(projected, opened);
+    }
+
+    #[test]
+    fn projected_opening_moves_the_doors_and_clears_only_the_mounted_hulls() {
+        let catalog = Catalog::load().unwrap();
+        let mut next = 0;
+        let mut ship =
+            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
+                next -= 1;
+                next
+            })
+            .expect("stock ship");
+        ship.craft.set_module_active("cargoHatch", true);
+        let snapshot = |colliders: &[ColliderGeometry<'_, ObjectCollider>]| {
+            colliders
+                .iter()
+                .map(|collider| {
+                    (
+                        collider.user_data.part,
+                        collider.pose,
+                        collider.collides,
+                        collider.physical,
+                        collider.outline.map(<[Point]>::to_vec),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (index, open) in [false, true].into_iter().enumerate() {
+            let mut projected = Vec::new();
+            ship.craft
+                .with_projected_hatches(0.2, 1.0, true, |colliders| {
+                    projected = snapshot(colliders);
+                    assert_eq!(
+                        colliders.iter().filter(|c| c.catches && c.collides).count(),
+                        if open { 2 } else { 0 }
+                    );
+                    for hull in [1, 6] {
+                        assert!(
+                            colliders
+                                .iter()
+                                .any(|c| c.user_data.part == ColliderPart::Hull(hull)
+                                    && c.physical != open)
+                        );
+                    }
+                    assert!(
+                        colliders
+                            .iter()
+                            .any(|c| c.user_data.part == ColliderPart::Hull(0) && c.physical)
+                    );
+                });
+            ship.craft.update_modules(0.2, 1.0, Some(index as u64));
+            ship.craft
+                .with_hitboxes(|colliders| assert_eq!(projected, snapshot(colliders)));
+        }
+        let mut closing = Vec::new();
+        ship.craft
+            .with_projected_hatches(0.2, 1.0, false, |colliders| {
+                closing = snapshot(colliders);
+            });
+        ship.craft.set_module_active("cargoHatch", false);
+        ship.craft.update_modules(0.2, 1.0, Some(2));
+        ship.craft
+            .with_hitboxes(|colliders| assert_eq!(closing, snapshot(colliders)));
     }
 
     #[test]

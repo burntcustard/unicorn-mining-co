@@ -25,6 +25,30 @@ pub struct RoutePlan {
 }
 
 impl RoutePlan {
+    #[cfg(feature = "benchmark-fixtures")]
+    pub(super) fn recorded_path(&self) -> Option<serde_json::Value> {
+        (!self.points.is_empty()).then(|| {
+            serde_json::json!({
+                "points": self.points,
+                "target": self.target,
+                "tick": self.tick,
+                "partial": self.partial,
+            })
+        })
+    }
+
+    /// Return the next visible leg beyond a waypoint reached at a real bend.
+    pub(super) fn onward_leg(&self, waypoint: Vector, radius: f64) -> Option<Vector> {
+        if self.points.first().copied() != Some(waypoint) {
+            return None;
+        }
+        self.points[1..]
+            .iter()
+            .rev()
+            .find(|&&point| clear_segment(waypoint, point, radius, &self.obstacles, false))
+            .map(|&point| (point - waypoint).normalized())
+    }
+
     /// Returns the visible destination or the next usable waypoint and whether a detour is active.
     pub fn waypoint(&mut self, options: RouteOptions, obstacles: &[Obstacle]) -> (Vector, bool) {
         let RouteOptions {
