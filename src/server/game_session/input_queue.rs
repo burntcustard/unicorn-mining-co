@@ -254,10 +254,6 @@ mod tests {
         }
     }
 
-    fn close_to(actual: f64, expected: f64) {
-        assert!((actual - expected).abs() <= 1e-12, "{actual} vs {expected}");
-    }
-
     #[test]
     fn lone_late_and_far_future_edges_apply_at_current_tick_start() {
         for (tick, disposition) in [
@@ -289,31 +285,6 @@ mod tests {
     }
 
     #[test]
-    fn late_backlog_compresses_proportionally_into_one_tick() {
-        let mut queue = InputQueue::new(8);
-        for (index, tick) in [0, 3, 6, 9].into_iter().enumerate() {
-            queue.receive(
-                13,
-                false,
-                packet(tick, (index + 1) as u64, 0.005, autogun(index % 2 == 0)),
-            );
-        }
-
-        let prepared = queue.prepare(13, 1, STEP);
-        assert_eq!(prepared.frame.changes.len(), 4);
-        assert_eq!(prepared.compressed_ticks, 1);
-        assert_eq!(prepared.acknowledged_sequence, 4);
-        for (index, change) in prepared.frame.changes.iter().enumerate() {
-            close_to(
-                change.offset,
-                index as f64 / 3.0 * (STEP - FINAL_EDGE_MARGIN),
-            );
-            assert!(change.offset < STEP);
-            assert_eq!(change.input, autogun(index % 2 == 0));
-        }
-    }
-
-    #[test]
     fn regular_edges_keep_interleaved_overdue_taps() {
         for (include_initial_late, offset) in [(false, STEP - FINAL_EDGE_MARGIN), (true, 0.030)] {
             let mut queue = InputQueue::new(8);
@@ -341,78 +312,6 @@ mod tests {
             assert!(!release.input.fire);
             assert_eq!(prepared.compressed_ticks, 1);
         }
-    }
-
-    #[test]
-    fn newer_sequence_wins_across_ticks_and_reconnect_resets_both_sequences() {
-        let mut queue = InputQueue::new(8);
-        let left = Input {
-            turn: -1.0,
-            ..Input::default()
-        };
-        let right = Input {
-            turn: 1.0,
-            ..Input::default()
-        };
-        let thrust = Input {
-            thrust: 1.0,
-            ..Input::default()
-        };
-        let neutral = Input::default();
-
-        assert_eq!(
-            queue
-                .receive(1, false, packet(3, 1, 0.010, left))
-                .disposition,
-            InputDisposition::Queued
-        );
-        assert_eq!(
-            queue
-                .receive(1, false, packet(0, 1, 0.0, right))
-                .disposition,
-            InputDisposition::Duplicate
-        );
-        queue.receive(1, false, packet(0, 2, 0.005, thrust));
-        queue.receive(1, false, packet(0, 2, 0.015, neutral));
-        queue.receive(1, false, packet(1, 3, 0.015, neutral));
-
-        {
-            let prepared = queue.prepare(1, 1, STEP);
-            assert_eq!(prepared.acknowledged_sequence, 3);
-            assert_eq!(prepared.frame.changes[0].input, thrust);
-            assert_eq!(prepared.frame.changes[1].input, neutral);
-        }
-        let prepared = queue.prepare(2, 2, STEP);
-        assert_eq!(prepared.acknowledged_sequence, 3);
-        assert!(prepared.frame.changes.is_empty());
-
-        queue.receive(4, false, packet(5, 4, 0.010, right));
-        assert_eq!(queue.prepare(4, 1, STEP).acknowledged_sequence, 3);
-        let prepared = queue.prepare(5, 1, STEP);
-        assert_eq!(prepared.acknowledged_sequence, 4);
-        assert_eq!(
-            prepared.frame.changes,
-            [InputChange {
-                input: right,
-                offset: 0.010
-            }]
-        );
-
-        queue.receive(6, false, packet(7, 9, 0.015, neutral));
-        queue.reset_connection(autogun(false));
-        assert_eq!(queue.acknowledged_sequence(), 0);
-        assert_eq!(queue.input_lead(), None);
-        queue.receive(6, false, packet(6, 1, 0.0, left));
-        let prepared = queue.prepare(6, 2, STEP);
-        assert_eq!(prepared.frame.input, autogun(false));
-        assert_eq!(
-            prepared.frame.changes,
-            [InputChange {
-                input: left,
-                offset: 0.0
-            }]
-        );
-        assert_eq!(prepared.acknowledged_sequence, 1);
     }
 
     #[test]

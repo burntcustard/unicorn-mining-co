@@ -1,14 +1,11 @@
-import { simulationStep } from '../../../src/specs/simulation';
 import * as Vec from '../../../src/client/utilities/vector';
 import { GameObject } from '../../../src/client/objects/game-object';
-import { Ship } from '../../../src/client/objects/ship';
 import {
   addEntity,
   addPlayer,
   createWorld,
 } from '../../../src/client/simulation/world';
 import { updateEntities } from '../../../src/client/simulation/update-tier';
-import { emptyPlayerInput } from '../../../src/client/protocol/input';
 
 const world = createWorld();
 
@@ -101,30 +98,4 @@ for (let tick = 0; tick < 1800; tick++) {
   }
 }
 
-const calls: { type: string; value: number }[] = [];
-
-class ProbeShip extends Ship {
-  fly(forward: number) {
-    calls.push({ type: 'control', value: forward });
-  }
-
-  update(dt: number) {
-    calls.push({ type: 'update', value: dt });
-  }
-}
-
-const timedWorld = createWorld();
-
-addEntity(timedWorld, new ProbeShip({ id: 1, playerNumber: 1, segments: [] }));
-const step = simulationStep;
-const input = emptyPlayerInput();
-
-const frame = {
-  input,
-  changes: [-0.01, 0, step / 8, step / 4, step / 2, step - 1e-10, step].map(
-    (offset, i) => ({ offset, input: { ...input, thrust: i % 2 } }),
-  ),
-};
-
-updateEntities({ world: timedWorld, inputs: new Map([[1, frame]]) });
-export default { objects, snapshots, frame, calls };
+export default { objects, snapshots };

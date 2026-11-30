@@ -448,7 +448,7 @@ export async function runCollectionSession(args: string[]) {
 
   if (options.help) {
     console.log(
-      'Usage: npm run benchmark:npc:collection -- [--watch] [--browser chrome] [--scenario collection-courser,collection-finch] [--seconds 120] [--warmup 0] [--repetitions 9] [--concurrency 6] [--seed 1] [--cores 2] [--output PATH]',
+      'Usage: npm run benchmark:npc:collection -- [--watch] [--capture DIRECTORY [--video] [--samples-per-second 12]] [--browser chrome] [--scenario NAME[,NAME]] [--seconds 120] [--warmup 0] [--repetitions 9] [--concurrency 6] [--seed 1] [--cores 2] [--output PATH]',
     );
     console.log(
       'Builds and runs Courser + Finch collection on a fresh private world, then restores existing local services. Standard NPC benchmark options are forwarded.',
@@ -562,11 +562,21 @@ export async function runCollectionSession(args: string[]) {
       return process;
     };
 
-    await stage('Building current client and server…');
-    await completed(
-      await start('npm', ['run', 'build'], 'build'),
-      controller.signal,
-    );
+    await stage('Building the client and benchmark server…');
+    await Promise.all([
+      completed(
+        await start('npm', ['run', 'build:client'], 'build'),
+        controller.signal,
+      ),
+      completed(
+        await start(
+          process.execPath,
+          ['scripts/build-server.ts', '--benchmark-fixtures'],
+          'fixture-build',
+        ),
+        controller.signal,
+      ),
+    ]);
     await stage('Resetting the private benchmark world once…');
     await completed(
       await start('npm', ['run', 'reset-world:local'], 'reset'),

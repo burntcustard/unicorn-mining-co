@@ -15,6 +15,7 @@ pub enum SimulationEvent {
     },
     AsteroidDestroyed {
         asteroid_id: i64,
+        source_id: i64,
         by: i64,
         contents: Vec<i32>,
     },

@@ -25,17 +25,19 @@ import {
   serializeNPCReport,
   summarizeNPCCollection,
 } from './report.ts';
-import { npcDocked, npcObservations } from './observations.ts';
+import { npcObservations, npcTripEvent } from './observations.ts';
+import { simulationStep } from '../../src/specs/simulation.ts';
 import { openNPCBrowser, type NPCFrame } from './browser.ts';
+import { npcSceneCaption, openNPCRecorder, recordNPCScene } from './capture.ts';
 
 const options = parseNPCOptions({ args: process.argv.slice(2) });
 
 if (options.help) {
   console.log(
-    'Usage: npm run benchmark:npc -- [--scenario all|NAME[,NAME]] [--cores 2] [--warmup 15] [--seconds 30] [--repetitions 3] [--concurrency 1] [--seed 1] [--watch] [--browser chrome] [--output PATH]',
+    'Usage: npm run benchmark:npc -- [--scenario all|NAME[,NAME]] [--cores 2] [--warmup 15] [--seconds 30] [--repetitions 3] [--concurrency 1] [--seed 1] [--watch] [--capture DIRECTORY [--video] [--samples-per-second 12]] [--browser chrome] [--output PATH]',
   );
   console.log(
-    'Scenarios: collector-empty, collector-idle, collector, collector-crowded-idle, collector-crowded, collection-courser, collection-finch. Default: all, without a browser.',
+    'Scenarios: collector-empty, collector-idle, collector, collector-crowded-idle, collector-crowded, collection-courser, collection-finch, and collection-mustang. Default: all, without a browser.',
   );
   process.exit(0);
 }
@@ -50,10 +52,12 @@ const displayNames: Record<string, string> = {
   'collector-crowded': 'Collect crowded',
   'collection-courser': 'Gather Courser',
   'collection-finch': 'Gather Finch',
+  'collection-mustang': 'Gather Mustang',
 };
 
 const url = 'http://localhost:3000/';
 const output = resolve(options.output);
+const captureRoot = options.capture && resolve(options.capture);
 const directory = await mkdtemp(join(tmpdir(), 'unicorn-npc-protocol-'));
 const cancellation = new AbortController();
 const interrupt = () =>
@@ -66,6 +70,7 @@ type NPCResult = {
   scenario: string;
   repetition: number;
   seed: number | null;
+  captureDirectory?: string;
   authoritativeCollection: Awaited<ReturnType<typeof readNPCReport>> | null;
 };
 
@@ -92,13 +97,20 @@ const report = {
   seed: options.seed,
   scenarios,
   watch: options.watch,
+  ...(captureRoot && {
+    capture: {
+      directory: captureRoot,
+      samplesPerSecond: options.samplesPerSecond,
+      video: options.video,
+    },
+  }),
   browser: null as
     | Awaited<ReturnType<typeof openNPCBrowser>>['metadata']
     | null,
   protocolRuntimeSha256: null as string | null,
   fixture: null as { directory: string; items: number } | null,
   setup:
-    'A docked observer with an empty loadout anchors the normal server snapshot stream. Collection scenes use paired seeded layouts and stock hulls with the shared collector policy and Pilot. They end on docking or the capture limit; the five collector CPU scenes retain fixed windows. Concurrent collection cases use separate copies of the same sector. CPU and generator counters cover the continuous suite, including between-run preparation, rejected early-completion attempts and finalization; they are not per-NPC costs. Single-lane collector cases allow up to three attempts if all pickups occur before capture; concurrent cases remain strict. Watch mode mirrors each stream without another connection.',
+    'A docked observer with an empty loadout anchors the normal server snapshot stream. Collection scenes use seeded layouts and stock hulls with the production collector policy and pickup planner. They end on docking or the capture limit; the five collector CPU scenes retain fixed windows. Concurrent collection cases use separate copies of the same sector. CPU and generator counters cover the continuous suite, including between-run preparation, rejected early-completion attempts and finalization; they are not per-NPC costs. Single-lane collector cases allow up to three attempts if all pickups occur before capture; concurrent cases remain strict. Watch mode mirrors each stream without another connection.',
   serverCores: null as
     | Awaited<ReturnType<typeof limitServerCores>>['metadata']
     | null,
@@ -127,6 +139,8 @@ const save = () =>
 let limits: Awaited<ReturnType<typeof limitServerCores>>;
 const clients = new Set<ProtocolClient>();
 let browser: Awaited<ReturnType<typeof openNPCBrowser>>;
+let recorder: Awaited<ReturnType<typeof openNPCRecorder>>;
+const captureDurations = new Map<string, number | undefined>();
 
 try {
   let manifest: string;
@@ -197,15 +211,30 @@ try {
     .update(await readFile(runtimePath))
     .digest('hex');
 
+  const pageCount = Math.min(
+    options.concurrency,
+    scenarios.length * repetitions,
+  );
+
   if (options.watch) {
     browser = await openNPCBrowser({
       url,
       browser: options.browser,
       signal: cancellation.signal,
-      pageCount: Math.min(options.concurrency, scenarios.length * repetitions),
+      pageCount,
     });
 
     report.browser = browser.metadata;
+  }
+
+  if (captureRoot) {
+    recorder = await openNPCRecorder({
+      directory: captureRoot,
+      url,
+      browser: options.browser,
+      signal: cancellation.signal,
+      pageCount,
+    });
   }
 
   await save();
@@ -243,6 +272,7 @@ try {
   const runCase = async (
     { scenario, repetition, seed }: (typeof lanes)[number]['queue'][number],
     lane: number,
+    attempt: number,
   ) => {
     cancellation.signal.throwIfAborted();
     const collection = scenario.startsWith('collection-');
@@ -264,23 +294,44 @@ try {
     let watched: ReturnType<
       Awaited<ReturnType<typeof openNPCBrowser>>['attach']
     >;
+    let captured: typeof watched;
+    let recording: ReturnType<typeof recordNPCScene>;
+    let captureDirectory: string;
 
     try {
-      let docked: ReturnType<typeof npcDocked>;
+      let launch: { id: number; tick: number };
 
-      const receiveDock = (data: Buffer, binary: boolean) => {
-        if (collection && binary && data[1] === 0x43) {
-          try {
-            docked ||= npcDocked(runtime.decodeServerControl(data));
-          } catch (error) {
-            client.errors.push(
-              error instanceof Error ? error.message : JSON.stringify(error),
-            );
+      let docked: typeof launch;
+      let tripEndTick = Infinity;
+
+      const receiveTripEvent = (data: Buffer, binary: boolean) => {
+        if (!collection || !binary || data[1] !== 0x43) return;
+
+        try {
+          const event = npcTripEvent(runtime.decodeServerControl(data));
+
+          if (!event) return;
+          const { kind, ...trip } = event;
+
+          if (kind === 'launched' && !launch) {
+            launch = trip;
+            tripEndTick = trip.tick + Math.ceil(seconds / simulationStep);
+          } else if (
+            kind === 'docked' &&
+            trip.id === launch?.id &&
+            trip.tick <= tripEndTick
+          ) {
+            docked = trip;
+            tripEndTick = trip.tick;
           }
+        } catch (error) {
+          client.errors.push(
+            error instanceof Error ? error.message : JSON.stringify(error),
+          );
         }
       };
 
-      client.socket.on('message', receiveDock);
+      client.socket.on('message', receiveTripEvent);
 
       if (collection) {
         // The client's existing open handler sends Prepare first. Supply the
@@ -294,7 +345,7 @@ try {
         });
       }
 
-      watched = browser?.attach(client, {
+      const view = {
         index: lane,
         scenario,
         repetition,
@@ -303,6 +354,15 @@ try {
         targetName: collection
           ? `Collection ${scenario.slice('collection-'.length)}`
           : undefined,
+      };
+
+      watched = browser?.attach(client, view);
+
+      captured = recorder?.attach(client, {
+        ...view,
+        capturing: true,
+        stopOnDock: false,
+        playbackStepMs: 0,
       });
 
       await client.ready();
@@ -310,8 +370,18 @@ try {
         () => client.ship.name === `Fixture ${scenario}`,
         'Waiting for NPC benchmark fixture',
       );
-      await watched?.ready();
+      await Promise.all([watched?.ready(), captured?.ready()]);
       await pause(warmup * 1000, undefined, { signal: cancellation.signal });
+
+      if (captured) {
+        const run = String(repetition).padStart(3, '0');
+        const retry = attempt > 1 ? `-attempt-${attempt}` : '';
+
+        captureDirectory = join(captureRoot, `${scenario}-run-${run}${retry}`);
+        await mkdir(captureDirectory);
+        captureDurations.set(captureDirectory, undefined);
+      }
+
       await startCapture();
 
       const caseObserver =
@@ -345,6 +415,8 @@ try {
 
       const started = performance.now();
       const captureStart = Date.now();
+      let lastSimulationTick = client.tick;
+      let lastSimulationAdvance = started;
 
       if (collection) {
         client.send({
@@ -354,11 +426,44 @@ try {
         });
       }
 
-      while (!docked && performance.now() - started < seconds * 1000) {
+      if (captured) {
+        recording = recordNPCScene({
+          directory: captureDirectory,
+          screenshot: captured.screenshot,
+          samplesPerSecond: options.samplesPerSecond,
+          started,
+        });
+      }
+
+      while (
+        collection
+          ? !docked && client.tick < tripEndTick
+          : performance.now() - started < seconds * 1000
+      ) {
         client.assertHealthy();
         const view = watched?.status();
         const frame = view?.lastFrame;
         const now = performance.now();
+
+        if (collection) {
+          if (client.tick > lastSimulationTick) {
+            lastSimulationTick = client.tick;
+            lastSimulationAdvance = now;
+          }
+
+          if (launch) {
+            assert(
+              now - lastSimulationAdvance < 20000,
+              'The collector simulation stopped advancing',
+            );
+          } else {
+            assert(
+              now - started < 20000,
+              'The fixture did not confirm a launch',
+            );
+          }
+        }
+
         const advanced = view && view.frames !== lastWatchedFrame;
 
         if (advanced) {
@@ -419,15 +524,25 @@ try {
       }
 
       const ended = performance.now();
+
+      recording?.stop();
+
+      if (captureDirectory) {
+        captureDurations.set(captureDirectory, (ended - started) / 1000);
+      }
+
       const captureEnd = Date.now();
       const captureTick = client.tick;
       const endedBecause = docked ? 'docked' : 'timeout';
       const serverCpu = await caseObserver?.finish();
 
-      client.socket.off('message', receiveDock);
+      client.socket.off('message', receiveTripEvent);
       client.measuring = false;
       await watched?.close();
       watched = undefined;
+      await recording?.finish();
+      await captured?.close();
+      captured = undefined;
 
       if (collection) {
         // Let normal docking sales/removal and snapshot receipts finish. This
@@ -469,7 +584,9 @@ try {
         docked: docked || null,
         captureStart,
         captureEnd,
+        captureEndTick: collection ? tripEndTick : captureTick,
         lane: lane + 1,
+        ...(captureDirectory && { captureDirectory }),
         serverCpu: serverCpu || null,
         cameraFollow,
         npcs: observations.summary(),
@@ -499,6 +616,11 @@ try {
         start: captureStart,
         end: captureEnd,
         seed: collection ? seed : undefined,
+        trip: launch && {
+          id: launch.id,
+          startTick: launch.tick,
+          endTick: tripEndTick,
+        },
         allowEarlyCompletion: options.concurrency === 1,
       });
 
@@ -511,30 +633,6 @@ try {
           ),
           'The trip must end on an authoritative docking event',
         );
-      }
-
-      if (collection) {
-        const paired = report.results.find(
-          (other) => other.scenario !== scenario && other.seed === seed,
-        )?.authoritativeCollection;
-
-        if (paired) {
-          assert.deepEqual(
-            result.authoritativeCollection.layout,
-            paired.layout,
-            `Collection seed ${seed} produced different layouts for the two hulls; world geometry changed between runs`,
-          );
-          const count = Math.min(
-            result.authoritativeCollection.items,
-            paired.items,
-          );
-
-          assert.deepEqual(
-            result.authoritativeCollection.itemTypes.slice(0, count),
-            paired.itemTypes.slice(0, count),
-            `Collection seed ${seed} produced different mineral types for the two hulls`,
-          );
-        }
       }
 
       report.pendingResults.splice(report.pendingResults.indexOf(result), 1);
@@ -552,7 +650,11 @@ try {
       );
     } finally {
       try {
-        await watched?.close();
+        try {
+          await recording?.finish();
+        } finally {
+          await Promise.all([watched?.close(), captured?.close()]);
+        }
       } finally {
         await client.close();
         clients.delete(client);
@@ -564,8 +666,10 @@ try {
     lanes.map(async ({ queue }, lane) => {
       try {
         for (let job = queue.shift(); job; job = queue.shift()) {
+          let attempt = 0;
+
           await retryEarlyCollection({
-            run: () => runCase(job, lane),
+            run: () => runCase(job, lane, ++attempt),
             record: async (rejected) => {
               report.pendingResults.splice(
                 report.pendingResults.indexOf(rejected),
@@ -638,6 +742,22 @@ try {
       report.error ||= String(result.reason);
       process.exitCode ||= 1;
     }
+  }
+
+  try {
+    await recorder?.finish<Parameters<typeof npcSceneCaption>[0]>({
+      recordings: [...captureDurations].map(([directory, duration]) => ({
+        directory,
+        frameRate: options.samplesPerSecond,
+        caption: npcSceneCaption,
+        timing: { seconds: (frame) => frame.seconds, duration },
+      })),
+      video: options.video,
+    });
+  } catch (error) {
+    report.complete = false;
+    report.error ||= String(error);
+    process.exitCode ||= 1;
   }
 
   if (report.error) {

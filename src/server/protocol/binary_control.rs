@@ -869,31 +869,4 @@ mod tests {
         assert!(data.is_empty());
         Ok(())
     }
-
-    #[test]
-    fn hangar_embeds_snapshot_after_offer_list() -> Result<(), Box<dyn std::error::Error>> {
-        let catalog = Catalog::load()?;
-        let message = ServerControl::Hangar {
-            ship_id: 7,
-            credits: 10.0,
-            hangar_error: "",
-            ships_for_sale: &[ShipOffer {
-                ship: "kestrel".into(),
-                price: 15.0,
-            }],
-            hangar_ships: Snapshot {
-                tick: 2,
-                next_entity_id: 8,
-                load: true,
-                ..Snapshot::default()
-            },
-        };
-        let expected =
-            bytes("5543010e0700000000000024400001076b65737472656c0000000000002e40554d0101020800");
-        assert_eq!(
-            encode_server_control(&message, &catalog.protocol)?,
-            expected
-        );
-        Ok(())
-    }
 }

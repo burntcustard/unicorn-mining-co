@@ -1,4 +1,11 @@
 import { parseArgs } from 'node:util';
+import { npcCaptureOptions } from './capture.ts';
+
+const collectionScenarios = [
+  'collection-courser',
+  'collection-finch',
+  'collection-mustang',
+] as const;
 
 const scenarios = [
   'collector-empty',
@@ -6,8 +13,7 @@ const scenarios = [
   'collector',
   'collector-crowded-idle',
   'collector-crowded',
-  'collection-courser',
-  'collection-finch',
+  ...collectionScenarios,
 ] as const;
 
 export function parseNPCOptions({ args }: { args: string[] }) {
@@ -23,6 +29,9 @@ export function parseNPCOptions({ args }: { args: string[] }) {
       cores: { type: 'string', default: '2' },
       output: { type: 'string', default: 'benchmarking/_local/npc.json' },
       watch: { type: 'boolean', default: false },
+      capture: { type: 'string' },
+      video: { type: 'boolean', default: false },
+      'samples-per-second': { type: 'string', default: '12' },
       browser: { type: 'string', default: 'chrome' },
       help: { type: 'boolean', default: false },
     },
@@ -90,6 +99,12 @@ export function parseNPCOptions({ args }: { args: string[] }) {
     throw new Error('Choose chrome for NPC watch mode');
   }
 
+  const recording = npcCaptureOptions({
+    capture: values.capture,
+    video: values.video,
+    samplesPerSecond: values['samples-per-second'],
+  });
+
   return {
     scenarios: selected.includes('all')
       ? [...scenarios]
@@ -101,15 +116,16 @@ export function parseNPCOptions({ args }: { args: string[] }) {
     seed,
     cores,
     output: values.output,
-    watch: values.watch,
+    watch: values.watch || Boolean(recording.capture),
+    ...recording,
     browser: 'chrome' as const,
     help: values.help,
   };
 }
 
 /*
- * Each hull has a shared FIFO queue. Its next available window takes the next
- * seed immediately, keeping the top row on Courser and the bottom row on Finch.
+ * A window takes the next case from its queue as soon as it is free. When
+ * there are more scenarios than windows, each queue covers multiple scenarios.
  */
 export function npcLanes(options: ReturnType<typeof parseNPCOptions>) {
   const jobs = Array.from({ length: options.repetitions }, (_, index) => {
@@ -126,12 +142,16 @@ export function npcLanes(options: ReturnType<typeof parseNPCOptions>) {
     }));
   }).flat();
 
+  const scenarios = options.scenarios.toSorted();
+  const queueCount = Math.min(options.concurrency, scenarios.length);
   const queues =
     options.concurrency === 1
       ? [jobs]
-      : options.scenarios
-          .toSorted()
-          .map((scenario) => jobs.filter((job) => job.scenario === scenario));
+      : Array.from({ length: queueCount }, (_, lane) =>
+          jobs.filter(
+            (job) => scenarios.indexOf(job.scenario) % queueCount === lane,
+          ),
+        );
 
   return Array.from(
     { length: Math.min(options.concurrency, jobs.length) },

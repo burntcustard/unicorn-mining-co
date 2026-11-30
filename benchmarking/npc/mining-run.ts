@@ -1,28 +1,39 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, writeFile, appendFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { stopOwnedChild } from '../utilities/owned-child.ts';
-import { writeMiningReview } from './mining-review.ts';
-import { writeMiningVideo } from './mining-video.ts';
+import { miningCaption, writeMiningReview } from './mining-review.ts';
+import {
+  npcCaptureOptions,
+  openNPCRecorder,
+  writeNPCFrame,
+} from './capture.ts';
 import type { openNPCBrowser } from './browser.ts';
 
 const args = process.argv.slice(2);
 const captureIndex = args.indexOf('--capture');
-const capture = captureIndex >= 0 ? args.splice(captureIndex, 2)[1] : undefined;
+const capturedPath =
+  captureIndex >= 0 ? args.splice(captureIndex, 2)[1] : undefined;
 const videoIndex = args.indexOf('--video');
-const video = videoIndex >= 0;
+const samplesIndex = args.indexOf('--samples-per-second');
+const samplesPerSecond = samplesIndex < 0 ? 1 : (args[samplesIndex + 1] ?? '');
 
-if (video) args.splice(videoIndex, 1);
-assert(!video || capture, 'Pass --capture with --video');
-
+if (videoIndex >= 0) args.splice(videoIndex, 1);
 assert(
-  captureIndex < 0 || (capture && !capture.startsWith('--')),
+  captureIndex < 0 || capturedPath,
   'Expected a fresh directory after --capture',
 );
+
+const { capture, video } = npcCaptureOptions({
+  capture: capturedPath,
+  video: videoIndex >= 0,
+  samplesPerSecond,
+});
+
 const watch = Boolean(capture || args.includes('--watch'));
 const speedIndex = args.indexOf('--speed');
 const speed =
@@ -78,47 +89,40 @@ async function* records(stdout: Readable) {
   assert.equal(pending.length, 0, 'Incomplete mining watch record');
 }
 
-async function showCases(
+async function showShift(
   stdout: Readable,
-  browser: Awaited<ReturnType<typeof openNPCBrowser>>,
+  browser: Pick<Awaited<ReturnType<typeof openNPCBrowser>>, 'attachFrames'>,
   signal: AbortSignal,
   recordingDirectory?: string,
 ) {
-  let view: ReturnType<typeof browser.attachFrames>;
-  let stepMs: number;
+  const stream = records(stdout);
+  const { value: start } = await stream.next();
+
+  signal.throwIfAborted();
+  assert(start && start.kind === 0, 'Missing mining shift header');
+
+  const { seed, stepSeconds } = JSON.parse(start.payload.toString());
+  const stepMs = stepSeconds * 1000;
+
+  if (!recordingDirectory) console.error(`Watching miner, seed ${seed}`);
+
+  const view = browser.attachFrames({
+    scenario: 'Mining',
+    targetName: 'miner',
+    capturing: Boolean(recordingDirectory),
+    seed,
+    playbackStepMs: recordingDirectory ? 0 : stepMs / speed,
+  });
+
   let nextAt: number;
   let displayedTick = 0;
   let lastMirroredTick = 0;
+  let lastCapturedTick: number;
+  let result: string | undefined;
 
-  for await (const { kind, tick, payload } of records(stdout)) {
+  for await (const { kind, tick, payload } of stream) {
     signal.throwIfAborted();
-
-    if (kind === 0) {
-      assert(!view, 'Mining case started before the previous case ended');
-      const { seed, scenario, natural, stepSeconds } = JSON.parse(
-        payload.toString(),
-      );
-      const label = `Miner / ${scenario}${natural ? ' / natural field' : ''}`;
-
-      if (!recordingDirectory) console.error(`Watching ${label}, seed ${seed}`);
-
-      stepMs = stepSeconds * 1000;
-
-      view = browser.attachFrames({
-        scenario: label,
-        targetName: 'miner',
-        capturing: Boolean(recordingDirectory),
-        seed,
-        playbackStepMs: recordingDirectory ? 0 : stepMs / speed,
-      });
-
-      nextAt = undefined;
-      displayedTick = 0;
-      lastMirroredTick = 0;
-      continue;
-    }
-
-    assert(view, 'Mining watch record outside a case');
+    assert(result === undefined, 'Unexpected record after the mining report');
 
     if (!recordingDirectory && displayedTick === 0 && tick > 0) {
       // Forward the whole first gameplay tick before waiting for a render.
@@ -148,7 +152,6 @@ async function showCases(
       if (!recordingDirectory) continue;
 
       const { poses, ...sample } = JSON.parse(payload.toString());
-      const file = `tick-${String(tick).padStart(6, '0')}.jpg`;
       const { image, frame } = await view.capture(
         sample.worldTick,
         sample.ship,
@@ -160,11 +163,16 @@ async function showCases(
         frame.captureRotation === sample.rotation,
         'Capture rotation mismatch',
       );
-      await writeFile(join(recordingDirectory, file), image);
-      await appendFile(
-        join(recordingDirectory, 'frames.jsonl'),
-        JSON.stringify({ tick, file, ...sample, frame }) + '\n',
-      );
+
+      await writeNPCFrame({
+        directory: recordingDirectory,
+        tick,
+        image,
+        frame,
+        sample,
+      });
+
+      lastCapturedTick = frame.serverTick;
     } else if (kind === 3) {
       const {
         trip,
@@ -185,41 +193,45 @@ async function showCases(
       );
     } else {
       assert.equal(kind, 2, 'Unknown mining watch record');
-      const result = payload.toString();
-      const report = JSON.parse(result);
-
-      if (recordingDirectory) {
-        await writeFile(join(recordingDirectory, 'report.json'), result);
-      } else {
-        console.log(result);
-      }
-
-      if (!report.error) {
-        await view.finish({
-          requireTarget: report.ships > 0,
-          lastTick: lastMirroredTick,
-        });
-
-        if (!recordingDirectory) {
-          // Leave the docking and sale visible at the end of the shift.
-          await pause(1500, undefined, { signal });
-        }
-      }
-
-      await view.close();
-      view = undefined;
+      result = payload.toString();
     }
   }
 
-  assert(!view, 'Mining benchmark stopped before the case ended');
+  assert(
+    result !== undefined,
+    'Mining benchmark stopped before the shift ended',
+  );
+  const report = JSON.parse(result);
+
+  if (recordingDirectory) {
+    await writeFile(join(recordingDirectory, 'report.json'), result);
+  } else {
+    console.log(result);
+  }
+
+  if (!report.error && lastCapturedTick !== lastMirroredTick) {
+    try {
+      await view.finish({
+        requireTarget: report.ships > 0,
+        lastTick: lastMirroredTick,
+      });
+    } catch (error) {
+      throw new Error(
+        `${recordingDirectory ? 'The recorder' : 'The live viewer'} did not finish at tick ${lastMirroredTick}: ${String(error)}`,
+        { cause: error },
+      );
+    }
+  }
+
+  if (!report.error && !recordingDirectory) {
+    // Leave the docking and sale visible at the end of the shift.
+    await pause(1500, undefined, { signal });
+  }
+
+  await view.close();
 }
 
 async function watchMining() {
-  if (capture) {
-    await mkdir(dirname(capture), { recursive: true });
-    await mkdir(capture);
-  }
-
   const build = spawnSync('npm', ['run', 'build:client'], { stdio: 'inherit' });
 
   if (build.error) throw build.error;
@@ -233,7 +245,7 @@ async function watchMining() {
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
   let browser: Awaited<ReturnType<typeof openNPCBrowser>>;
-  let recorder: Awaited<ReturnType<typeof openNPCBrowser>>;
+  let recorder: Awaited<ReturnType<typeof openNPCRecorder>>;
   let child: ReturnType<typeof spawn>;
 
   try {
@@ -246,11 +258,10 @@ async function watchMining() {
     });
 
     if (capture) {
-      recorder = await openNPCBrowser({
+      recorder = await openNPCRecorder({
+        directory: capture,
         url: 'http://localhost:3000/',
         signal,
-        captureFrames: true,
-        headless: true,
       });
     }
 
@@ -277,13 +288,16 @@ async function watchMining() {
 
       const mirror = async (
         input: PassThrough,
-        viewer: Awaited<ReturnType<typeof openNPCBrowser>>,
+        viewer: Pick<
+          Awaited<ReturnType<typeof openNPCBrowser>>,
+          'attachFrames'
+        >,
         directory?: string,
       ) => {
         child.stdout.pipe(input);
 
         try {
-          await showCases(input, viewer, signal, directory);
+          await showShift(input, viewer, signal, directory);
         } finally {
           child.stdout.unpipe(input);
           input.destroy();
@@ -293,7 +307,7 @@ async function watchMining() {
       watching = mirror(liveInput, browser);
       recording = mirror(recordingInput, recorder, capture);
     } else {
-      watching = showCases(child.stdout, browser, signal);
+      watching = showShift(child.stdout, browser, signal);
     }
 
     // A stalled viewer should not cut off the other viewer's recording.
@@ -314,24 +328,18 @@ async function watchMining() {
     return code ?? 1;
   } finally {
     try {
-      await Promise.all([
-        stopOwnedChild({ child }),
-        browser?.close(),
-        recorder?.close(),
-      ]);
+      await Promise.all([stopOwnedChild({ child }), browser?.close()]);
     } finally {
       process.off('SIGINT', interrupt);
       process.off('SIGTERM', interrupt);
 
-      if (capture) {
-        let frameRate: number;
-
-        try {
-          if (video) frameRate = await writeMiningVideo(capture);
-        } finally {
-          await writeMiningReview(capture, frameRate);
-        }
-      }
+      await recorder?.finish({
+        recordings: [
+          { directory: capture, frameRate: 12, caption: miningCaption },
+        ],
+        video,
+        review: writeMiningReview,
+      });
     }
   }
 }

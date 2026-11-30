@@ -35,7 +35,12 @@ await run('cargo', [
   '--target-dir',
   'src/server/target',
   ...(rustOnly
-    ? ['--no-default-features', '--features', 'test-fixtures', '--lib']
+    ? [
+        '--no-default-features',
+        '--features',
+        'test-fixtures,benchmark-fixtures',
+        '--lib',
+      ]
     : []),
   '--',
   '--include-ignored',

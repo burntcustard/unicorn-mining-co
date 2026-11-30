@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::npc::collector::eligible;
+use crate::npc::shared::approach_pickup::eligible;
 use crate::objects::craft::Craft;
 use crate::simulation::world::EntityKind;
 

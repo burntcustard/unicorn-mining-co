@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use crate::game_server::{Client, ClientId, Session};
 use crate::game_session::sector_transit::{SectorArrival, relocate_local_player};
-use crate::npc::world_host::NpcPlayer;
+use crate::npc::sector::NpcPlayer;
 use crate::objects::craft::CargoObject;
 use crate::objects::ship::Ship;
 use crate::persistence::{DEFAULT_PAINTS, PlayerRole};

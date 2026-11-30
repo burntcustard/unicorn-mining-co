@@ -32,18 +32,23 @@ struct OreBatch {
     deferred_fragments: usize,
 }
 
+#[derive(PartialEq)]
+struct SampleState {
+    activity: &'static str,
+    pickup_plan: Option<&'static str>,
+    light: bool,
+    evasion: bool,
+    terrain_turn: Option<&'static str>,
+    pickup_phase: Option<u64>,
+}
+
 pub(super) struct MiningWatch<'a> {
     sink: &'a mut RecordSink<'a>,
     selection: ObserverSelection,
     writer: SnapshotWriter,
     rules: Simulation,
     progress: Option<[usize; 4]>,
-    previous_activity: Option<&'static str>,
-    previous_pickup_plan: Option<&'static str>,
-    previous_light: bool,
-    previous_evasion: bool,
-    previous_terrain_turn_action: Option<&'static str>,
-    previous_pickup_phase: Option<u64>,
+    previous_sample: Option<SampleState>,
     drill_work: BTreeMap<i64, DrillWork>,
     sample_rate: u64,
     ticks_per_second: u64,
@@ -61,12 +66,7 @@ impl<'a> MiningWatch<'a> {
             writer: SnapshotWriter::default(),
             rules: catalog.simulation.clone(),
             progress: None,
-            previous_activity: None,
-            previous_pickup_plan: None,
-            previous_light: false,
-            previous_evasion: false,
-            previous_terrain_turn_action: None,
-            previous_pickup_phase: None,
+            previous_sample: None,
             drill_work: BTreeMap::new(),
             sample_rate: u64::from(samples_per_second),
             ticks_per_second: (1.0 / catalog.simulation.simulation_step).round().max(1.0) as u64,
@@ -203,25 +203,22 @@ impl<'a> MiningWatch<'a> {
                 _ => {}
             }
         }
-        let same_activity = self.previous_activity.replace(ship.npc_state) == Some(ship.npc_state);
-        let same_pickup_plan = std::mem::replace(&mut self.previous_pickup_plan, pilot.pickup_plan)
-            == pilot.pickup_plan;
-        let light = input.is_some_and(|input| input.search_light);
-        let same_light = std::mem::replace(&mut self.previous_light, light) == light;
-        let evading = pilot.evading_fire();
-        let same_evasion = std::mem::replace(&mut self.previous_evasion, evading) == evading;
-        let terrain_turn_action = pilot.terrain_turn_action();
-        let same_terrain_turn =
-            std::mem::replace(&mut self.previous_terrain_turn_action, terrain_turn_action)
-                == terrain_turn_action;
-        let pickup_forecast = pilot.pickup_forecast();
-        let pickup_phase = pickup_forecast.and_then(|forecast| forecast.next_phase_tick);
-        let same_pickup_phase =
-            std::mem::replace(&mut self.previous_pickup_phase, pickup_phase) == pickup_phase;
-        let projectile_forecast = pilot.projectile_forecast();
+        let flight = pilot.flight_telemetry();
+        let pickup_forecast = flight.pickup_forecast;
+        let projectile_forecast = flight.projectile_forecast;
+        let sample = SampleState {
+            activity: ship.npc_state,
+            pickup_plan: pilot.pickup_plan,
+            light: input.is_some_and(|input| input.search_light),
+            evasion: flight.evading_fire,
+            terrain_turn: flight.terrain_turn_action,
+            pickup_phase: pickup_forecast.and_then(|forecast| forecast.next_phase_tick),
+        };
+        let unchanged = self.previous_sample.as_ref() == Some(&sample);
+        self.previous_sample = Some(sample);
         let object = &ship.craft.object;
         let mut nearby_shots = Vec::new();
-        if pilot.state.activity == crate::npc::miner::Activity::Returning {
+        if pilot.state.activity == crate::npc::roles::miner::Activity::Returning {
             nearby_shots.extend(world.entities().filter_map(|entity| {
                 let crate::simulation::world::EntityKind::Projectile(shot) = &entity.model else {
                     return None;
@@ -243,12 +240,7 @@ impl<'a> MiningWatch<'a> {
         }
         let samples = |tick: u64| tick * self.sample_rate / self.ticks_per_second;
         let regular_sample = samples(tick) != samples(tick.saturating_sub(1));
-        if same_activity
-            && same_pickup_plan
-            && same_light
-            && same_evasion
-            && same_terrain_turn
-            && same_pickup_phase
+        if unchanged
             && !regular_sample
             && nearby_shots.is_empty()
             && projectile_forecast.is_none()
@@ -274,7 +266,7 @@ impl<'a> MiningWatch<'a> {
                 let (source, coverage) = match &e.model {
                     crate::simulation::world::EntityKind::Asteroid(rock) => (
                         Some(rock.source_id),
-                        if pilot.state.activity == crate::npc::miner::Activity::Scanning {
+                        if pilot.state.activity == crate::npc::roles::miner::Activity::Scanning {
                             pilot.survey_progress(rock)
                         } else {
                             None
@@ -299,14 +291,15 @@ impl<'a> MiningWatch<'a> {
         };
         let approach = pilot.decision.and_then(|(_, id)| describe(id));
         let objective = match pilot.state.activity {
-            crate::npc::miner::Activity::Scanning => approach.clone(),
-            crate::npc::miner::Activity::Returning => describe(pilot.state.home_id),
+            crate::npc::roles::miner::Activity::Scanning => approach.clone(),
+            crate::npc::roles::miner::Activity::Returning => describe(pilot.state.home_id),
             _ => target_id.and_then(describe),
         };
         let mut horn = None;
         if matches!(
             pilot.state.activity,
-            crate::npc::miner::Activity::Clearing | crate::npc::miner::Activity::Mining
+            crate::npc::roles::miner::Activity::Clearing
+                | crate::npc::roles::miner::Activity::Mining
         ) {
             ship.craft.with_hitboxes(|hitboxes| {
                 horn = hitboxes
@@ -324,7 +317,8 @@ impl<'a> MiningWatch<'a> {
         let mut hatch_colliders = Vec::new();
         if matches!(
             pilot.state.activity,
-            crate::npc::miner::Activity::Collecting | crate::npc::miner::Activity::Clearing
+            crate::npc::roles::miner::Activity::Collecting
+                | crate::npc::roles::miner::Activity::Clearing
         ) {
             ship.craft.with_hitboxes(|hitboxes| {
                 hatch_colliders.extend(hitboxes.iter().filter_map(|hitbox| {
@@ -348,7 +342,7 @@ impl<'a> MiningWatch<'a> {
             });
         }
         let surveying = input.is_some_and(|input| input.search_light)
-            || pilot.state.activity == crate::npc::miner::Activity::Scanning;
+            || pilot.state.activity == crate::npc::roles::miner::Activity::Scanning;
         let surveyed_rocks: Vec<_> = world
             .entities()
             .filter_map(|entity| {
@@ -374,76 +368,29 @@ impl<'a> MiningWatch<'a> {
                 })
             })
             .collect();
-        let work_plan = pilot.recorded_work_plan();
-        let ore_target = target_id
-            .or_else(|| work_plan["releasedSite"].as_i64())
-            .and_then(|id| world.entity(id))
-            .map(|entity| entity.model.object())
-            .filter(|item| {
-                item.item
-                    && item.position.distance_squared(object.position)
-                        < (object.radius * 20.0).powi(2)
-            });
-        let working_pickup = matches!(
-            pilot.state.activity,
-            crate::npc::miner::Activity::Clearing | crate::npc::miner::Activity::Collecting
-        );
-        let rock_detail_reach = object.radius
-            * match pilot.state.activity {
-                // The pilot can see obstacles past the edge of the camera.
-                crate::npc::miner::Activity::Returning => 20.0,
-                // Keep the terrain around alternate hatches, viewpoints and
-                // cutting approaches, including when no item is targeted.
-                _ if working_pickup || work_plan["oreStage"].is_object() => 12.0,
-                _ => 3.0,
-            };
-        let nearby_rocks = match pilot.state.activity {
-            crate::npc::miner::Activity::Clearing
-            | crate::npc::miner::Activity::Collecting
-            | crate::npc::miner::Activity::Mining
-            | crate::npc::miner::Activity::Returning
-            | crate::npc::miner::Activity::Scanning => world
-                .entities()
-                .filter_map(|entity| match &entity.model {
-                    crate::simulation::world::EntityKind::Asteroid(rock)
-                        if !rock.object.dead
-                            && (object.position.distance_squared(rock.object.position)
-                                <= (rock.object.radius + rock_detail_reach).powi(2)
-                                || ore_target.is_some_and(|item| {
-                                    item.position.distance_squared(rock.object.position)
-                                        <= (rock.object.radius + object.radius * 5.0).powi(2)
-                                })) =>
-                    {
-                        Some(json!({
-                            "id": rock.object.id,
-                            "source": rock.source_id,
-                            "sourceOffset": rock.source_offset,
-                            "position": rock.object.position,
-                            "velocity": rock.object.velocity,
-                            "rotation": rock.object.rotation,
-                            "spin": rock.object.spin,
-                            "radius": rock.object.radius,
-                            "mass": rock.object.mass,
-                            "angularDrag": rock.object.angular_drag,
-                            "decay": rock.object.decay,
-                            "health": rock.object.health,
-                            "outline": rock.outline().points,
-                            "observedSeams": pilot.recorded_seams(rock, &world.catalog)
-                                .map(|(local, resources)| json!({ "local": local, "resources": resources }))
-                                .collect::<Vec<_>>(),
-                            "segments": rock.segments().map(|parts| parts.iter().map(|part| json!({
-                                "outline": part.outline.points,
-                                "health": part.health,
-                                "maxHealth": part.max_health,
-                                "mass": part.mass,
-                            })).collect::<Vec<_>>()),
-                        }))
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
+        let nearby_rocks: Vec<_> = world
+            .entities()
+            .filter_map(|entity| match &entity.model {
+                crate::simulation::world::EntityKind::Asteroid(rock)
+                    if !rock.object.dead
+                        && object.position.distance_squared(rock.object.position)
+                            <= (rock.object.radius + object.radius * 12.0).powi(2) =>
+                {
+                    Some(json!({
+                        "id": rock.object.id,
+                        "source": rock.source_id,
+                        "sourceOffset": rock.source_offset,
+                        "position": rock.object.position,
+                        "rotation": rock.object.rotation,
+                        "outline": rock.outline().points,
+                        "segments": rock.cached_segments().map(|parts| parts.iter().map(|part| {
+                            json!({ "outline": part.outline.points, "health": part.health })
+                        }).collect::<Vec<_>>()),
+                    }))
+                }
+                _ => None,
+            })
+            .collect();
         let nearby_craft: Vec<_> = world
             .entities()
             .filter_map(|entity| {
@@ -505,7 +452,7 @@ impl<'a> MiningWatch<'a> {
                 }
             }
         }
-        let loose_ore_reach = object.radius * if working_pickup { 12.0 } else { 9.0 };
+        let loose_ore_reach = object.radius * 12.0;
         let mut loose_ore: Vec<_> = pilot
             .released_ore()
             .filter_map(|(id, source, last_seen)| {
@@ -542,9 +489,9 @@ impl<'a> MiningWatch<'a> {
             "rotation": object.rotation,
             "spin": object.spin,
             "input": input.unwrap_or_default(),
-            "nominalControls": pilot.nominal_controls(),
-            "assistedCutApproach": pilot.assisted_cut_approach(),
-            "terrainTurnAction": terrain_turn_action,
+            "nominalControls": flight.nominal_controls,
+            "assistedCutApproach": flight.assisted_cut_approach,
+            "terrainTurnAction": flight.terrain_turn_action,
             "horn": horn,
             "drillHits": drill_hits,
             "drillWork": std::mem::take(&mut self.drill_work),
@@ -555,7 +502,7 @@ impl<'a> MiningWatch<'a> {
             "cargoDemanded": pilot.state.cargo_demanded,
             "pirate": pirate,
             "pirateEligibleTick": pilot.state.encounter_after,
-            "evadingFire": evading,
+            "evadingFire": flight.evading_fire,
             "projectileForecast": projectile_forecast,
             "nearbyShots": nearby_shots,
             "target": objective,
@@ -567,7 +514,7 @@ impl<'a> MiningWatch<'a> {
                 }
             }),
             "waypoint": pilot.decision.map(|(point,_)| point),
-            "route": pilot.route_waypoint(),
+            "route": flight.route_waypoint,
             "pickupForecast": pickup_forecast,
             "pickupPlan": pilot.pickup_plan,
             "approachObject": approach,
@@ -605,7 +552,7 @@ impl<'a> MiningWatch<'a> {
         );
         sample["nearbyOre"] = json!(loose_ore);
         sample["hatchColliders"] = json!(hatch_colliders);
-        sample["workPlan"] = work_plan;
+        sample["workPlan"] = pilot.recorded_work_plan();
         (self.sink)(4, tick, &serde_json::to_vec(&sample)?)?;
         Ok(())
     }

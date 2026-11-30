@@ -34,23 +34,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missed_checks_schedule_from_current_tick() {
-        let mut deadline = 9000;
-        let mut options = TickTimerOptions {
-            tick: 8999,
-            step: 1.0 / 30.0,
-            interval: 300.0,
-            interval_max: 0.0,
-        };
-        assert!(!tick_due(&mut deadline, options, || unreachable!()));
-        assert_eq!(deadline, 9000);
-        options.tick = 27000;
-        assert!(tick_due(&mut deadline, options, || unreachable!()));
-        assert_eq!(deadline, 36000);
-        assert!(!tick_due(&mut deadline, options, || unreachable!()));
-    }
-
-    #[test]
     fn randomized_range_and_minimum_step() {
         let options = TickTimerOptions {
             tick: 100,

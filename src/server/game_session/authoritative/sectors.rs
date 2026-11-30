@@ -10,7 +10,7 @@ use crate::game_session::sector_transit::{
     eligible_gate_access, gate_chat, portal, request_destination_opening, transfer_player,
 };
 use crate::game_session::world_checkpoint::WorldCheckpoint;
-use crate::npc::world_host::{NpcPlayer, NpcWorld, SectorNpcs};
+use crate::npc::sector::{NpcPlayer, NpcWorld, SectorNpcs};
 use crate::protocol::ServerControl;
 use crate::replication::ReplicationView;
 use crate::replication::snapshot_writer::SnapshotBatch;

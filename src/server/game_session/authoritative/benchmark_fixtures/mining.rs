@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::game_server::{Client, ClientId, Session};
-use crate::npc::miner::{Controller, DEMAND_PICKUP_GRACE, SEARCH_LIGHT_IDLE_GRACE};
+use crate::npc::roles::miner::{Controller, DEMAND_PICKUP_GRACE, SEARCH_LIGHT_IDLE_GRACE};
 use crate::objects::craft::{CargoObject, Craft};
 use crate::objects::ship::Ship;
 use crate::protocol::{Control, SimulationEvent};
@@ -159,6 +159,14 @@ impl ShiftMiner {
             )
         }) {
             return Some("The original miner was destroyed before completing five trips.");
+        }
+        if let Some(id) = assigned
+            && id != self.ship_id
+            && world
+                .player(self.observer_id)
+                .is_some_and(|player| player.ship_id == id)
+        {
+            return Some("The miner replaced its ship before completing five trips.");
         }
         // A docked ship stays assigned. A missing view alone does not establish a loss.
         if assigned.is_some_and(|id| id != self.ship_id)
@@ -344,55 +352,6 @@ impl Evidence {
             self.sold.extend(items);
         }
     }
-
-    fn trace(
-        &self,
-        world: &World,
-        miner: Option<(&Controller, &Ship)>,
-        home: Vector,
-        seed: u32,
-        seconds: f64,
-    ) {
-        let snapshot = miner.map(|(controller, ship)| {
-            let object = &ship.craft.object;
-            let target = controller
-                .state
-                .target_id
-                .and_then(|id| world.entity(id))
-                .map(|entity| {
-                    let target = entity.model.object();
-                    let contents = match &entity.model {
-                        EntityKind::Asteroid(rock) => Some(rock.contents.len()),
-                        _ => None,
-                    };
-                    json!({
-                        "id": target.id,
-                        "kind": target.kind,
-                        "radius": target.radius,
-                        "distance": target.position.distance(object.position),
-                        "health": target.health,
-                        "contents": contents,
-                    })
-                });
-            json!({
-                "state": ship.npc_state,
-                "position": object.position - home,
-                "rotation": object.rotation,
-                "speed": object.velocity.length(),
-                "fuel": ship.fuel,
-                "target": target,
-                "cargo": ship.craft.cargo_contents.len(),
-            })
-        });
-        eprintln!(
-            "seed {seed} t={seconds:.1} {} drill={} mined={} pickups={} sold={}",
-            snapshot.unwrap_or(Value::Null),
-            self.drill_hits,
-            self.mined.len(),
-            self.pickups.len(),
-            self.sold.len()
-        );
-    }
 }
 
 #[derive(Default)]
@@ -466,7 +425,6 @@ pub struct MiningCase {
     pub seed: u32,
     pub duration: u32,
     pub capture: bool,
-    pub trace: bool,
     pub stop_on_repair: bool,
     pub samples_per_second: u32,
 }
@@ -481,7 +439,6 @@ impl MiningCase {
             seed,
             duration,
             capture,
-            trace,
             stop_on_repair,
             samples_per_second,
         } = self;
@@ -619,13 +576,10 @@ impl MiningCase {
                     )?;
                 }
             }
-            if trace && (tick == 1 || tick.is_multiple_of((5.0 / step).round() as u64)) {
-                score.trace(world, miner, home.position, seed, seconds);
-            }
             let Some((pilot, miner)) = miner else {
                 continue;
             };
-            if pilot.state.activity == crate::npc::miner::Activity::Stranded
+            if pilot.state.activity == crate::npc::roles::miner::Activity::Stranded
                 && miner.stranded()
                 && miner.craft.object.velocity.length_squared() < 1.0
             {
@@ -634,7 +588,7 @@ impl MiningCase {
                 break;
             }
             if let Some(frame) = session.inputs.get(&pilot.observer_id) {
-                use crate::npc::miner::Activity;
+                use crate::npc::roles::miner::Activity;
 
                 let light = frame.input.search_light;
                 let work = pilot.state.activity == Activity::Scanning
@@ -775,7 +729,6 @@ impl MiningCase {
             "netCredits": net,
             "netUnicreditsPerMinute": rate,
             "targetNetUnicreditsPerMinute": TARGET_NET_UNICREDITS_PER_MINUTE,
-            "natural": true,
             "nearestOreMeters": nearest_ore,
             "seconds": seconds,
             "launches": score.launches,
@@ -795,7 +748,6 @@ impl MiningCase {
             "unpaidItems": score.unpaid_items,
             "earlyBatchPickups": score.early_batch_pickups,
             "partialBatchPickups": score.partial_batch_pickups,
-            "soldPerMinute": score.sold.len() as f64 * 60.0 / seconds,
             "firstSaleSeconds": score.first_sale,
             "homeDocks": score.home_docks,
             "passed": passed,
@@ -832,6 +784,13 @@ mod tests {
             original
                 .loss_reason(Some(ship_id + 1), &world, &[])
                 .is_some()
+        );
+        let replacement = world
+            .spawn_player_ship(observer_id, "mustang", Default::default())
+            .unwrap();
+        assert_eq!(
+            original.loss_reason(Some(replacement), &world, &[]),
+            Some("The miner replaced its ship before completing five trips.")
         );
     }
 }

@@ -80,6 +80,7 @@ pub struct Physics {
 #[serde(rename_all = "camelCase")]
 pub struct Simulation {
     pub asteroid_debris: AsteroidDebris,
+    pub minimum_asteroid_light_facing: f64,
     pub linear_slop: f64,
     pub contact_speed_threshold: f64,
     pub physics: Physics,

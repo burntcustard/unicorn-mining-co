@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::npc::collector::{PickupItem, StationDispatch};
-use crate::npc::world_host::NpcWorld;
+use crate::npc::roles::collector::{PickupItem, StationDispatch};
+use crate::npc::sector::NpcWorld;
 use crate::objects::item::Item;
 use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::world::{EntityKind, World};
@@ -39,7 +39,10 @@ impl Fixture {
 #[serde(rename_all = "PascalCase")]
 struct Event {
     at: u64,
+    tick: u64,
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_heading: Option<f64>,
     #[serde(rename = "ShipID")]
     ship_id: i64,
     #[serde(rename = "ItemID")]
@@ -57,6 +60,7 @@ struct Encounter {
     home: StationDispatch,
     trip: Option<Vec<PickupItem>>,
     started_at: u64,
+    launch_station_rotation: Option<f64>,
     maximum_active: usize,
     docked_tick: Option<u64>,
     ships: HashSet<i64>,
@@ -79,6 +83,7 @@ fn scenario(name: &str) -> Option<&'static str> {
         "Crowd idle" => "collector-crowded-idle",
         "Gather Courser" => "collection-courser",
         "Gather Finch" => "collection-finch",
+        "Gather Mustang" => "collection-mustang",
         _ => return None,
     })
 }
@@ -149,6 +154,15 @@ impl AuthoritativeSession {
             && let Some(trip) = encounter.trip.take()
         {
             let sector = &mut self.sectors[index];
+            if let Some(seed) = encounter.seed
+                && let Some(entity) = sector.running.world.entity_mut(encounter.home.home_id)
+            {
+                // The layout seed also fixes the station phase at launch.
+                let mut phase = CollectionRandom::new(seed, 2);
+                let rotation = phase.offset() / 1000.0 * std::f64::consts::PI;
+                entity.model.object_mut().face(rotation);
+                encounter.launch_station_rotation = Some(rotation);
+            }
             let world = NpcWorld {
                 running: &mut sector.running,
                 regions: &mut sector.regions,
@@ -156,12 +170,10 @@ impl AuthoritativeSession {
                 next_observer_id: &mut self.next_player_number,
                 inputs: &mut self.inputs,
             };
-            sector.npcs.launch_benchmark_collector(
-                world,
-                encounter.scenario.strip_prefix("collection-").unwrap(),
-                &encounter.home,
-                trip,
-            );
+            let ship = encounter.scenario.strip_prefix("collection-").unwrap();
+            sector
+                .npcs
+                .launch_benchmark_collector(world, ship, &encounter.home, trip);
             self.sectors.commit_ids(index);
         }
         true
@@ -232,6 +244,11 @@ impl AuthoritativeSession {
         let mut layout = Vec::new();
         if let Some(seed) = seed {
             let mut random = CollectionRandom::new(seed, 0);
+            let capacity = ["courser", "finch", "mustang"]
+                .iter()
+                .map(|id| world.catalog.ship_specs[*id].cargo_space)
+                .max()
+                .unwrap();
             for _ in 0..10_000 {
                 let offset = Vector::new(random.offset(), random.offset());
                 if clear(world, home.position + offset, 100.0)
@@ -240,7 +257,7 @@ impl AuthoritativeSession {
                         .all(|prior: &Vector| prior.distance_squared(offset) >= 120.0_f64.powi(2))
                 {
                     layout.push(offset);
-                    if layout.len() == 8 {
+                    if layout.len() == capacity {
                         break;
                     }
                 }
@@ -323,6 +340,7 @@ impl AuthoritativeSession {
                 home,
                 trip: seed.map(|_| items),
                 started_at: now_ms(),
+                launch_station_rotation: None,
                 maximum_active: 0,
                 docked_tick: None,
                 ships: HashSet::new(),
@@ -345,15 +363,39 @@ impl AuthoritativeSession {
         let world = &sector.running.world;
         let mut active = 0;
         let at = now_ms();
+        let client = encounter
+            .seed
+            .and_then(|_| self.accounts.get(&encounter.player)?.socket.as_ref());
+        let notify = |kind, ship_id| {
+            if let Some(client) = client {
+                let text = format!("/npc-benchmark-{kind} {ship_id} {}", world.tick);
+                send_control(
+                    &client.socket,
+                    ServerControl::Chat {
+                        channel: 0,
+                        sender: "NPC benchmark",
+                        sender_role: "friendly",
+                        text: &text,
+                        cargo_demand: None,
+                    },
+                    &self.catalog,
+                );
+            }
+        };
         for id in sector.npcs.benchmark_collectors(encounter.home.home_id) {
             active += 1;
             if encounter.ships.insert(id) {
                 encounter.events.push(Event {
                     at,
+                    tick: world.tick,
                     kind: "launch",
+                    launch_heading: world
+                        .entity(id)
+                        .map(|entity| entity.model.object().rotation),
                     ship_id: id,
                     item_id: 0,
                 });
+                notify("launched", id);
             }
         }
         encounter.maximum_active = encounter.maximum_active.max(active);
@@ -370,7 +412,9 @@ impl AuthoritativeSession {
                     };
                     encounter.events.push(Event {
                         at,
+                        tick: world.tick,
                         kind,
+                        launch_heading: None,
                         ship_id,
                         item_id,
                     });
@@ -392,24 +436,13 @@ impl AuthoritativeSession {
                     encounter.docked_tick = Some(world.tick);
                     encounter.events.push(Event {
                         at,
+                        tick: world.tick,
                         kind: "dock",
+                        launch_heading: None,
                         ship_id,
                         item_id: 0,
                     });
-                    if let Some(client) = &self.accounts.get(&encounter.player).unwrap().socket {
-                        let text = format!("/npc-benchmark-docked {ship_id} {}", world.tick);
-                        send_control(
-                            &client.socket,
-                            ServerControl::Chat {
-                                channel: 0,
-                                sender: "NPC benchmark",
-                                sender_role: "friendly",
-                                text: &text,
-                                cargo_demand: None,
-                            },
-                            &self.catalog,
-                        );
-                    }
+                    notify("docked", ship_id);
                 }
                 _ => {}
             }
@@ -450,6 +483,8 @@ impl AuthoritativeSession {
         let report = serde_json::json!({
             "startedAt": encounter.started_at, "endedAt": now_ms(), "scenario": encounter.scenario,
             "seed": encounter.seed, "layout": encounter.layout, "itemTypes": encounter.item_types,
+            "simulationStep": sector.running.world.catalog.simulation.simulation_step,
+            "launchStationRotation": encounter.launch_station_rotation,
             "dockedTick": encounter.docked_tick, "items": encounter.item_ids.len(),
             "maximumActive": encounter.maximum_active, "deposited": deposited,
             "cleanupCargoItems": retained, "events": encounter.events,

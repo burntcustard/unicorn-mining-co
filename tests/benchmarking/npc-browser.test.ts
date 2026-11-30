@@ -34,7 +34,7 @@ const covered: Record<string, any> = {
 };
 
 covered.window = covered;
-runInNewContext(npcBrowserCall(installNPCMirror, true), covered);
+runInNewContext(npcBrowserCall(installNPCMirror, false, true), covered);
 let framesWhileCovered = 0;
 const delayed = covered.requestAnimationFrame(() => framesWhileCovered++);
 const watchdog = frameTimers.values().next().value;

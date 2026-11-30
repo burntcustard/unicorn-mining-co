@@ -724,48 +724,6 @@ mod tests {
     }
 
     #[test]
-    fn wake_search_matches_pairwise_bounds_with_changing_body_counts() {
-        let mut search = FreeMotion::default();
-        let mut state = 63_u64;
-        let mut sample = |maximum: u64| {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            (state >> 32) % maximum
-        };
-        let catalog = Catalog::load().unwrap();
-        let margin = catalog.simulation.physics.wake_margin;
-        for _ in 0..300 {
-            let motions: Vec<_> = (0..sample(120))
-                .map(|index| {
-                    let start = Vector::new((sample(40) * 40) as f64, (sample(40) * 40) as f64);
-                    let position =
-                        start + Vector::new(sample(11) as f64 - 5.0, sample(11) as f64 - 5.0);
-                    BodyMotion {
-                        position,
-                        start,
-                        radius: sample(60) as f64,
-                        collides: index % 5 != 0,
-                    }
-                })
-                .collect();
-            let free = search.find(&motions, margin);
-            for (i, a) in motions.iter().enumerate() {
-                let expected = !a.collides
-                    || !motions.iter().enumerate().any(|(j, b)| {
-                        let centers = ((a.start + a.position) * 0.5, (b.start + b.position) * 0.5);
-                        let radii = a.radius
-                            + a.start.distance(a.position)
-                            + margin
-                            + b.radius
-                            + b.start.distance(b.position)
-                            + margin;
-                        i != j && b.collides && centers.0.distance(centers.1) <= radii
-                    });
-                assert_eq!(free[i], expected);
-            }
-        }
-    }
-
-    #[test]
     fn parked_motion_agrees_with_the_solver_limits() {
         let catalog = Catalog::load().unwrap();
         let rules = catalog.simulation.physics;

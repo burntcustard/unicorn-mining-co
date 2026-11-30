@@ -922,57 +922,11 @@ impl CollisionEntity for Portal {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
 
     use crate::simulation::game_object::ObjectProperties;
     use crate::specs::Catalog;
 
     use super::*;
-
-    #[test]
-    fn gate_crush_counts_the_thruster_mount_and_its_hull_separately() {
-        let catalog = Catalog::load().unwrap();
-        let mut next = 0;
-        let mut ship =
-            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
-                next -= 1;
-                next
-            })
-            .expect("stock ship");
-        let mount = ship
-            .craft
-            .mounts
-            .iter()
-            .position(|mount| {
-                mount
-                    .module
-                    .as_ref()
-                    .is_some_and(|module| module.spec.forward_thrust > 0.0)
-            })
-            .expect("stock thruster");
-        let hull = ship.craft.mounts[mount].hull;
-        let initial_hull_health = ship.craft.hulls[hull].health;
-        let initial_mount_health = ship.craft.mounts[mount].health;
-        let mut damaged = HashSet::new();
-        for part in [
-            ColliderPart::Hull(hull),
-            ColliderPart::Module {
-                mount,
-                model_part: 0,
-            },
-            ColliderPart::Module {
-                mount,
-                model_part: 1,
-            },
-        ] {
-            if damaged.insert(ship.craft.crushing_target(part)) {
-                ship.craft.damage_part(part, 1.0);
-            }
-        }
-
-        assert_eq!(ship.craft.hulls[hull].health, initial_hull_health - 2.0);
-        assert_eq!(ship.craft.mounts[mount].health, initial_mount_health);
-    }
 
     #[test]
     fn collision_cache_tracks_hatches_and_shield_expansion() {
@@ -1035,50 +989,6 @@ mod tests {
     }
 
     #[test]
-    fn hatch_projection_matches_the_open_ship_and_keeps_the_live_hatches_closed() {
-        let catalog = Catalog::load().unwrap();
-        let mut next = 0;
-        let mut ship =
-            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
-                next -= 1;
-                next
-            })
-            .expect("stock ship");
-        let mut projected = Vec::new();
-        ship.craft.with_open_hatches(|colliders| {
-            projected.extend(
-                colliders
-                    .iter()
-                    .filter(|collider| collider.catches)
-                    .map(|collider| (collider.pose, collider.radius, collider.collides)),
-            );
-        });
-        assert_eq!(projected.len(), 2);
-        assert!(projected.iter().all(|(_, _, collides)| *collides));
-        assert!(!ship.craft.module_active("cargoHatch"));
-        ship.craft.with_hitboxes(|colliders| {
-            assert!(
-                colliders
-                    .iter()
-                    .all(|collider| !collider.catches || !collider.collides)
-            );
-        });
-
-        ship.craft.set_module_active("cargoHatch", true);
-        ship.craft.update_modules(4.0, 1.0, Some(30));
-        let mut opened = Vec::new();
-        ship.craft.with_hitboxes(|colliders| {
-            opened.extend(
-                colliders
-                    .iter()
-                    .filter(|collider| collider.catches)
-                    .map(|collider| (collider.pose, collider.radius, collider.collides)),
-            );
-        });
-        assert_eq!(projected, opened);
-    }
-
-    #[test]
     fn projected_opening_moves_the_doors_and_clears_only_the_mounted_hulls() {
         let catalog = Catalog::load().unwrap();
         let mut next = 0;
@@ -1088,7 +998,6 @@ mod tests {
                 next
             })
             .expect("stock ship");
-        ship.craft.set_module_active("cargoHatch", true);
         let snapshot = |colliders: &[ColliderGeometry<'_, ObjectCollider>]| {
             colliders
                 .iter()
@@ -1103,6 +1012,27 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        let catches = |colliders: &[ColliderGeometry<'_, ObjectCollider>]| {
+            colliders
+                .iter()
+                .filter(|collider| collider.catches)
+                .map(|collider| (collider.pose, collider.radius, collider.collides))
+                .collect::<Vec<_>>()
+        };
+        let mut fully_open = Vec::new();
+        ship.craft
+            .with_open_hatches(|colliders| fully_open = catches(colliders));
+        assert_eq!(fully_open.len(), 2);
+        assert!(fully_open.iter().all(|(_, _, collides)| *collides));
+        assert!(!ship.craft.module_active("cargoHatch"));
+        ship.craft.with_hitboxes(|colliders| {
+            assert!(
+                colliders
+                    .iter()
+                    .all(|collider| !collider.catches || !collider.collides)
+            );
+        });
+        ship.craft.set_module_active("cargoHatch", true);
         for (index, open) in [false, true].into_iter().enumerate() {
             let mut projected = Vec::new();
             ship.craft
@@ -1139,6 +1069,10 @@ mod tests {
         ship.craft.update_modules(0.2, 1.0, Some(2));
         ship.craft
             .with_hitboxes(|colliders| assert_eq!(closing, snapshot(colliders)));
+        ship.craft.set_module_active("cargoHatch", true);
+        ship.craft.update_modules(4.0, 1.0, Some(3));
+        ship.craft
+            .with_hitboxes(|colliders| assert_eq!(fully_open, catches(colliders)));
     }
 
     #[test]

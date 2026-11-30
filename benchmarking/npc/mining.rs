@@ -22,7 +22,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut seed = None;
     let mut seconds = 3600u32;
     let mut output = None;
-    let mut trace = false;
     let mut capture = false;
     let mut stop_on_repair = false;
     let mut samples_per_second = 1u32;
@@ -36,8 +35,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--output" => output = Some(PathBuf::from(value()?)),
             "--seed" => seed = Some(value()?.parse::<u32>()?),
             "--seconds" => seconds = value()?.parse()?,
-            "--natural" => {} // Older commands explicitly requested the procedural field.
-            "--trace" => trace = true,
             "--stop-on-repair" => stop_on_repair = true,
             "--samples-per-second" => samples_per_second = value()?.parse()?,
             "--capture-stream" => {
@@ -75,17 +72,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         seed,
         duration: seconds,
         capture,
-        trace,
         stop_on_repair,
         samples_per_second,
     };
-    let scenario = "mining";
     let mut elapsed = 0;
     let result = if let Some(out) = &mut stream {
         let start = serde_json::json!({
             "seed": seed,
-            "scenario": scenario,
-            "natural": true,
             "stepSeconds": catalog.simulation.simulation_step,
         });
         write_record(out, 0, 0, &serde_json::to_vec(&start)?)?;
@@ -104,8 +97,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => (
             serde_json::json!({
                 "seed": seed,
-                "scenario": scenario,
-                "natural": true,
+                "scenario": "mining",
                 "error": error.to_string(),
                 "passed": false,
             }),

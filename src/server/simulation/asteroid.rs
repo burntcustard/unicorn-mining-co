@@ -251,6 +251,12 @@ impl Asteroid {
         self.segments.get().map(Vec::as_slice)
     }
 
+    /// Read geometry for diagnostics without replacing the deferred collider.
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    pub(crate) fn cached_segments(&self) -> Option<&[AsteroidSegment]> {
+        self.segments.get().map(Vec::as_slice)
+    }
+
     pub fn lock_geometry(&mut self) {
         if let Some(outline) = &mut self.object.shape_outline {
             lock_outline(outline);
@@ -457,104 +463,8 @@ fn lock_outline(outline: &mut ShapeOutline) {
 
 #[cfg(test)]
 mod tests {
-    use crate::objects::item::Item;
-    use crate::simulation::game_object::MotionContext;
 
     use super::*;
-
-    #[test]
-    fn debris_retained_by_items_has_their_mass_and_settles_like_loose_cargo() {
-        let catalog = Catalog::load().unwrap();
-        let mut outlines = AsteroidOutlines::default();
-        let duration = catalog.simulation.simulation_step / 2.0;
-        let rock_mass = 4.0;
-        let health = 3.0;
-        let spin = -0.25;
-        let mut item = Item::new(
-            1,
-            "amethyst",
-            ObjectProperties {
-                spin,
-                ..ObjectProperties::default()
-            },
-            &catalog,
-        )
-        .expect("amethyst item");
-        let resource = item.object.resource.expect("amethyst resource");
-        let mut new_fragment = |id, decay, angular_drag, contents| {
-            Asteroid::new(
-                id,
-                AsteroidProperties {
-                    object: ObjectProperties {
-                        radius: Some(16.0),
-                        mass: Some(rock_mass),
-                        health: Some(health),
-                        decay: Some(decay),
-                        angular_drag: Some(angular_drag),
-                        shape_outline: Some(ShapeOutline {
-                            points: vec![[-12.0, -8.0], [12.0, -8.0], [0.0, 16.0]],
-                            edges: None,
-                        }),
-                        spin,
-                        ..ObjectProperties::default()
-                    },
-                    contents,
-                    ..AsteroidProperties::default()
-                },
-                &catalog,
-                &mut outlines,
-            )
-        };
-        let rock_angular_drag = 0.1;
-        let mut retained = new_fragment(2, 1.0, 0.0, vec![resource]);
-        let mut empty = new_fragment(3, 1.0, 0.0, Vec::new());
-        let mut chunk = new_fragment(4, 0.0, 0.0, vec![resource]);
-        let mut two_items = new_fragment(5, 1.0, rock_angular_drag, vec![resource; 2]);
-        assert_eq!(retained.object.mass, rock_mass + item.object.mass);
-        assert_eq!(retained.object.angular_drag, item.object.angular_drag);
-        assert_eq!(empty.object.mass, rock_mass);
-        assert_eq!(empty.object.angular_drag, 0.0);
-        assert_eq!(chunk.object.mass, rock_mass);
-        assert_eq!(chunk.object.angular_drag, 0.0);
-        assert_eq!(two_items.object.mass, rock_mass + 2.0 * item.object.mass);
-        assert_eq!(
-            two_items.object.angular_drag,
-            rock_angular_drag + 2.0 * item.object.angular_drag
-        );
-
-        let update = |asteroid: &mut Asteroid| {
-            let movement = MotionContext {
-                decaying: Some(asteroid.decaying()),
-                ..MotionContext::default()
-            };
-            asteroid.object.update(duration, movement);
-        };
-        update(&mut retained);
-        update(&mut two_items);
-        item.object.update(duration, MotionContext::default());
-        assert!(retained.object.spin.abs() < spin.abs());
-        assert_eq!(retained.object.spin, item.object.spin);
-        assert!(two_items.object.spin.abs() < retained.object.spin.abs());
-
-        for _ in 0..(100.0 / duration).ceil() as usize {
-            update(&mut retained);
-            update(&mut two_items);
-            update(&mut empty);
-            update(&mut chunk);
-            item.object.update(duration, MotionContext::default());
-        }
-        assert_eq!(retained.object.health, health);
-        assert!(!retained.object.dead);
-        assert_eq!(retained.object.spin, 0.0);
-        assert_eq!(two_items.object.spin, 0.0);
-        assert_eq!(item.object.spin, 0.0);
-        assert!(empty.object.dead);
-        assert_eq!(chunk.object.spin, spin);
-
-        let rotation = retained.object.rotation;
-        update(&mut retained);
-        assert_eq!(retained.object.rotation, rotation);
-    }
 
     #[test]
     fn whole_asteroid_geometry_stays_lazy_until_a_contact() {

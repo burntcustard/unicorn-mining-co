@@ -5,7 +5,7 @@ import { loadLatencyAssets } from '../latency/assets.ts';
 import { openLatencyBrowser } from '../latency/browser.ts';
 import { parseLatencyOptions } from '../latency/options.ts';
 import type { ProtocolClient } from '../server/client.ts';
-import { npcDocked } from './observations.ts';
+import { npcTripEvent } from './observations.ts';
 
 type Value = Record<string, any>;
 type CapturePose = [id: number, x: number, y: number, rotation: number];
@@ -14,6 +14,7 @@ export type NPCFrame = {
   serverTick?: number;
   captureTick?: number;
   captureRotation?: number;
+  activity?: string;
   targetID: number | null;
   position: { x: number; y: number };
   camera: { x: number; y: number; width: number; height: number };
@@ -35,6 +36,7 @@ type WatchCase = {
   scenario: string;
   targetName?: string;
   capturing?: boolean;
+  stopOnDock?: boolean;
   index?: number;
   repetition?: number;
   repetitions?: number;
@@ -52,7 +54,10 @@ export const npcBrowserCall = (
  * The browser receives the existing observer's bytes but cannot send controls
  * or open another game connection. Nothing here creates a second fixture.
  */
-export function installNPCMirror(captureFrames = false) {
+export function installNPCMirror(
+  captureFrames = false,
+  renderInBackground = captureFrames,
+) {
   const page = globalThis as unknown as Value;
   const frames: string[] = [];
   let socket: Value;
@@ -60,7 +65,7 @@ export function installNPCMirror(captureFrames = false) {
   let discarded = 0;
   let fault = '';
 
-  if (captureFrames) {
+  if (renderInBackground) {
     // Chromium can stop dispatching animation callbacks for an occluded
     // window even during the menu's initial loading animation.
     const requestFrame = requestAnimationFrame.bind(window);
@@ -346,6 +351,7 @@ export function installNPCCamera({
       serverTick: get(network, 'serverTick'),
       captureTick,
       captureRotation,
+      ...(capturing && { activity: get(target, 'npcState') }),
       targetID: target ? targetID : null,
       position: { x: position.x, y: position.y },
       camera: { x: camera.x, y: camera.y, width, height },
@@ -650,6 +656,9 @@ export async function openNPCBrowser({
       }
     })());
 
+  const renderInBackground =
+    backgroundRendering || pageCount > 1 || captureFrames;
+
   const owned = await openLatencyBrowser({
     options,
     production,
@@ -657,9 +666,13 @@ export async function openNPCBrowser({
     registerClose: (callback) => (closeBrowser = callback),
     pageCount,
     columns: pageCount > 2 ? 3 : pageCount,
-    backgroundRendering: backgroundRendering || pageCount > 1 || captureFrames,
+    backgroundRendering: renderInBackground,
     headless,
-    preloadSource: npcBrowserCall(installNPCMirror, captureFrames),
+    preloadSource: npcBrowserCall(
+      installNPCMirror,
+      captureFrames,
+      renderInBackground,
+    ),
   });
 
   let caseID = 0;
@@ -669,6 +682,7 @@ export async function openNPCBrowser({
       scenario,
       targetName,
       capturing,
+      stopOnDock = Boolean(targetName),
       index = 0,
       repetition,
       repetitions,
@@ -719,21 +733,25 @@ export async function openNPCBrowser({
           ? Buffer.concat(raw)
           : Buffer.from(raw);
 
+      let timingControl = false;
       let docked = false;
 
       try {
-        docked = Boolean(
-          targetName &&
-          data[1] === 0x43 &&
-          npcDocked(client.options.runtime.decodeServerControl(data)),
-        );
+        if (data[1] === 0x43) {
+          const message = client.options.runtime.decodeServerControl(data);
+
+          const trip = npcTripEvent(message);
+
+          docked = trip?.kind === 'docked';
+          timingControl = Boolean(trip);
+        }
       } catch (error) {
         failure = error as Error;
         stopped = true;
         return;
       }
 
-      if (docked) {
+      if (docked && stopOnDock) {
         finishReason = 'Docked';
 
         // The docking control precedes its snapshots. Stop mirroring now so
@@ -745,7 +763,7 @@ export async function openNPCBrowser({
         return;
       }
 
-      push(data);
+      if (!timingControl) push(data);
     };
 
     client?.socket.on('message', receive);
@@ -883,6 +901,20 @@ export async function openNPCBrowser({
       return status;
     };
 
+    const screenshot = async (render: () => Promise<NPCFrame>) => {
+      if (failure) throw failure;
+      assert(!stopped, 'NPC watch ended before the screenshot');
+
+      try {
+        const frame = await render();
+
+        assert(frame, 'NPC browser has not rendered a frame to capture');
+        return { frame, image: await page.screenshot() };
+      } finally {
+        await page.evaluate('npcHoldFrame(false)');
+      }
+    };
+
     return {
       close: end,
       push,
@@ -898,6 +930,7 @@ export async function openNPCBrowser({
           () => ready,
           'NPC browser did not enter the mirrored scene within 20 seconds',
         ),
+      screenshot: () => screenshot(() => page.evaluate('npcHoldFrame(true)')),
       async capture(serverTick: number, ship: number, poses: CapturePose[]) {
         await waitFor(
           () => received === submitted && ready,
@@ -905,14 +938,16 @@ export async function openNPCBrowser({
         );
 
         try {
-          const frame = await page.evaluate(
-            `npcCaptureExact(${serverTick},${ship},${JSON.stringify(poses)})`,
-            { timeoutMs: 20000 },
-          );
+          return await screenshot(async () => {
+            const frame = await page.evaluate(
+              `npcCaptureExact(${serverTick},${ship},${JSON.stringify(poses)})`,
+              { timeoutMs: 20000 },
+            );
 
-          assert.equal(frame.serverTick, serverTick);
-          assert.equal(frame.captureTick, serverTick);
-          return { frame, image: await page.screenshot() };
+            assert.equal(frame.serverTick, serverTick);
+            assert.equal(frame.captureTick, serverTick);
+            return frame;
+          });
         } catch (error) {
           if (failure) throw failure;
 
@@ -921,11 +956,9 @@ export async function openNPCBrowser({
             .catch((): undefined => undefined);
 
           throw Error(
-            `Could not capture mining tick ${serverTick}. Last rendered tick ${state?.serverTick ?? 'unavailable'}, last exact tick ${state?.captureTick ?? 'unavailable'}.`,
+            `Could not capture NPC tick ${serverTick}. Last rendered tick ${state?.serverTick ?? 'unavailable'}, last exact tick ${state?.captureTick ?? 'unavailable'}.`,
             { cause: error },
           );
-        } finally {
-          await page.evaluate('npcHoldFrame(false)');
         }
       },
       async finish({

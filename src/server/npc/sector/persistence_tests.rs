@@ -1,0 +1,200 @@
+use std::sync::Arc;
+
+use crate::npc::roles::miner;
+use crate::npc::roles::pirate::{self, PilotId};
+use crate::npc::sector::SectorNpcs;
+use crate::npc::shared::ship_status::intact_modules;
+use crate::npc::test_support::*;
+use crate::objects::craft::CargoObject;
+use crate::objects::item::Item;
+use crate::objects::ship::Ship;
+use crate::persistence::SectorState;
+use crate::simulation::game_object::ObjectProperties;
+use crate::specs::Catalog;
+use crate::utilities::vector::Vector;
+
+#[test]
+fn station_miner_restores_its_home_trip_and_stock_loadout() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let home_id = fixture.regions.id_offset + i64::from(home.id);
+    let player = fixture.new_player(home.position);
+    fixture.ship_mut(player).craft.docked_to = Some(home_id);
+    fixture
+        .regions
+        .sync(&mut fixture.running.world, &[home.position]);
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    fixture.players[0].in_sector = false;
+    npcs.dispatch(fixture.context());
+    assert!(npcs.miners.is_empty());
+    fixture.players[0].in_sector = true;
+    fixture.running.world.tick = npcs.miner_dispatch_at;
+    npcs.dispatch(fixture.context());
+    let miner = &npcs.miners[0];
+    let id = miner.ship_id;
+    assert_eq!(miner.state.home_id, home_id);
+    let ship = fixture.ship(id);
+    assert_eq!(ship.craft.object.name, "miner");
+    assert!(!ship.craft.object.hostile);
+    assert!(ship.craft.cargo_contents.is_empty());
+    assert_eq!(ship.craft.object.position, home.position);
+    assert!(ship.craft.launching > 0.0);
+    let loadout = |ship: &Ship| {
+        intact_modules(ship)
+            .map(|module| module.definition_id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(loadout(ship), loadout(fixture.ship(player)));
+
+    let drill_mount = ship
+        .craft
+        .mounts
+        .iter()
+        .position(|mount| {
+            mount
+                .module
+                .as_ref()
+                .is_some_and(|module| module.spec.behavior == "hornDrill")
+        })
+        .unwrap();
+    fixture.ship_mut(id).fit(drill_mount, None);
+    npcs.update(fixture.context());
+    assert_eq!(fixture.ship(id).npc_state, "Returning");
+    let mut saved = SectorState::default();
+    npcs.capture(fixture.context(), &mut saved).unwrap();
+    let mut restored = Fixture::new(Arc::clone(&catalog));
+    restored.new_player(home.position);
+    restored
+        .regions
+        .sync(&mut restored.running.world, &[home.position]);
+    restored.next_observer_id = 120;
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.restore(restored.context(), &saved).unwrap();
+    restored.running.world.tick = saved.miner_dispatch_at;
+    npcs.dispatch(restored.context());
+    assert_eq!(npcs.miners.len(), 1);
+    assert_eq!(npcs.miners[0].state.home_id, home_id);
+    let ship = restored.ship(id);
+    assert_eq!(ship.craft.object.player_number, Some(120));
+    assert!(!ship.craft.object.hostile);
+    assert_eq!(ship.npc_state, "Returning");
+
+    let ship = restored.ship_mut(id);
+    ship.craft.launching = 0.0;
+    ship.fuel = 0.0;
+    npcs.update(restored.context());
+    assert_eq!(restored.ship(id).npc_state, "Stranded");
+    restored.players[0].connected = false;
+    restored.running.world.tick = npcs.miner_dispatch_at;
+    npcs.dispatch(restored.context());
+    assert!(npcs.miners.is_empty());
+    assert!(restored.running.world.player(120).is_none());
+    assert!(restored.running.world.entity(id).is_none());
+    assert!(!restored.inputs.contains_key(&120));
+}
+
+#[test]
+fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    fixture.new_player(home.position + Vector::new(700.0, 0.0));
+    fixture
+        .regions
+        .sync(&mut fixture.running.world, &[home.position]);
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.dispatch(fixture.context());
+    let miner = npcs.miners[0].ship_id;
+    let mining_position = home.position + Vector::new(750.0, 0.0);
+    let craft = &mut fixture.ship_mut(miner).craft;
+    craft.launching = 0.0;
+    craft.object.position = mining_position;
+
+    let load_diamond = |fixture: &mut Fixture| {
+        let id = fixture.running.world.ids.entity();
+        let mut item = Item::new(id, "diamond", ObjectProperties::default(), &catalog).unwrap();
+        item.object.mined = true;
+        fixture
+            .ship_mut(miner)
+            .craft
+            .cargo_contents
+            .push(CargoObject::Item(Box::new(item)));
+    };
+    load_diamond(&mut fixture);
+    load_diamond(&mut fixture);
+    fixture.running.world.tick = npcs.pirates.dispatch_at;
+    npcs.dispatch(fixture.context());
+    assert_eq!(npcs.pirates.ship_ids().count(), 0);
+    load_diamond(&mut fixture);
+    fixture.running.world.tick = npcs.pirates.dispatch_at;
+    npcs.dispatch(fixture.context());
+    let pirate = npcs.pirates.ship_ids().next().unwrap();
+    npcs.update(fixture.context());
+    assert_ne!(fixture.ship(miner).npc_state, "Returning");
+    assert!(!npcs.miners[0].state.cargo_demanded);
+    let mut saved = SectorState::default();
+    npcs.capture(fixture.context(), &mut saved).unwrap();
+    let pursuit: pirate::SavedPirate = serde_json::from_value(
+        saved
+            .npcs
+            .iter()
+            .find(|npc| npc.id == pirate)
+            .unwrap()
+            .state
+            .clone(),
+    )
+    .unwrap();
+    assert_eq!(pursuit.victim, PilotId::Miner(miner));
+    assert_eq!(pursuit.state.victim_ship_id, miner);
+    assert_eq!(pursuit.state.destination, mining_position);
+
+    let mut restored = Fixture::new(Arc::clone(&catalog));
+    restored.new_player(home.position);
+    restored
+        .regions
+        .sync(&mut restored.running.world, &[home.position]);
+    restored.next_observer_id = 120;
+    restored.running.world.tick = fixture.running.world.tick;
+    let mut npcs = SectorNpcs::new(restored.running.world.tick, &catalog);
+    npcs.restore(restored.context(), &saved).unwrap();
+    assert_eq!(npcs.pirates.ship_ids().next(), Some(pirate));
+    let craft = &mut restored.ship_mut(pirate).craft;
+    craft.object.position = mining_position + Vector::new(100.0, 0.0);
+    craft.launching = 0.0;
+    restored.running.world.tick += 10;
+    npcs.update(restored.context());
+    assert_eq!(restored.ship(pirate).npc_state, "Waiting");
+    assert!(npcs.miners[0].state.cargo_demanded);
+    assert_eq!(restored.ship(miner).npc_state, "Returning");
+    let messages: Vec<_> = npcs.drain_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| catalog.pirate_dialog.cargo_demand.contains(&message.text))
+    );
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.cargo_demand.is_none())
+    );
+    restored.ship_mut(pirate).craft.object.dead = true;
+    npcs.update(restored.context());
+    assert!(npcs.miners[0].state.encounter_after > restored.running.world.tick);
+    assert_eq!(restored.players[0].encounter_after, 0);
+    restored.running.world.tick = npcs.pirates.dispatch_at;
+    npcs.dispatch(restored.context());
+    assert_eq!(npcs.pirates.ship_ids().count(), 0);
+    npcs.capture(restored.context(), &mut saved).unwrap();
+    let miner: miner::State = serde_json::from_value(
+        saved
+            .npcs
+            .iter()
+            .find(|npc| npc.id == miner)
+            .unwrap()
+            .state
+            .clone(),
+    )
+    .unwrap();
+    assert!(miner.encounter_after > restored.running.world.tick);
+}

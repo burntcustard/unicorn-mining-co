@@ -11,11 +11,13 @@ import type * as Vec from '../../src/client/utilities/vector.ts';
 export function collectionProgress({
   items,
   events,
+  simulationStep,
 }: {
   items: number;
-  events: { at: number; kind: string; itemId: number }[];
+  events: { at: number; tick?: number; kind: string; itemId: number }[];
+  simulationStep?: number;
 }) {
-  const startedAt = events.find((event) => event.kind === 'launch')?.at;
+  const launch = events.find((event) => event.kind === 'launch');
   const picked = new Set<number>();
   const times: number[] = [];
 
@@ -23,7 +25,7 @@ export function collectionProgress({
     if (event.kind !== 'pickup' || picked.has(event.itemId)) continue;
     picked.add(event.itemId);
 
-    if (startedAt !== undefined) times.push((event.at - startedAt) / 1000);
+    if (launch) times.push(secondsBetween(launch, event, simulationStep));
   }
 
   const timeAt = (fraction: number) =>
@@ -38,6 +40,20 @@ export function collectionProgress({
     t90Seconds: timeAt(0.9),
     completionSeconds: timeAt(1),
   };
+}
+
+function secondsBetween(
+  from: { at: number; tick?: number },
+  to: { at: number; tick?: number },
+  simulationStep?: number,
+) {
+  if (simulationStep === undefined) return (to.at - from.at) / 1000;
+
+  assert(
+    from.tick !== undefined && to.tick !== undefined,
+    'Expected event ticks',
+  );
+  return (to.tick - from.tick) * simulationStep;
 }
 
 function collectionTimes(values: (number | null)[]) {
@@ -75,10 +91,10 @@ export function summarizeNPCCollection({
   repetitions: number;
   results: {
     scenario: string;
-    elapsedSeconds?: number;
     endedBecause?: string;
     authoritativeCollection?: {
       collection: ReturnType<typeof collectionProgress>;
+      fullTripSeconds?: number | null;
     } | null;
   }[];
 }) {
@@ -114,7 +130,7 @@ export function summarizeNPCCollection({
           runs.map((run) =>
             run.authoritativeCollection?.collection.complete &&
             run.endedBecause === 'docked'
-              ? (run.elapsedSeconds ?? null)
+              ? (run.authoritativeCollection.fullTripSeconds ?? null)
               : null,
           ),
         ),
@@ -198,6 +214,7 @@ export async function readNPCReport({
   seed,
   start,
   end,
+  trip,
   allowEarlyCompletion = false,
 }: {
   shipId: number;
@@ -205,6 +222,7 @@ export async function readNPCReport({
   seed?: number;
   start: number;
   end: number;
+  trip?: { id: number; startTick: number; endTick: number };
   allowEarlyCompletion?: boolean;
 }) {
   const manifest = JSON.parse(
@@ -224,9 +242,18 @@ export async function readNPCReport({
     layout: Vec.Value[] | null;
     itemTypes: string[];
     items: number;
+    simulationStep?: number;
+    launchStationRotation?: number | null;
     maximumActive: number;
     deposited: number;
-    events: { At: number; Kind: string; ShipID: number; ItemID: number }[];
+    events: {
+      At: number;
+      Tick?: number;
+      LaunchHeading?: number;
+      Kind: string;
+      ShipID: number;
+      ItemID: number;
+    }[];
   };
 
   for (;;) {
@@ -259,13 +286,41 @@ export async function readNPCReport({
 
   const events = (data.events || []).map((event) => ({
     at: event.At,
+    tick: event.Tick,
+    ...(event.LaunchHeading === undefined
+      ? {}
+      : { launchHeading: event.LaunchHeading }),
     kind: event.Kind,
     shipId: event.ShipID,
     itemId: event.ItemID,
   }));
 
-  const captureEvents = events.filter(
-    (event) => event.at >= start && event.at <= end,
+  if (trip) {
+    assert(
+      data.simulationStep > 0,
+      'Expected an authoritative simulation step',
+    );
+    assert(
+      events.some(
+        (event) =>
+          event.kind === 'launch' &&
+          event.shipId === trip.id &&
+          event.tick === trip.startTick,
+      ),
+      'The measured trip must include its authoritative launch',
+    );
+  }
+
+  const captureEvents = events.filter((event) =>
+    trip
+      ? event.tick >= trip.startTick &&
+        event.tick <= trip.endTick &&
+        (event.shipId === trip.id || event.kind === 'external-pickup')
+      : event.at >= start && event.at <= end,
+  );
+  const launch = captureEvents.find((event) => event.kind === 'launch');
+  const dock = captureEvents.find(
+    (event) => event.kind === 'dock' && event.shipId === launch?.shipId,
   );
 
   const completedBeforeCapture =
@@ -293,9 +348,12 @@ export async function readNPCReport({
     ...data,
     events,
     captureEvents,
+    fullTripSeconds:
+      launch && dock ? secondsBetween(launch, dock, data.simulationStep) : null,
     collection: collectionProgress({
       items: data.items,
       events: scenario.startsWith('collection-') ? captureEvents : events,
+      simulationStep: data.simulationStep,
     }),
     source,
   };

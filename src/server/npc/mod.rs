@@ -1,19 +1,8 @@
-//! Navigation and flight forecasts for non-player ships.
+//! Behavior and flight systems for station miners, collectors, pirates, and marauders.
 
-pub mod collection;
-pub mod collector;
-pub mod collector_control;
-pub mod contact_forecast;
-pub mod flight;
-pub mod marauder;
-pub mod miner;
-pub mod navigation;
-pub mod perception;
-pub mod pirate;
-pub mod prediction;
-pub mod route;
-pub mod steering;
-pub mod world_host;
+pub(crate) mod roles;
+pub(crate) mod sector;
+pub(crate) mod shared;
 
 #[cfg(test)]
-mod tests;
+mod test_support;
