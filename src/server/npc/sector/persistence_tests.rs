@@ -25,6 +25,9 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.dispatch(fixture.context());
+    assert!(npcs.miners.is_empty(), "miners are disabled by default");
+    npcs.set_miners_enabled(true);
     fixture.players[0].in_sector = false;
     npcs.dispatch(fixture.context());
     assert!(npcs.miners.is_empty());
@@ -71,6 +74,10 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
     restored.next_observer_id = 120;
     let mut npcs = SectorNpcs::new(0, &catalog);
     npcs.restore(restored.context(), &saved).unwrap();
+    assert!(npcs.miners.is_empty());
+    assert!(restored.running.world.entity(id).is_none());
+    npcs.set_miners_enabled(true);
+    npcs.restore(restored.context(), &saved).unwrap();
     restored.running.world.tick = saved.miner_dispatch_at;
     npcs.dispatch(restored.context());
     assert_eq!(npcs.miners.len(), 1);
@@ -104,6 +111,7 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.set_miners_enabled(true);
     npcs.dispatch(fixture.context());
     let miner = npcs.miners[0].ship_id;
     let mining_position = home.position + Vector::new(750.0, 0.0);
@@ -157,6 +165,7 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     restored.next_observer_id = 120;
     restored.running.world.tick = fixture.running.world.tick;
     let mut npcs = SectorNpcs::new(restored.running.world.tick, &catalog);
+    npcs.set_miners_enabled(true);
     npcs.restore(restored.context(), &saved).unwrap();
     assert_eq!(npcs.pirates.ship_ids().next(), Some(pirate));
     let craft = &mut restored.ship_mut(pirate).craft;

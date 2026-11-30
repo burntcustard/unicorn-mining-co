@@ -84,6 +84,8 @@ fn scenario(name: &str) -> Option<&'static str> {
         "Gather Courser" => "collection-courser",
         "Gather Finch" => "collection-finch",
         "Gather Mustang" => "collection-mustang",
+        "Mine empty" => "miner-empty",
+        "Mine active" => "miner-active",
         _ => return None,
     })
 }
@@ -202,6 +204,7 @@ impl AuthoritativeSession {
         self.sectors.update_ids(index);
         let fixture = self.fixtures.npc.as_mut().unwrap();
         let collection = scenario.strip_prefix("collection-");
+        let mining = scenario.starts_with("miner-");
         let seed = collection.map(|_| fixture.seeds.remove(&player).unwrap_or(1));
         let sector = &mut self.sectors[index];
         let world = &mut sector.running.world;
@@ -220,7 +223,7 @@ impl AuthoritativeSession {
         ship.craft.object.position = home.position;
         ship.craft.object.radius = 0.0;
         ship.craft.object.name = format!("Fixture {scenario}");
-        ship.craft.object.player_number = None;
+        ship.craft.object.player_number = mining.then_some(player);
         // Docked ships have no colliders. Keep the hull intact so normal
         // damage resolution does not destroy this observer on its first tick.
         ship.craft.docked_to = Some(home_id);
@@ -235,7 +238,7 @@ impl AuthoritativeSession {
         account.encounter_after = u64::MAX;
 
         let count = match scenario {
-            "collector-empty" => 0,
+            "collector-empty" | "miner-empty" | "miner-active" => 0,
             "collector-crowded" | "collector-crowded-idle" => 48,
             _ => collection.map_or(fixture.items, |ship| {
                 world.catalog.ship_specs[ship].cargo_space
@@ -307,7 +310,7 @@ impl AuthoritativeSession {
         }
         let item_ids: HashSet<_> = items.iter().map(|item| item.id).collect();
         let active = matches!(scenario, "collector" | "collector-crowded");
-        let check_at = if seed.is_some() {
+        let check_at = if seed.is_some() || mining {
             u64::MAX
         } else if active {
             world.tick
@@ -327,6 +330,9 @@ impl AuthoritativeSession {
             launch_at: world.tick,
         };
         sector.npcs.prepare_benchmark_dispatch(home.clone());
+        if mining {
+            sector.npcs.set_miners_enabled(scenario == "miner-active");
+        }
         fixture.encounters.insert(
             index,
             Encounter {
@@ -382,7 +388,14 @@ impl AuthoritativeSession {
                 );
             }
         };
-        for id in sector.npcs.benchmark_collectors(encounter.home.home_id) {
+        let mining = encounter.scenario.starts_with("miner-");
+        let (_, _, pirates) = sector.npcs.benchmark_roster();
+        let miners_and_pirates = sector.npcs.benchmark_miners().chain(pirates);
+        for id in sector
+            .npcs
+            .benchmark_collectors(encounter.home.home_id)
+            .chain(miners_and_pirates.filter(|_| mining))
+        {
             active += 1;
             if encounter.ships.insert(id) {
                 encounter.events.push(Event {
@@ -401,6 +414,21 @@ impl AuthoritativeSession {
         encounter.maximum_active = encounter.maximum_active.max(active);
         for event in &self.events {
             match *event {
+                SimulationEvent::ItemMined { by, item_id, .. } if mining => {
+                    let Some(ship_id) = world.player(by).map(|player| player.ship_id) else {
+                        continue;
+                    };
+                    if encounter.ships.contains(&ship_id) {
+                        encounter.events.push(Event {
+                            at,
+                            tick: world.tick,
+                            kind: "mine",
+                            launch_heading: None,
+                            ship_id,
+                            item_id,
+                        });
+                    }
+                }
                 SimulationEvent::ItemCollected { by, item_id, .. }
                     if encounter.item_ids.contains(&item_id) =>
                 {
@@ -488,7 +516,8 @@ impl AuthoritativeSession {
             "dockedTick": encounter.docked_tick, "items": encounter.item_ids.len(),
             "maximumActive": encounter.maximum_active, "deposited": deposited,
             "cleanupCargoItems": retained, "events": encounter.events,
-            "agePreparation": if encounter.seed.is_some() { "Explicit launch after warmup." }
+            "agePreparation": if encounter.scenario.starts_with("miner-") { "No loose items at setup." }
+                else if encounter.seed.is_some() { "Explicit launch after warmup." }
                 else { "Initial station observation is primed once; idle defers the next check by 180 seconds." },
         });
         let path = fixture

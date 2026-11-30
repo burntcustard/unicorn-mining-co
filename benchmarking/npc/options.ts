@@ -16,6 +16,8 @@ const scenarios = [
   ...collectionScenarios,
 ] as const;
 
+const availableScenarios = [...scenarios, 'miner-empty', 'miner-active'];
+
 export function parseNPCOptions({ args }: { args: string[] }) {
   const { values } = parseArgs({
     args,
@@ -47,12 +49,10 @@ export function parseNPCOptions({ args }: { args: string[] }) {
 
   if (
     selected.some(
-      (name) =>
-        name !== 'all' &&
-        !scenarios.includes(name as (typeof scenarios)[number]),
+      (name) => name !== 'all' && !availableScenarios.includes(name),
     )
   ) {
-    throw new Error(`Choose scenarios: all, ${scenarios.join(', ')}`);
+    throw new Error(`Choose scenarios: all, ${availableScenarios.join(', ')}`);
   }
 
   if (!Number.isFinite(seconds) || seconds < 5 || seconds > 120) {

@@ -14,6 +14,8 @@ pub struct NpcMovement {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Miner {
+    #[serde(default)]
+    pub enabled: bool,
     pub name: String,
     pub ship: String,
     pub operating_radius: f64,

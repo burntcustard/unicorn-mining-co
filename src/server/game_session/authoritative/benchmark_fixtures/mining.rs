@@ -450,6 +450,7 @@ impl MiningCase {
         };
         session.receive(&client, Control::Hello { player_id: None });
         let index = session.sectors.start;
+        session.sectors[index].npcs.set_miners_enabled(true);
         let observer_ship = session.accounts.get(&1).unwrap().ship_id;
         let home = session.sectors[index]
             .regions

@@ -51,6 +51,7 @@ fn survey_keeps_sleeping_fragments_and_forgets_destroyed_sources() {
     assert!(fixture.regions.sleeping(fragment_id).is_some());
 
     let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.set_miners_enabled(true);
     npcs.miners.push(miner);
     let destroyed = |asteroid_id| SimulationEvent::AsteroidDestroyed {
         asteroid_id,

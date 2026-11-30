@@ -61,6 +61,7 @@ pub struct SectorNpcs {
     pub(in crate::npc) collector_dispatch: CollectorDispatch,
     pub(in crate::npc) collectors: Vec<Controller>,
     pub(in crate::npc) miners: Vec<miner::Controller>,
+    miners_enabled: bool,
     pub(in crate::npc) miner_dispatch_at: u64,
     pub(in crate::npc) marauders: marauder::Manager,
     pub(in crate::npc) access: WorldAccessState,
@@ -77,6 +78,7 @@ impl SectorNpcs {
             collector_dispatch: CollectorDispatch::default(),
             collectors: Vec::new(),
             miners: Vec::new(),
+            miners_enabled: catalog.miner_spec.enabled,
             miner_dispatch_at: 0,
             marauders: marauder::Manager::new(tick, catalog),
             access: WorldAccessState {
@@ -90,30 +92,39 @@ impl SectorNpcs {
         }
     }
 
+    #[cfg(any(test, feature = "benchmark-fixtures"))]
+    pub(crate) fn set_miners_enabled(&mut self, enabled: bool) {
+        self.miners_enabled = enabled;
+    }
+
     pub fn dispatch(&mut self, world: NpcWorld<'_>) {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut access = WorldAccess::new(world, &mut self.access);
-        access.miners = Some(&mut self.miners);
+        access.miners = self.miners_enabled.then_some(&mut self.miners);
         self.pirates.dispatch(&catalog, &mut access);
-        let miners = access.miners.take().expect("pirate pilot roster");
+        let miners = access.miners.take();
         access.collectors = Some(&mut self.collectors);
         self.collector_dispatch
             .update(access.tick(), &catalog, &mut access);
         access.collectors = None;
         self.marauders.dispatch(&mut access, &catalog);
-        access.pirates = Some(&self.pirates);
-        miner::dispatch::dispatch(&mut access, &catalog, miners, &mut self.miner_dispatch_at);
+        if let Some(miners) = miners {
+            access.pirates = Some(&self.pirates);
+            miner::dispatch::dispatch(&mut access, &catalog, miners, &mut self.miner_dispatch_at);
+        }
     }
 
     pub fn update(&mut self, world: NpcWorld<'_>) {
         let catalog = Arc::clone(&world.running.world.catalog);
         let now = world.running.world.tick as f64 * catalog.simulation.simulation_step;
         let mut access = WorldAccess::new(world, &mut self.access);
-        access.miners = Some(&mut self.miners);
+        access.miners = self.miners_enabled.then_some(&mut self.miners);
         self.pirates.update(&catalog, &mut access);
-        let miners = access.miners.take().expect("pirate pilot roster");
-        access.pirates = Some(&self.pirates);
-        miners.retain_mut(|controller| controller.update(now, &catalog, &mut access));
+        let mut miners = access.miners.take();
+        if let Some(miners) = &mut miners {
+            access.pirates = Some(&self.pirates);
+            miners.retain_mut(|controller| controller.update(now, &catalog, &mut access));
+        }
         self.collectors
             .retain_mut(|controller| controller.update(now, &catalog, &mut access));
         access.state.other_npcs.clear();
@@ -121,7 +132,7 @@ impl SectorNpcs {
         access
             .state
             .other_npcs
-            .extend(miners.iter().map(|miner| miner.ship_id));
+            .extend(miners.into_iter().flatten().map(|miner| miner.ship_id));
         access
             .state
             .other_npcs

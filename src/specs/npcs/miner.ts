@@ -1,5 +1,6 @@
 // Distances are in meters. Timers are in simulation seconds.
 export const minerSpec = {
+  enabled: false,
   name: 'miner',
   ship: 'mustang',
   operatingRadius: 10_000,

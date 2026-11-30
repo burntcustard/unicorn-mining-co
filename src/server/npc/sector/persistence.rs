@@ -66,6 +66,9 @@ impl SectorNpcs {
         let world = &mut access.world.running.world;
         let mut controllers = Vec::with_capacity(saved.npcs.len());
         for entry in &saved.npcs {
+            if entry.kind == "miner" && !self.miners_enabled {
+                continue;
+            }
             let controller = SavedController::decode(entry)?;
             let bytes = STANDARD_NO_PAD
                 .decode(&entry.model)
@@ -117,7 +120,7 @@ impl SectorNpcs {
                 }
             }
         }
-        access.miners = Some(&mut self.miners);
+        access.miners = self.miners_enabled.then_some(&mut self.miners);
         for (id, observer, state) in pirates {
             if !self.pirates.restore(observer, state, &mut access) {
                 access.remove(id, observer);

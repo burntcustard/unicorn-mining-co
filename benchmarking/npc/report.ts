@@ -370,7 +370,22 @@ export function validateNPCActivity({
   events: { kind: string }[];
   captureEvents: { kind: string }[];
 }) {
-  if (
+  if (scenario === 'miner-active') {
+    assert.equal(
+      maximumActive,
+      1,
+      'The active fixture must run exactly one NPC',
+    );
+    assert.equal(
+      events.filter((event) => event.kind === 'launch').length,
+      1,
+      'The fixture must use the same miner throughout the run',
+    );
+    assert(
+      captureEvents.some((event) => event.kind === 'mine'),
+      'The measured window must include ore released by the miner',
+    );
+  } else if (
     scenario === 'collector' ||
     scenario === 'collector-crowded' ||
     scenario.startsWith('collection-')
@@ -384,11 +399,7 @@ export function validateNPCActivity({
       );
     }
   } else {
-    assert.equal(
-      maximumActive,
-      0,
-      'An idle fixture must not launch collectors',
-    );
+    assert.equal(maximumActive, 0, 'An idle fixture must not launch NPCs');
     assert.equal(
       events.length,
       0,

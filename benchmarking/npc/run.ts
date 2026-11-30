@@ -39,6 +39,7 @@ if (options.help) {
   console.log(
     'Scenarios: collector-empty, collector-idle, collector, collector-crowded-idle, collector-crowded, collection-courser, collection-finch, and collection-mustang. Default: all, without a browser.',
   );
+  console.log('For the miner CPU comparison, select miner-empty,miner-active.');
   process.exit(0);
 }
 
@@ -53,6 +54,8 @@ const displayNames: Record<string, string> = {
   'collection-courser': 'Gather Courser',
   'collection-finch': 'Gather Finch',
   'collection-mustang': 'Gather Mustang',
+  'miner-empty': 'Mine empty',
+  'miner-active': 'Mine active',
 };
 
 const url = 'http://localhost:3000/';
@@ -415,7 +418,8 @@ try {
 
       const started = performance.now();
       const captureStart = Date.now();
-      let lastSimulationTick = client.tick;
+      const captureStartTick = client.tick;
+      let lastSimulationTick = captureStartTick;
       let lastSimulationAdvance = started;
 
       if (collection) {
@@ -583,6 +587,7 @@ try {
         elapsedSeconds: (ended - started) / 1000,
         docked: docked || null,
         captureStart,
+        captureStartTick,
         captureEnd,
         captureEndTick: collection ? tripEndTick : captureTick,
         lane: lane + 1,

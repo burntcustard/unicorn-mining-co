@@ -153,6 +153,9 @@ layout seed.
 
 ### Miner trips
 
+The miner NPC is temporarily disabled in regular gameplay due to high server
+CPU usage. The benchmark enables it in its own world.
+
 A stock Mustang spends five trips mining in the normal procedural field.
 It returns to its home station when the hold fills or a pirate demands cargo
 in chat, then sells, repairs, and refuels. The ship, field, wallet, and
@@ -293,6 +296,18 @@ comparing the five CPU scenes. Client health,
 snapshot traffic, observed collector motion/cargo and authoritative pickup
 events accompany the timings. Reports identify watch mode; keep watched and
 unwatched results separate when comparing host load.
+
+Compare one mining NPC with zero using the same fixture watcher and world seed.
+The cases share a docked observer and a fresh sector with no loose items at
+setup. `miner-active` enables normal miner dispatch in its fixture sector, and
+`miner-empty` keeps it disabled. The active window must include ore released
+by the miner.
+Check the recorded `serverCores` memory budget and compare serial `serverCpu`
+results.
+
+```sh
+npm run benchmark:npc -- --scenario miner-empty,miner-active --seconds 60 --cores 4
+```
 
 The ordinary collector fixture creates six gold items at fixed clear
 positions near one existing station. It primes the active station's initial item

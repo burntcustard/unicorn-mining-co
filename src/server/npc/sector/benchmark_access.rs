@@ -31,6 +31,10 @@ impl SectorNpcs {
         self.collector_dispatch.restore(vec![station]);
     }
 
+    pub(crate) fn benchmark_miners(&self) -> impl Iterator<Item = i64> + '_ {
+        self.miners.iter().map(|miner| miner.ship_id)
+    }
+
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub(crate) fn benchmark_miner(&self, home_id: i64) -> Option<&miner::Controller> {
         self.miners

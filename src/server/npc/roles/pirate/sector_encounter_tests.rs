@@ -27,6 +27,7 @@ fn pirates_launch_from_generated_stations_and_demand_cargo_privately() {
         .push(CargoObject::Item(Box::new(cargo)));
 
     let mut npcs = SectorNpcs::new(fixture.running.world.tick, &catalog);
+    npcs.set_miners_enabled(true);
     npcs.dispatch(fixture.context());
     let pirate = npcs.pirates.ship_ids().next().unwrap();
     assert!(npcs.miners.is_empty(), "the home launch bay has a pirate");
