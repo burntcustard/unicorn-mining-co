@@ -321,7 +321,7 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
-
+    use crate::protocol::InputChange;
     use crate::simulation::game_object::{MotionContext, ObjectProperties};
     use crate::simulation::local_movement::MovementParent;
     use crate::specs::Catalog;
@@ -357,6 +357,8 @@ mod tests {
     struct Fixture {
         objects: Vec<FixtureObject>,
         snapshots: Vec<Snapshot>,
+        frame: RecordedFrame,
+        calls: Vec<Call>,
     }
 
     fn find_mut(objects: &mut [GameObject], id: i64) -> &mut GameObject {
@@ -413,11 +415,32 @@ mod tests {
         }
     }
 
+    #[derive(Deserialize)]
+    struct RecordedFrame {
+        input: Input,
+        changes: Vec<RecordedChange>,
+    }
+
+    #[derive(Deserialize)]
+    struct RecordedChange {
+        input: Input,
+        offset: f64,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Call {
+        #[serde(rename = "type")]
+        kind: String,
+        value: f64,
+    }
+
     #[derive(Default)]
     struct FixtureWorld {
         objects: Vec<GameObject>,
         removed_holder: Option<GameObject>,
         active_player: bool,
+        record_controls: bool,
+        calls: Vec<Call>,
         deaths: usize,
     }
 
@@ -428,7 +451,7 @@ mod tests {
             self.objects.iter().map(|object| MovementEntity {
                 handle: MovementHandle::by_id(object.id),
                 object,
-                is_craft: false,
+                is_craft: self.record_controls,
                 is_parent: object.id == 20,
                 can_resolve_lasers: true,
             })
@@ -453,12 +476,28 @@ mod tests {
                 .find(|object| object.id == entity.id)
         }
 
+        fn is_craft(&self, _entity: i64) -> bool {
+            self.record_controls
+        }
+
+        fn is_controlled_ship(&self, _entity: i64) -> bool {
+            self.record_controls
+        }
+
         fn update_entity(
             &mut self,
             entity: MovementHandle<i64>,
             duration: f64,
             parents: &[MovementHandle<i64>],
         ) {
+            if self.record_controls {
+                self.calls.push(Call {
+                    kind: "update".into(),
+                    value: duration,
+                });
+                return;
+            }
+
             let active = parents
                 .first()
                 .and_then(|&parent| self.object(parent))
@@ -472,6 +511,13 @@ mod tests {
                     ..MotionContext::default()
                 },
             );
+        }
+
+        fn control(&mut self, _entity: i64, input: Input, _events: &mut Vec<SimulationEvent>) {
+            self.calls.push(Call {
+                kind: "control".into(),
+                value: input.thrust,
+            });
         }
 
         fn on_death(&mut self, _entity: i64, _events: &mut Vec<SimulationEvent>) {
@@ -561,6 +607,60 @@ mod tests {
             }
         }
         assert_eq!(snapshots.count(), 0);
+
+        Ok(())
+    }
+
+    #[test]
+    fn timed_controls_keep_recorded_tick_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+        let Fixture { frame, calls, .. } = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/movement.json"
+        )))?;
+        let catalog = Catalog::load()?;
+        let rules = &catalog.simulation;
+        let mut world = FixtureWorld {
+            objects: vec![GameObject::new(
+                1,
+                ObjectProperties {
+                    player_number: Some(1),
+                    ..ObjectProperties::default()
+                },
+                rules,
+            )],
+            record_controls: true,
+            ..FixtureWorld::default()
+        };
+        let frame = InputFrame {
+            input: frame.input,
+            changes: frame
+                .changes
+                .into_iter()
+                .map(|change| InputChange {
+                    input: change.input,
+                    offset: change.offset,
+                })
+                .collect(),
+        };
+        let inputs = HashMap::from([(1, frame)]);
+        MovementSchedule::default().update(
+            &mut world,
+            rules,
+            UpdateEntities {
+                inputs: Some(&inputs),
+                ..UpdateEntities::default()
+            },
+            &mut Vec::new(),
+        );
+
+        assert_eq!(world.calls.len(), calls.len());
+        for (index, (actual, expected)) in world.calls.iter().zip(calls).enumerate() {
+            assert_eq!(actual.kind, expected.kind, "call {index}");
+            assert!(
+                (actual.value - expected.value).abs() <= 1e-12,
+                "call {index}: {actual:?} != {expected:?}"
+            );
+        }
 
         Ok(())
     }

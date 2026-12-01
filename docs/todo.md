@@ -150,6 +150,7 @@
 [-] Small asteroid chunk pop animation
 [-] Make big ships turn slow
 [x] Make Items and other Game Objects block light
+[ ] Review beam laser stat panel it makes no sense
 
 ## Big future things
 
