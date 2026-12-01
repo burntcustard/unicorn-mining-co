@@ -62,6 +62,7 @@ const matches = ({
     (ship.transitTime || 0) === (checkpoint.transitTime || 0) &&
     (ship.transitGate || 0) === (checkpoint.transitGate || 0) &&
     ship.health === checkpoint.health &&
+    Math.abs(ship.fuel! - checkpoint.fuel) < 1e-8 &&
     checkpoint.cargoContents.length === cargoIds?.length &&
     checkpoint.cargoContents.every(
       (object, index) =>
@@ -237,6 +238,7 @@ const applyEntity = ({
     });
 
     if (entity instanceof Ship && server instanceof Ship) {
+      entity.fuel = server.fuel;
       entity.firing = server.firing;
       entity.npcState = server.npcState;
       entity.fly(server.thrust, server.turn);

@@ -1,5 +1,5 @@
+import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { defineConfig, type Plugin } from 'vite';
@@ -7,11 +7,11 @@ import { defineConfig, type Plugin } from 'vite';
 const root = new URL('../../../', import.meta.url);
 const glyphSource = new URL('font/glyph-paths.ts', root);
 const generator = new URL('scripts/generate-font.ts', root);
-const fontFile = new URL('font/gemetric.woff2', root);
 const sources = [
   glyphSource,
   generator,
   new URL('scripts/compact-font.ts', root),
+  new URL('scripts/variable-font.ts', root),
 ].map((source) => fileURLToPath(source));
 
 export default defineConfig(async ({ command }) => {
@@ -23,17 +23,22 @@ export default defineConfig(async ({ command }) => {
 
   const generate = async () => {
     // A fresh Node process reads edited TypeScript without a stale module cache.
-    // Keep the generated font in sync with the preview.
     const { stdout } = await promisify(execFile)(process.execPath, [
       fileURLToPath(generator),
-      '--json',
+      '--preview',
     ]);
-    const buffer = await readFile(fontFile);
+
+    const { characters, bytes, font } = JSON.parse(stdout) as {
+      characters: string[];
+      bytes: number;
+      font: string;
+    };
 
     return {
-      buffer,
+      buffer: Buffer.from(font, 'base64'),
       metadata: {
-        ...JSON.parse(stdout),
+        characters,
+        bytes,
         revision: ++revision,
       },
     };

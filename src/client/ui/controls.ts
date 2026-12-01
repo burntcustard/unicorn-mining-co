@@ -41,6 +41,7 @@ export const moduleRowsOf = (ship: Ship) => {
 
     return {
       Type,
+      rounds,
       binding: moduleBinding(action),
       name: rounds === undefined ? Type.name : `${Type.name} (${rounds})`,
     };

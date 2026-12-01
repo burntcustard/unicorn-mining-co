@@ -4,6 +4,9 @@ import { Craft, type ModuleState } from '../objects/craft';
 import { Item } from '../objects/item';
 import { Module } from '../objects/modules/module';
 
+// The production build mangles property keys inside these arrays.
+const [fuelKey] = ['fuel'] as const;
+
 /*
  * Checkpoints retain model geometry and identities, not cloned class graphs.
  * Only mutable mechanics are copied. Removed objects stay alive in history
@@ -35,7 +38,7 @@ const fields = [
   'firing',
   'thrustBoostHeld',
   'targetId',
-  'fuel',
+  fuelKey,
   'storedPower',
   'thrusterPower',
   'systemsPower',
@@ -50,6 +53,8 @@ const fields = [
   'pointCount',
   'radiusEven',
 ] as const;
+
+const fuelIndex = fields.indexOf(fuelKey);
 
 const valuesOf = (target: any, keys: readonly string[]) => {
   const values: Record<string, any> = {};
@@ -103,6 +108,10 @@ export class EntityState {
   readonly spin: number;
   private readonly values: any[];
   readonly velocity: Vec.Value;
+
+  get fuel(): number | undefined {
+    return this.values[fuelIndex];
+  }
 
   constructor(entity: GameObject) {
     this.entity = entity;

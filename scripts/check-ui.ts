@@ -106,7 +106,11 @@ assert(
 );
 assert(
   productionCss.includes('.dock-paints') &&
-    productionCss.includes('.ui-notification'),
+    [
+      '.notification',
+      '.toast-notifications-expanded',
+      '.hud-notification-countdown',
+    ].every((selector) => productionCss.includes(selector)),
   'production CSS retains dynamically applied classes',
 );
 assert(
@@ -477,6 +481,8 @@ checkUi: try {
         : panel.classList.contains('hud-telemetry') ? [12, 12, 12, 12]
         : panel.matches('.hud-credits, .hud-sector') ? [8, 18, 6, 18]
         : panel.classList.contains('chat-panel') ? [12, 18, 18, 18]
+        : panel.matches(':is(.toast-notifications, .hud-notification-exits) > .notification') ? [12, 48, 12, 48]
+        : panel.classList.contains('notification') ? [20, 48, 20, 48]
         : [16, 16, 16, 16];
       return ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].every((side, index) =>
         style.getPropertyValue(side) === expected[index] + 'px');
@@ -1841,7 +1847,7 @@ checkUi: try {
           !document.querySelector('.hud-instruments') &&
           ['.hud-modules', '.hud-stores', '.hud-credits', '.hud-target', '.hud-sector', '.hud-map'].every(selector => document.querySelector(selector).parentElement === root) &&
           document.querySelector('.chat-panel').parentElement === root &&
-          document.querySelector('.ui-notification').parentElement === root.parentElement;
+          ['.toast-notifications', '.center-notifications'].every(selector => document.querySelector(selector).parentElement === root.parentElement);
       })()`),
       'instruments and chat share a HUD container while notifications remain outside it',
     );
@@ -2064,7 +2070,7 @@ checkUi: try {
       await check(
         `document.querySelector('.ui-main [data-pilot]').textContent`,
       ),
-      `${pilotName}□□□`,
+      `${pilotName}□□&`,
       'main menu shows the saved profile with fallback glyphs',
     );
     await pressKey('Escape', { repeat: true });
@@ -2484,6 +2490,238 @@ checkUi: try {
     `!!document.querySelector('.dock-screen')`,
     'the deferred docking screen finishes loading',
   );
+
+  const stack = '.hud > .toast-notifications';
+  const centeredNote = '.hud > .center-notifications > .notification';
+  const stackCards = `${stack} > .notification:nth-last-child(-n+3)`;
+  const stackPanels = `Array.from(document.querySelectorAll('${stackCards}'))`;
+  const notificationType = `(panel => ['alert', 'warning', 'success', 'info'].find(type => panel.classList.contains(type)))`;
+  const stackTypes = `${stackPanels}.map(${notificationType})`;
+  const stackBoxes = `${stackPanels}.map(panel => {
+    const shell = getComputedStyle(panel, '::before');
+    return {
+      ...panel.getBoundingClientRect().toJSON(),
+      inset: parseFloat(shell.insetInlineStart),
+      border: [shell.borderTopWidth, shell.borderRightWidth, shell.borderBottomWidth, shell.borderLeftWidth],
+      inert: panel.inert,
+    };
+  })`;
+  const stackFolded = `(() => {
+    const boxes = ${stackBoxes};
+    return boxes.length === 3 && boxes.every((box, index) => {
+      const next = boxes[index + 1];
+      return next
+        ? box.inert && box.inset > next.inset && box.top < next.top && box.bottom > next.top
+        : !box.inert && Math.abs(box.inset) < 0.5 &&
+          Math.abs(box.bottom - document.querySelector('${stack}').getBoundingClientRect().bottom) < 0.5;
+    });
+  })()`;
+  const countdowns = `Array.from(document.querySelectorAll('${stackCards} .hud-notification-countdown'), bar =>
+    bar.getAnimations().find(animation => animation.constructor === Animation))`;
+  const countdownWidths = `Array.from(document.querySelectorAll('${stackCards} .hud-notification-countdown'), bar => bar.getBoundingClientRect().width)`;
+  const newestNote = `${stackCards}:last-child`;
+
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  const previousVisibility = await check(`(() => {
+    const overlay = document.querySelector('.hud-overlay');
+    const previous = [overlay.hidden, localStorage.getItem('unicorn-hide-ui') === 'true'];
+    overlay.hidden = true;
+    fixture.saveHideUi(false);
+    return previous;
+  })()`);
+
+  await check('fixture.collectMessageNotification()');
+  assert.deepEqual(
+    await check(
+      `${stackPanels}.map(panel => [${notificationType}(panel), panel.firstElementChild.textContent])`,
+    ),
+    [
+      ['success', 'CARGO FOUND - CYAN UNLOCKED'],
+      ['info', 'X 1,200 - Y 400'],
+    ],
+    'collecting a message item shows its coordinates and paint unlock immediately',
+  );
+  assert(
+    await check(`(() => {
+      fixture.showNotificationSamples();
+      const timer = (${countdowns}).at(-1);
+      return timer.effect.getTiming().delay === 200 && timer.effect.getComputedTiming().progress === 0;
+    })()`),
+    'the countdown stays full during the toast entrance',
+  );
+  assert.deepEqual(
+    await check(stackTypes),
+    ['info', 'warning', 'alert'],
+    'only the three most recent stack notifications are displayed',
+  );
+  assert.deepEqual(
+    await check(
+      `${countdowns}.map(animation => animation.effect.getTiming().duration)`,
+    ),
+    [10000, 10000, 10000],
+    'each stack notification has a ten-second countdown',
+  );
+  assert(
+    await check(`(() => {
+      const panel = document.querySelector('${centeredNote}');
+      const box = panel.getBoundingClientRect();
+      return panel.classList.contains('alert') && panel.querySelector('h3').textContent === 'AWAY TOO LONG' &&
+        panel.querySelector('p').textContent === 'Reload to reconnect' &&
+        box.width === document.querySelector('${stack}').getBoundingClientRect().width &&
+        Math.abs(box.x + box.width / 2 - innerWidth / 2) < 1 && Math.abs(box.y + box.height / 2 - innerHeight / 2) < 1 &&
+        !panel.querySelector('.hud-notification-dismiss, .hud-notification-countdown');
+    })()`),
+    'a persistent connection alert is centered and has no controls or countdown',
+  );
+
+  await waitFor(
+    `${stackFolded} && ${countdowns}.every(timer => timer.effect.getComputedTiming().progress > 0)`,
+    'collapsed toasts overlap and their countdowns begin after the entrance',
+  );
+  const collapsed = await check(stackBoxes);
+
+  assert.equal(
+    collapsed.at(-1).height,
+    68,
+    'single-line toasts keep their height',
+  );
+
+  assert(
+    await check(`(() => {
+      const [oldest, middle, newest] = ${stackBoxes};
+      const button = document.querySelector('.dock-screen [data-tab]');
+      const box = button.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      return document.querySelector('.hud-overlay').hidden &&
+        document.elementFromPoint(x, y)?.closest('button') === button &&
+        [oldest, middle, newest].every(card => card.width === newest.width && card.border.every(width => width === '2px')) &&
+        Math.abs(newest.x + newest.width / 2 - innerWidth / 2) < 1 &&
+        Math.abs(newest.bottom - (innerHeight - parseFloat(getComputedStyle(document.querySelector('.hud')).paddingBottom))) < 1 &&
+        !!document.elementFromPoint(newest.x + newest.width / 2, (oldest.top + middle.top) / 2)?.closest('${stack}');
+    })()`),
+    'the stack is anchored at the HUD bottom center above docking and lets pointer input through outside',
+  );
+
+  const dismissColor = `getComputedStyle(document.querySelector('${newestNote} .hud-notification-dismiss')).color`;
+  const restingDismissColor = await check(dismissColor);
+
+  await hover(newestNote);
+  assert.equal(
+    await check(dismissColor),
+    'rgb(255, 255, 255)',
+    'hovering the toast body highlights its dismiss button',
+  );
+  await waitFor(
+    `${stackBoxes}.every((box, index, boxes) =>
+      !box.inert && Math.abs(box.inset) < 0.5 && (!index || Math.abs(box.top - boxes[index - 1].bottom - 8) < 1))`,
+    'hover expands the older notifications into panels with gaps',
+  );
+  const expanded = await check(stackBoxes);
+
+  assert(
+    Math.abs(expanded.at(-1).bottom - collapsed.at(-1).bottom) < 0.5,
+    'the newest notification stays anchored',
+  );
+  assert(
+    expanded
+      .slice(0, -1)
+      .every(
+        (box: DOMRect, index: number) =>
+          box.top < collapsed[index].top &&
+          Math.abs(box.height - collapsed[index].height) < 0.5,
+      ),
+    `older notifications expand upward (${JSON.stringify({ collapsed, expanded })})`,
+  );
+
+  const pausedTimes = await check(
+    `${countdowns}.map(animation => animation.currentTime)`,
+  );
+
+  await c.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: expanded[1].x + expanded[1].width / 2,
+    y: (expanded[0].bottom + expanded[1].top) / 2,
+  });
+
+  await pause(180);
+  assert.deepEqual(
+    await check(`${countdowns}.map(animation => animation.currentTime)`),
+    pausedTimes,
+    'hovering a gap keeps every countdown paused at its own remaining time',
+  );
+  assert.equal(
+    await check(dismissColor),
+    restingDismissColor,
+    'hovering a gap leaves the dismiss button dim',
+  );
+
+  await click(newestNote);
+  assert.deepEqual(
+    await check(stackTypes),
+    ['success', 'info', 'warning'],
+    'clicking the newest notification body dismisses it and reveals an older one',
+  );
+  const pausedWidths = await check(countdownWidths);
+
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  await waitFor(
+    `${countdownWidths}.every((width, index) => width < ${JSON.stringify(pausedWidths)}[index])`,
+    'countdown bars resume shrinking after the pointer leaves',
+  );
+  await waitFor(stackFolded, 'the stack collapses after the pointer leaves');
+
+  await check('fixture.saveHideUi(true)');
+  assert(
+    await check(`!document.querySelector('${stack}').getClientRects().length &&
+      !!document.querySelector('${centeredNote}').getClientRects().length &&
+      !!document.querySelector('.dock-screen').getClientRects().length`),
+    'Hide UI hides the stack while docking and the centered connection alert remain visible',
+  );
+  await check('fixture.saveHideUi(false)');
+  assert(
+    await check(`!!document.querySelector('${stack}').getClientRects().length`),
+    'turning Hide UI off restores the active stack',
+  );
+
+  await check(
+    `${countdowns}.slice(0, 2).forEach(animation => { animation.currentTime = animation.effect.getComputedTiming().endTime - 50; })`,
+  );
+  await waitFor(
+    `${stackTypes}.join() === 'warning'`,
+    'older countdowns expire independently',
+  );
+  await check(
+    `${countdowns}.forEach(animation => { animation.currentTime = animation.effect.getComputedTiming().endTime - 50; })`,
+  );
+  await waitFor(
+    `!document.querySelector('${stack}').getClientRects().length`,
+    'the last expiration hides the stack',
+  );
+  assert(
+    await check(
+      `!!document.querySelector('${centeredNote}').getClientRects().length`,
+    ),
+    'expiring the stack leaves the centered connection alert visible',
+  );
+  await check('fixture.clearNotifications()');
+  assert(
+    await check(`!document.querySelector('${centeredNote}')`),
+    'resetting notifications clears the persistent centered alert',
+  );
+  assert(
+    await check(`(() => {
+      fixture.showNotificationSamples(true);
+      const centeredCountdown = document.querySelector('${centeredNote} .hud-notification-countdown');
+      const timers = [...${countdowns}, ...centeredCountdown.getAnimations()];
+      fixture.clearNotifications();
+      return timers.length === 3 && timers.every(timer => timer.playState === 'idle') &&
+        !document.querySelector('${stack} > .notification, ${centeredNote}');
+    })()`),
+    'resetting notifications removes both placements and cancels their countdowns',
+  );
+  await check(`document.querySelector('.hud-overlay').hidden = ${previousVisibility[0]};
+    fixture.saveHideUi(${previousVisibility[1]});`);
 
   const unitLigatures = await check(`(async () => {
     const units = ['kg', 'm/s', 'm/s²', '°/s'];
@@ -3468,6 +3706,14 @@ checkUi: try {
     beforeLaserPurchase[2],
     'automatic fitting leaves existing cargo untouched',
   );
+  assert.deepEqual(
+    await check(`(() => {
+      const toast = document.querySelector('${newestNote}');
+      return [toast?.querySelector('.hud-notification-surtitle')?.textContent, toast?.querySelector('h3')?.textContent, toast?.offsetHeight];
+    })()`),
+    ['Purchased & Equipped:', 'Beam Laser', 76],
+    'purchase and equip shows a full-height receipt with its own surtitle',
+  );
   assert(
     await check(`document.activeElement.matches('[data-command="REMOVE"]')`),
     'buying an empty-slot module focuses its fitted controls',
@@ -3487,26 +3733,6 @@ checkUi: try {
   await pause(250);
 
   assert(await check(`!!document.querySelector('[data-loadout]')`));
-  await check(`fixture.notification('DIAMOND SOLD - CYAN UNLOCKED')`);
-  assert(
-    await check(`(() => {
-    const note = document.querySelector('.ui-notification');
-    return !note.hidden && note.textContent === 'DIAMOND SOLD - CYAN UNLOCKED' &&
-      getComputedStyle(note).pointerEvents === 'none' && Number(getComputedStyle(note).zIndex) > (Number(getComputedStyle(document.querySelector('.hud')).zIndex) || 0);
-  })()`),
-    'notifications appear above docking without blocking pointer input',
-  );
-  await check(`fixture.notification('')`);
-  assert(
-    await check(`document.querySelector('.ui-notification').hidden`),
-    'expired notifications leave no visible overlay',
-  );
-  const notifications = await check('fixture.checkNotifications()');
-
-  for (const [behavior, passed] of Object.entries(notifications)) {
-    assert(passed, `notifications: ${behavior}`);
-  }
-
   assert.deepEqual(
     await check(`fixture.previewStability()`),
     [true, true, true, true, true, true, true, true],
@@ -4175,6 +4401,28 @@ checkUi: try {
       );
     };
 
+    const expectPointerTradeOverview = async () => {
+      assert(
+        await check(`!document.activeElement.closest('.dock-screen')
+          && document.querySelector('[data-title]').textContent === 'Trade'
+          && document.querySelector('[data-detail-preview]').hidden`),
+        'removing a clicked Trade row returns to the overview without moving focus',
+      );
+    };
+
+    const expectPointerTradePreview = async (selector: string) => {
+      await hover(selector);
+      assert(
+        await check(`(() => {
+          const row = document.querySelector(${JSON.stringify(selector)});
+          return row.matches(':hover') && !row.matches(':focus')
+            && document.querySelector('[data-title]').textContent === row.querySelector('.dock-trade-name').textContent
+            && !document.querySelector('[data-detail-preview]').hidden;
+        })()`),
+        'moving to a remaining Trade row previews the item under the pointer',
+      );
+    };
+
     const ammoStock = '[data-stock-items] [data-key="shop:item-5"]';
 
     for (let purchase = 0; purchase < 2; purchase++) {
@@ -4255,6 +4503,8 @@ checkUi: try {
             await check(`!document.querySelector('${row}')`),
             'selling the last item removes its row',
           );
+
+          if (activation === 'click') await expectPointerTradeOverview();
         }
       }
     }
@@ -4355,11 +4605,22 @@ checkUi: try {
     );
     assert.equal(purchased[2].length, beforePurchase[2].length + 1);
     assert(purchased[0] < beforePurchase[0]);
-    assert(
-      await check(`!!document.activeElement.closest('[data-stock-items]')`),
-      'a completed purchase keeps focus in station stock',
-    );
+
+    if (activation === 'click') {
+      await expectPointerTradeOverview();
+      await expectPointerTradePreview(firstStock);
+    } else {
+      await expectFocus(
+        `${ammoStock}:focus-visible`,
+        'a keyboard purchase focuses the next station stock row',
+      );
+    }
+
     const soldRow = `[data-trade-items] [data-key="cargo:module-${stockIds[1]}"]`;
+    const previousCargo = await check(
+      `document.querySelector('${soldRow}').previousElementSibling.getAttribute('data-key')`,
+    );
+    const remainingCargo = `[data-trade-items] [data-key="${previousCargo}"]`;
 
     await focusDock(soldRow);
     await check('fixture.replaceTradeCargo()');
@@ -4382,10 +4643,16 @@ checkUi: try {
       sold[3].includes(stockIds[0]),
       'selling preserves the other stock instance',
     );
-    assert(
-      await check(`!!document.activeElement.closest('[data-trade-items]')`),
-      'a completed sale keeps focus in remaining cargo',
-    );
+
+    if (activation === 'click') {
+      await expectPointerTradeOverview();
+      await expectPointerTradePreview(remainingCargo);
+    } else {
+      await expectFocus(
+        `${remainingCargo}:focus-visible`,
+        'a keyboard sale focuses the previous cargo row when selling the last row',
+      );
+    }
 
     await check('fixture.setFuel("full", 0)');
     await focusDock(firstStock);
@@ -6089,6 +6356,14 @@ checkUi: try {
     await check(`fixture.inspect()[0]`),
     beforeRefit,
     'equipping an owned module does not buy it again',
+  );
+  assert.deepEqual(
+    await check(`(() => {
+      const toast = document.querySelector('${newestNote}');
+      return [toast?.querySelector('.hud-notification-surtitle')?.textContent, toast?.querySelector('h3')?.textContent];
+    })()`),
+    ['Equipped:', 'Autogun'],
+    'Equip shows a surtitle above the module name',
   );
   await click('[data-command="REMOVE"]');
   await expectEmptySlot();

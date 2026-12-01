@@ -1,0 +1,341 @@
+@layer components {
+  @property --toast-entering {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+  }
+
+  @property --toast-inset {
+    syntax: '<length-percentage>';
+    inherits: true;
+    initial-value: 0px;
+  }
+
+  @property --toast-shell-height {
+    syntax: '<length>';
+    inherits: true;
+    initial-value: 0px;
+  }
+
+  @property --notification-flash {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+  }
+
+  .toast-notifications {
+    --toast-motion: 200ms ease-out;
+    position: absolute;
+    grid-area: -2 / 1 / -1 / -1;
+    inset-block-end: 0;
+    z-index: 20;
+    display: grid;
+    align-content: end;
+    justify-self: center;
+    height: calc(var(--toast-front-height) + 10px * var(--toast-older-count));
+    pointer-events: auto;
+    transition: height var(--toast-motion);
+
+    & > .notification {
+      --toast-depth: 2;
+      --toast-inset: calc(var(--toast-depth) * 7px);
+      --toast-shell-height: var(--toast-front-height);
+      transform: translateY(calc(48px * var(--toast-entering)));
+      transition:
+        --toast-entering var(--toast-motion),
+        --toast-inset var(--toast-motion),
+        --toast-shell-height var(--toast-motion),
+        translate var(--toast-motion),
+        opacity var(--toast-motion),
+        color 150ms;
+
+      & > * {
+        transition: opacity 150ms;
+      }
+
+      &[inert] {
+        color: var(--notification-middle-color);
+      }
+
+      &:nth-last-child(n + 4) {
+        opacity: 0;
+      }
+
+      &:nth-last-child(2) {
+        --toast-depth: 1;
+      }
+
+      &:not(:last-child) {
+        position: absolute;
+        inset: auto 0 0;
+        translate: 0
+          calc(
+            var(--toast-height) - var(--toast-front-height) - 10px *
+              var(--toast-depth)
+          );
+      }
+
+      &:last-child {
+        --toast-depth: 0;
+      }
+
+      &.hud-notification-preparing {
+        --toast-entering: 1;
+        opacity: 0;
+        transition: none;
+      }
+    }
+
+    &:not(.toast-notifications-expanded) > [inert] > * {
+      opacity: 0;
+    }
+
+    &.toast-notifications-expanded {
+      height: calc(var(--toast-total-height) + 8px * var(--toast-older-count));
+
+      & > .notification {
+        --toast-inset: 0px;
+        --toast-shell-height: var(--toast-height);
+
+        &:not(:last-child) {
+          translate: 0
+            calc(0px - var(--toast-offset) - 8px * var(--toast-depth));
+        }
+      }
+    }
+  }
+
+  :is(.toast-notifications, .hud-notification-exits) > .notification {
+    min-height: 68px;
+    padding-block: 12px;
+    align-content: center;
+    border: var(--ui-border-width) solid transparent;
+    pointer-events: none;
+
+    /* Animate the shell dimensions to keep its border 2px. */
+    &::before,
+    &::after {
+      inset: 0 var(--toast-visible-inset) auto;
+      height: var(--toast-visible-height);
+      margin: calc(-1 * var(--ui-border-width));
+    }
+
+    &::before {
+      content: '';
+      border-color: var(--ui-line);
+      background: rgb(from var(--ui-panel) r g b / 0.94);
+    }
+  }
+
+  :is(.toast-notifications, .center-notifications)
+    > .notification:not(.hud-notification-preparing) {
+    animation: hud-notification-flash 1000ms ease-in-out;
+
+    &.alert {
+      animation-iteration-count: infinite;
+    }
+  }
+
+  /* 450ms in, 550ms out. Alerts repeat. */
+  @keyframes hud-notification-flash {
+    45% {
+      --notification-flash: 1;
+    }
+  }
+
+  .hud-notification-exits {
+    position: absolute;
+    z-index: 19;
+
+    & > .notification {
+      position: fixed;
+      animation: hud-notification-disappear 150ms ease-in both;
+    }
+  }
+
+  @keyframes hud-notification-disappear {
+    to {
+      translate: 0 14px;
+      opacity: 0;
+    }
+  }
+
+  .center-notifications {
+    position: absolute;
+    inset: 0;
+    z-index: 21;
+    display: grid;
+    place-items: center;
+    padding-inline: 20px;
+  }
+
+  :is(.toast-notifications, .center-notifications):empty {
+    display: none;
+  }
+
+  .notification {
+    --toast-height: 0px;
+    --toast-visible-inset: calc(
+      var(--toast-inset) + 5% * var(--toast-entering)
+    );
+    --toast-visible-height: calc(
+      var(--toast-shell-height) * (1 - 0.1 * var(--toast-entering))
+    );
+    --ui-line: color-mix(
+      in srgb,
+      var(--notification-middle-color),
+      currentcolor calc(100% * var(--notification-flash))
+    );
+    color: var(--notification-bright-color);
+    position: relative;
+    isolation: isolate;
+    padding: 20px 48px;
+    width: 28rem;
+    max-width: 100%;
+    text-align: center;
+
+    &::before,
+    &::after {
+      position: absolute;
+      z-index: -1;
+      border: var(--ui-border-width) solid transparent;
+    }
+
+    &::after {
+      content: '';
+      inset: calc(-1 * var(--ui-border-width));
+      box-shadow:
+        0 0 8px rgb(from var(--ui-line) r g b / 0.3),
+        inset 0 0 8px rgb(from var(--ui-line) r g b / 0.3);
+      opacity: var(--notification-flash);
+      pointer-events: none;
+    }
+  }
+
+  .hud-notification-content {
+    color: var(--ui-color);
+    translate: 0
+      calc(
+        var(--notification-text-nudge, 1px) +
+          (var(--toast-visible-height) - var(--toast-height)) / 2
+      );
+
+    & > :is(h3, .hud-notification-surtitle) {
+      text-transform: uppercase;
+    }
+
+    &:has(> .hud-notification-surtitle) {
+      --notification-text-nudge: 0px;
+      grid-template-rows: minmax(1lh, auto);
+    }
+
+    &:has(> .hud-notification-surtitle, > .hud-notification-credits) {
+      display: grid;
+      align-items: start;
+      margin-inline: 18px -14px;
+      text-align: start;
+      overflow-wrap: anywhere;
+    }
+
+    &:has(> .hud-notification-credits) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 12px;
+
+      & > .hud-notification-surtitle + h3,
+      & > p {
+        grid-column: 1 / -1;
+      }
+    }
+  }
+
+  .hud-notification-surtitle {
+    align-self: center;
+    color: #bbc;
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.2;
+  }
+
+  .hud-notification-credits {
+    grid-area: 1 / 2;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .hud-notification-icon {
+    position: absolute;
+    inset-inline-start: calc(22px + var(--toast-visible-inset));
+    top: calc(
+      50% + 1px + (var(--toast-visible-height) - var(--toast-height)) / 2
+    );
+    translate: 0 -50%;
+    color: var(--ui-line);
+    font-size: 1.75rem;
+    font-weight: 300;
+    line-height: 1;
+  }
+
+  :is(.hud-notification-dismiss, .hud-notification-countdown) {
+    position: absolute;
+    inset: auto var(--toast-visible-inset)
+      calc(var(--toast-height) - var(--toast-visible-height));
+  }
+
+  .hud-notification-dismiss {
+    top: 0;
+    margin: calc(-1 * var(--ui-border-width));
+    padding: calc(2px + var(--ui-border-width));
+    display: grid;
+    place-items: start end;
+    color: #bbc;
+    font:
+      1.5rem / 1 system-ui,
+      sans-serif;
+    pointer-events: auto;
+
+    & > span {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+    }
+
+    .notification:hover > &,
+    &:focus-visible {
+      color: #fff;
+    }
+  }
+
+  .hud-notification-expand {
+    position: absolute;
+    inset: 2px auto auto calc(2px + var(--toast-visible-inset));
+    display: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    color: #bbc;
+    font:
+      1.25rem / 1 system-ui,
+      sans-serif;
+    pointer-events: auto;
+    touch-action: manipulation;
+
+    .toast-notifications-expanded & {
+      rotate: 180deg;
+    }
+  }
+
+  @media (any-pointer: coarse) {
+    .toast-notifications
+      > .notification:last-child:not(:first-child)
+      > .hud-notification-expand {
+      display: grid;
+    }
+  }
+
+  .hud-notification-countdown {
+    margin: 2px;
+    border-block-end: 2px solid var(--ui-line);
+    pointer-events: none;
+  }
+}

@@ -6,6 +6,7 @@ import { mustang } from '../specs/ships/mustang';
 import { game } from './game';
 import { colors, paintColors } from '../specs/colors';
 import { type Shades } from './types';
+import { showNotification } from './ui/dom/notifications';
 
 export const player = {
   berth: undefined as Ship | undefined,
@@ -23,10 +24,6 @@ export const player = {
   },
   unlockedPaints: [...paintColors] as Shades[],
   visitedStations: new Set<number>(),
-  queuedNotes: [] as string[],
-  // The last thing worth telling the pilot about, and how long it stays visible.
-  note: '',
-  noteFor: 0,
   started: false,
 };
 
@@ -56,12 +53,23 @@ const paintUnlocks = new Map<string, Shades>([
 export const paintUnlocked = (shades: Shades) =>
   player.unlockedPaints.includes(shades);
 
-export const unlockPaint = (color: string, reason: string) => {
+export const unlockPaint = (
+  color: string,
+  reason: string,
+  { surtitle, creditChange }: { surtitle?: string; creditChange?: number } = {},
+) => {
   const shades = paintUnlocks.get(color);
 
   if (shades && !paintUnlocked(shades)) {
     player.unlockedPaints.push(shades);
-    say(`${reason} - ${color} UNLOCKED`);
+
+    showNotification({
+      heading: `${reason} - ${color} UNLOCKED`,
+      surtitle,
+      type: 'success',
+      creditChange,
+    });
+
     return true;
   }
 };
@@ -83,14 +91,6 @@ mustang.initialLoadout.forEach(({ mount, module }) =>
   ),
 );
 
-/**
- * Show a message using uppercase characters supported by the font.
- */
-export const say = (text: string) => {
-  player.note = text;
-  player.noteFor = 10;
-};
-
 export const readSlate = ({
   message,
   unlock,
@@ -99,23 +99,7 @@ export const readSlate = ({
   unlock?: string;
 }) => {
   if (unlock) unlockPaint(unlock, 'CARGO FOUND');
-
-  if (player.noteFor > 0) {
-    player.queuedNotes.push(message);
-  } else {
-    say(message);
-  }
-};
-
-/**
- * dt: Seconds since the last update.
- */
-export const updatePlayer = (dt: number) => {
-  player.noteFor = Math.max(0, player.noteFor - dt);
-
-  if (!player.noteFor && player.queuedNotes.length) {
-    say(player.queuedNotes.shift()!);
-  }
+  showNotification({ heading: message, type: 'info' });
 };
 
 export const adoptPlayerShip = ({

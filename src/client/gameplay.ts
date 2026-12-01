@@ -4,7 +4,8 @@ import { createTelemetry } from './ui/dom/telemetry';
 import { portalSpec } from '../specs/portal';
 import { createChat } from './ui/dom/chat';
 import { Portal } from './objects/portal';
-import { ui, updateNotification } from './ui/dom/ui';
+import { ui } from './ui/dom/ui';
+import { clearNotifications, showNotification } from './ui/dom/notifications';
 import { preloadDockedUi, syncDockedUi } from './ui/dom/docked-loader';
 import { renderingLayers } from '../specs/rendering-layers';
 import { clearFrame, hudContext, init, presentFrame } from './core';
@@ -32,6 +33,8 @@ import {
 import { defaultKeybindings } from './input/keybindings';
 import { network } from './network/network';
 import { camera, centerCamera, followTarget, holeZoom } from './camera';
+import { itemTypes } from '../specs/items';
+import { maxPredictionTicks } from '../specs/prediction';
 
 import {
   beginBeams,
@@ -39,7 +42,7 @@ import {
   endBeams,
   revealBuriedItems,
 } from './utilities/lighting';
-import { adoptPlayerShip, player, readSlate, updatePlayer } from './player';
+import { adoptPlayerShip, player, readSlate } from './player';
 import { renderSparks, sparks, updateSparks } from './effects/shrapnel';
 import {
   clearAutogunShells,
@@ -84,6 +87,35 @@ type Background = {
 
 let gameStarted = false;
 const targeting = new Targeting();
+const recentPickups = new Map<number, number>();
+let pickupWorld = network.world.random;
+
+const presentItemPickup = ({
+  itemId,
+  resource,
+}: {
+  itemId: number;
+  resource: number;
+}) => {
+  const { random, tick } = network.world;
+  const name = itemTypes[resource]?.name;
+
+  if (pickupWorld !== random) {
+    pickupWorld = random;
+    recentPickups.clear();
+  }
+
+  // The same pickup can return after a prediction correction. Keep it only
+  // through the rollback window so a later pickup of released cargo can toast.
+  recentPickups.forEach((collectedAt, id) => {
+    if (tick - collectedAt > maxPredictionTicks) recentPickups.delete(id);
+  });
+
+  if (!name || recentPickups.has(itemId)) return;
+
+  recentPickups.set(itemId, tick);
+  showNotification({ heading: `${name} collected`, type: 'info' });
+};
 
 const telemetry = createTelemetry({
   element: ui.hudElement,
@@ -671,8 +703,6 @@ const gameLoop = GameLoop({
       available: Boolean(!observedShip && game.uiVisible && !network.shipDestroyed),
     });
 
-    updateNotification(player.noteFor > 0 ? player.note : '');
-
     if (!ui.current) {
       // Project world-anchored HUD elements through the same zoom while keeping
       // controls and text at their normal UI size. Restore the sky's camera below.
@@ -717,6 +747,7 @@ const gameLoop = GameLoop({
 
       hud.update({
         ship: renderedShip,
+        isPlayerShip: renderedShip.id === player.ship.id,
         credits: player.credits,
         displayName: network.displayName,
         sectorName: network.sectorName,
@@ -810,6 +841,7 @@ const gameLoop = GameLoop({
 
       presentEvents({
         events,
+        onItemCollected: presentItemPickup,
         onMessage: readSlate,
         playerNumber: network.playerNumber,
         shipId: network.shipId,
@@ -841,7 +873,6 @@ const gameLoop = GameLoop({
 
     // Presentation follows the display rate, not the network tick rate.
     updateSparks(dt * 1000);
-    updatePlayer(dt);
     player.ship.updateVisual(dt);
     updateHornDrillSounds({ crafts: game.crafts, volume: craftSoundVolume });
     updateThrusterSounds({ crafts: game.crafts, volume: craftSoundVolume });
@@ -893,8 +924,8 @@ const leaveWorld = () => {
   syncDockedUi({ ship: player.ship, available: false });
   targeting.clear();
   playerInput.targetId = undefined;
-  player.noteFor = player.queuedNotes.length = 0;
-  updateNotification('');
+  recentPickups.clear();
+  clearNotifications();
   effects.length = sparks.length = 0;
   clearAutogunShells();
   updateHornDrillSounds({ crafts: [] });

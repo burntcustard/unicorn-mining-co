@@ -3,6 +3,7 @@ import { type ItemSpec } from '../../../specs/items/types';
 import { Ship } from '../../objects/ship';
 import { Module } from '../../objects/modules/module';
 import { SearchLight } from '../../objects/modules/search-light';
+import { Weapon } from '../../objects/modules/weapon';
 import { game } from '../../game';
 import {
   renderingLayers,
@@ -350,7 +351,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
       // A destroyed hull has no segment; do not leave the previous image.
       if (thumbnails.get(target) !== '') {
         thumbnails.set(target, '');
-        itemThumbnails.delete(target);
+        clearItemThumbnail(target);
         target.getContext('2d')!.clearRect(0, 0, target.width, target.height);
       }
 
@@ -375,7 +376,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
 
     if (!size || thumbnails.get(target) === image) return;
     thumbnails.set(target, image);
-    itemThumbnails.delete(target);
+    clearItemThumbnail(target);
 
     const xs = points.map((point) => point[0]),
       ys = points.map((point) => point[1]);
@@ -620,24 +621,42 @@ const shipThumbnail = (target: HTMLCanvasElement, source: Ship) => {
   shipThumbnails.set(target, key);
 };
 
-const itemThumbnails = new WeakMap<HTMLCanvasElement, string>();
+const itemThumbnails = new WeakMap<
+  HTMLCanvasElement,
+  { key: string; frame: number }
+>();
+
+const clearItemThumbnail = (target: HTMLCanvasElement) => {
+  const thumbnail = itemThumbnails.get(target);
+
+  if (thumbnail?.frame) cancelAnimationFrame(thumbnail.frame);
+  itemThumbnails.delete(target);
+};
 
 const itemThumbnail = (
   target: HTMLCanvasElement,
   source: Module | ItemSpec,
+  { animate = false } = {},
 ) => {
   const size = Math.round(target.clientWidth * Math.min(devicePixelRatio, 2));
+  const isModule = source instanceof Module;
   const key = JSON.stringify([
     size,
-    source instanceof Module ? source.definitionId : source.resource,
+    isModule ? source.definitionId : source.resource,
     source.shades,
+    animate,
   ]);
 
-  if (!size || itemThumbnails.get(target) === key) return;
-  itemThumbnails.set(target, key);
-  const module = source instanceof Module;
+  if (itemThumbnails.get(target)?.key === key) return;
+  clearItemThumbnail(target);
 
-  const object = module
+  if (!size) return;
+
+  const thumbnail = { key, frame: 0 };
+
+  itemThumbnails.set(target, thumbnail);
+
+  const object = isModule
     ? new Ship({
         rotation: -0.4,
         hullSegments: [
@@ -655,29 +674,51 @@ const itemThumbnail = (
     : new Item(source, { rotation: -0.4 });
 
   let points: number[][];
+  let module: Module | undefined;
+  let segments: Segment[] = [];
+  let animates = false;
 
   if (object instanceof Ship) {
     const Type = source.constructor as typeof Module;
 
-    object.fit(new Type({ shades: source.shades }));
-    object.segments = object.segments.filter(
+    module = new Type({ shades: source.shades });
+    object.fit(module);
+    segments = object.segments.filter(
       (segment) => !segment.hull && !segment.catches && !segment.covers,
     );
+    animates =
+      animate &&
+      (Boolean(module.updateVisual) ||
+        segments.some((segment) => typeof segment.points === 'function'));
 
-    points = object.segments.flatMap((segment) => {
-      const points =
+    points = segments.flatMap((segment) => {
+      const outline =
         typeof segment.points === 'function'
           ? segment.points(segment)
           : segment.points;
       const radius = segment.radius?.(segment) || 0;
+      const points = outline?.length
+        ? [...outline]
+        : [
+            [-radius, -radius],
+            [radius, radius],
+          ];
+
+      // Frame both ends of the motion once so deployment keeps a fixed scale.
+      if (animates && typeof segment.points === 'function') {
+        points.push(
+          ...segment.points({ ...segment, active: 1, activationProgress: 1 }),
+        );
+      }
+
+      const flareSize = segment.flareSize;
+
+      if (animates && flareSize && !outline?.length) {
+        points.push([-2.5 * flareSize, 0], [0, -flareSize], [0, flareSize]);
+      }
 
       return rotatePoints(
-        points?.length
-          ? points
-          : [
-              [-radius, -radius],
-              [radius, radius],
-            ],
+        points,
         object.rotation,
         rotatePoint(segment.localPosition, object.rotation),
       );
@@ -701,7 +742,7 @@ const itemThumbnail = (
     centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
 
   if (object instanceof Ship) {
-    object.segments.forEach((segment) => {
+    segments.forEach((segment) => {
       rotatePoints(
         segment.lines?.flat() || [],
         object.rotation,
@@ -736,24 +777,72 @@ const itemThumbnail = (
   const width = Math.max(...xs.map((x) => Math.abs(x - centerX))) * 2 + 6,
     height = Math.max(...ys.map((y) => Math.abs(y - centerY))) * 2 + 6;
   const scale = size / Math.max(width, height);
+  const x = size / 2 - centerX * scale,
+    y = size / 2 - centerY * scale;
+
+  target.width = target.height = size;
+
+  if (object instanceof Ship) {
+    const draw = () =>
+      renderShip({ target, ship: object, segments, scale, x, y });
+
+    draw();
+
+    if (!animates || !module) return;
+
+    const visualModule = module;
+    const updateVisual =
+      visualModule.updateVisual === Weapon.prototype.updateVisual
+        ? undefined
+        : visualModule.updateVisual?.bind(visualModule);
+    let previousTime = 0;
+
+    segments.forEach((segment) => object.setSegmentActive(segment, 1));
+
+    const update = (time: number) => {
+      thumbnail.frame = 0;
+
+      if (!target.clientWidth) return clearItemThumbnail(target);
+
+      const dt = Math.min((time - (previousTime || time)) / 1000, 0.05);
+
+      previousTime = time;
+      object.updateModules(dt);
+
+      updateVisual?.({
+        dt,
+        segments,
+        craft: object,
+        effects: false,
+      });
+
+      draw();
+
+      if (
+        updateVisual ||
+        visualModule.chargeCooldown > 0 ||
+        segments.some((segment) => segment.activationProgress < 1)
+      ) {
+        thumbnail.frame = requestAnimationFrame(update);
+      }
+    };
+
+    thumbnail.frame = requestAnimationFrame(update);
+    return;
+  }
+
   const ctx = target.getContext('2d')!;
   const previousContext = game.ctx,
     previousScale = game.scale;
 
-  target.width = target.height = size;
   ctx.save();
 
   try {
     game.ctx = ctx;
     game.scale = scale;
-    ctx.translate(size / 2 - centerX * scale, size / 2 - centerY * scale);
+    ctx.translate(x, y);
     ctx.scale(scale, scale);
-
-    if (object instanceof Ship) {
-      layers.forEach((zIndex) => object.render({ zIndex }));
-    } else {
-      object.render();
-    }
+    object.render();
   } finally {
     game.ctx = previousContext;
     game.scale = previousScale;
@@ -761,4 +850,9 @@ const itemThumbnail = (
   }
 };
 
-export default { createShipPreview, itemThumbnail, shipThumbnail };
+export default {
+  createShipPreview,
+  itemThumbnail,
+  clearItemThumbnail,
+  shipThumbnail,
+};

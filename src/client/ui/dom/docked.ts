@@ -18,6 +18,7 @@ import {
   query,
   ui,
 } from './ui';
+import { showNotification } from './notifications';
 import { player, paintUnlocked, unlockPaint } from '../../player';
 import { paintColors } from '../../../specs/colors';
 import { type Craft } from '../../objects/craft';
@@ -37,7 +38,7 @@ import {
   moduleCategoryIds,
 } from '../../../specs/modules/categories';
 import { icons } from '../icons';
-import { type Mount } from '../../types';
+import { type Mount, type Shades } from '../../types';
 import { reconcileRows } from '../../utilities/reconcile-rows';
 import { playNavigationSound } from '../../audio/sound-loader';
 import { applyHangarAction, hangarState } from '../../network/hangar-actions';
@@ -82,6 +83,12 @@ const tabContent = new Map([
 const buyLabel = (price = 0, label = 'Buy') =>
   player.credits < price ? `${label} (insufficient funds)` : label;
 
+const notifyTrade = (trade: {
+  heading: string;
+  surtitle: string;
+  creditChange: number;
+}) => showNotification({ ...trade, type: 'success' });
+
 const createDocked = () => {
   const screen = createScreen(html);
   const root = screen.element;
@@ -105,7 +112,20 @@ const createDocked = () => {
   let currentKey = '';
   let hangarPaint = false;
   let dialogShipId = 0;
-  let purchaseShipIds: number[] | undefined;
+
+  let pendingPurchase: { ids: number[]; price: number } | undefined;
+
+  let hangarConfirmation:
+    | (() =>
+        | {
+            heading: string;
+            surtitle?: string;
+            shades?: Shades;
+            creditChange?: number;
+          }
+        | undefined)
+    | undefined;
+
   const saleDialog = query<HTMLDialogElement>(root, '[data-ship-sale-dialog]');
   const renameDialog = query<HTMLDialogElement>(
     root,
@@ -252,15 +272,19 @@ const createDocked = () => {
 
     const [kind, index] = selection.key.split(':');
 
-    if (selection.tab === 'trade' && currentItem) {
+    if (selection.tab === 'trade' && currentItem && !detailPreview.hidden) {
       preview.clearThumbnail(detailPreview);
       shipPreview.itemThumbnail(
         detailPreview,
         currentItem as Module | ItemSpec,
+        { animate: true },
       );
-    } else if (kind === 'hull') {
-      preview.thumbnail(detailPreview, Number(index));
+      return;
     }
+
+    shipPreview.clearItemThumbnail(detailPreview);
+
+    if (kind === 'hull') preview.thumbnail(detailPreview, Number(index));
   };
 
   const thumbnailObserver = new ResizeObserver(drawThumbnails);
@@ -529,11 +553,28 @@ const createDocked = () => {
 
     if (!station) return;
 
-    const purchased = purchaseShipIds
-      ? player.ships.find((owned) => !purchaseShipIds.includes(owned.id))
+    const purchase = pendingPurchase;
+    const purchased = purchase
+      ? player.ships.find((owned) => !purchase.ids.includes(owned.id))
       : undefined;
 
-    if (purchased || hangarState.error) purchaseShipIds = undefined;
+    if (purchased || hangarState.error) pendingPurchase = undefined;
+
+    if (purchased && purchase) {
+      notifyTrade({
+        heading: purchased.name,
+        surtitle: 'Purchased:',
+        creditChange: -purchase.price,
+      });
+    }
+
+    if (hangarState.error) hangarConfirmation = undefined;
+    const confirmation = hangarConfirmation?.();
+
+    if (confirmation) {
+      hangarConfirmation = undefined;
+      showNotification({ ...confirmation, type: 'success' });
+    }
 
     if (purchased && selection.tab === 'hangar') {
       selection.key = selection.inspected = `owned:${purchased.id}`;
@@ -951,8 +992,8 @@ const createDocked = () => {
       root,
       '[data-description]',
     ).textContent;
-    query(root, '[data-detail-preview]').hidden =
-      kind !== 'hull' && !(trading && item);
+    detailPreview.hidden =
+      kind !== 'hull' && (!trading || !item || module?.behavior === 'thruster');
     query(root, '[data-candidate-panel]').hidden = !candidates.length;
     const maximum =
       kind === 'hull'
@@ -1218,7 +1259,9 @@ const createDocked = () => {
       focused &&
       (!focused.isConnected ||
         focused.disabled ||
-        !focused.getClientRects().length)
+        !focused.getClientRects().length) &&
+      (!focused.classList.contains('dock-trade-row') ||
+        root.classList.contains('dock-keyboard'))
     ) {
       const available = buttons(focusGroup);
       const replacement =
@@ -1387,15 +1430,17 @@ const createDocked = () => {
       ship.mounts.reduce((sum, mount) => sum + ship.repairCost(mount), 0);
 
     if (player.credits < total) return;
-    applyCraftAction(ship, { action: 'repair' });
+    const options = { repairAll: true };
+
+    applyCraftAction(ship, { action: 'repair' }, options);
 
     ship.mounts.forEach((mount, index) => {
       if (mount.module) {
-        applyCraftAction(ship, {
-          action: 'repair',
-          mount: index,
-          moduleId: mount.module.id,
-        });
+        applyCraftAction(
+          ship,
+          { action: 'repair', mount: index, moduleId: mount.module.id },
+          options,
+        );
       }
     });
   };
@@ -1443,9 +1488,12 @@ const createDocked = () => {
   window.addEventListener(
     'keydown',
     (event) => {
+      const origin = event.composedPath()[0];
+
       if (
         ui.current !== screen ||
         event.defaultPrevented ||
+        (origin instanceof Element && origin.closest('.toast-notifications')) ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
@@ -1725,6 +1773,17 @@ const createDocked = () => {
       }
 
       if (element.hasAttribute('data-confirm-ship-sale')) {
+        const sold = player.ships.find((owned) => owned.id === dialogShipId);
+
+        if (sold && !hangarState.busy) {
+          const creditChange = salePrice(sold);
+
+          hangarConfirmation = () =>
+            player.ships.some((owned) => owned.id === sold.id)
+              ? undefined
+              : { heading: sold.name, surtitle: 'Sold:', creditChange };
+        }
+
         applyHangarAction('SELL', dialogShipId);
         saleDialog.close();
         update();
@@ -1765,14 +1824,31 @@ const createDocked = () => {
         const command = element.getAttribute('data-hangar-command');
 
         if (element.hasAttribute('data-paint') && owned) {
-          applyHangarAction(
-            'PAINT',
-            owned.id,
-            element.getAttribute('data-paint'),
-          );
+          const paint = element.getAttribute('data-paint');
+          const shades = paintColors[Number(paint)];
+
+          if (!hangarState.busy && shades && owned.shades !== shades) {
+            hangarConfirmation = () =>
+              player.ships.find((ship) => ship.id === owned.id)?.shades ===
+              shades
+                ? { heading: 'PAINT APPLIED', shades }
+                : undefined;
+          }
+
+          applyHangarAction('PAINT', owned.id, paint);
         } else if (command === 'BUY' || command === 'SPECIAL') {
-          purchaseShipIds = player.ships.map((ship) => ship.id);
-          applyHangarAction(command, 0, selection.key.slice('offer:'.length));
+          const definition = selection.key.slice('offer:'.length);
+          const price =
+            command === 'SPECIAL'
+              ? player.credits
+              : hangarState.shipsForSale?.find(
+                  (offer) => offer.ship === definition,
+                )?.price;
+
+          if (price !== undefined && !hangarState.busy) {
+            pendingPurchase = { ids: player.ships.map(({ id }) => id), price };
+            applyHangarAction(command, 0, definition);
+          }
         } else if (owned) {
           if (command === 'SELL') {
             dialogShipId = owned.id;
@@ -1845,16 +1921,28 @@ const createDocked = () => {
             : element.closest('[data-stock-items]')
               ? 'BUY'
               : undefined);
+        const creditsBefore = player.credits;
 
         if (element.hasAttribute('data-paint')) {
-          applyCraftAction(ship, {
+          const changed = element.getAttribute('aria-pressed') !== 'true';
+          const paint = Number(element.getAttribute('data-paint'));
+
+          const painted = applyCraftAction(ship, {
             action: 'paint',
-            paint: Number(element.getAttribute('data-paint')),
+            paint,
             ...(selection.key !== 'paint' && {
               moduleId: item.id,
               ...(mount?.module && { mount: index }),
             }),
           });
+
+          if (painted && changed) {
+            showNotification({
+              heading: 'PAINT APPLIED',
+              type: 'success',
+              shades: paintColors[paint],
+            });
+          }
         }
 
         if (command === 'FIX') {
@@ -1893,6 +1981,17 @@ const createDocked = () => {
                 })
               : undefined;
 
+          if (applied) {
+            notifyTrade({
+              heading: item.name,
+              surtitle:
+                applied.action === 'buy' && applied.mount !== undefined
+                  ? 'Purchased & Equipped:'
+                  : 'Purchased:',
+              creditChange: player.credits - creditsBefore,
+            });
+          }
+
           if (applied?.action === 'buyStock') {
             inDetails = false;
             selection.key = '';
@@ -1919,10 +2018,17 @@ const createDocked = () => {
               object instanceof Item && object.resource === item.ammo?.resource,
           );
 
-          if (stock) {
+          if (
+            stock &&
             applyCraftAction(ship, {
               action: 'buyStock',
               objectIds: [stock.id],
+            })
+          ) {
+            notifyTrade({
+              heading: stock.name,
+              surtitle: 'Purchased:',
+              creditChange: player.credits - creditsBefore,
             });
           }
         }
@@ -1935,6 +2041,12 @@ const createDocked = () => {
           });
 
           if (applied) {
+            showNotification({
+              heading: item.name,
+              surtitle: 'Equipped:',
+              type: 'success',
+            });
+
             selection.candidate = '';
             inspectedCandidate = '';
             update();
@@ -1944,7 +2056,16 @@ const createDocked = () => {
         }
 
         if (command === 'REMOVE') {
-          removeModule({ ship, mount: index });
+          const removed = mount?.module;
+
+          if (removed && removeModule({ ship, mount: index })) {
+            showNotification({
+              heading: removed.name,
+              surtitle: 'Removed:',
+              type: 'success',
+            });
+          }
+
           selection.candidate = '';
           inspectedCandidate = '';
         }
@@ -1960,11 +2081,24 @@ const createDocked = () => {
             objectIds: object ? [object.id] : [],
           });
 
-          if (sold && item.resource === 0) unlockPaint('CYAN', 'DIAMOND SOLD');
+          if (sold) {
+            const sale = {
+              heading: item.name,
+              surtitle: 'Sold:',
+              creditChange: player.credits - creditsBefore,
+            };
 
-          if (sold && selection.tab === 'outfitting') {
-            selection.candidate = '';
-            inspectedCandidate = '';
+            if (
+              item.resource !== 0 ||
+              !unlockPaint('CYAN', sale.heading, sale)
+            ) {
+              notifyTrade(sale);
+            }
+
+            if (selection.tab === 'outfitting') {
+              selection.candidate = '';
+              inspectedCandidate = '';
+            }
           }
 
           if (kind === 'cargo') {
@@ -1982,7 +2116,12 @@ const createDocked = () => {
   );
 
   screen.signal.addEventListener('abort', preview.destroy);
-  screen.signal.addEventListener('abort', () => thumbnailObserver.disconnect());
+
+  screen.signal.addEventListener('abort', () => {
+    thumbnailObserver.disconnect();
+    shipPreview.clearItemThumbnail(detailPreview);
+  });
+
   screen.update = update;
   screen.escape = back;
   applyHangarAction('LIST');

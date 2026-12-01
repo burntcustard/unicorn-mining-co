@@ -23,11 +23,11 @@ import { HornDrill } from './modules/horn-drill';
 import { CargoHatch } from './modules/cargo-hatch';
 import { moduleTypes, moduleTypesById } from './modules/index';
 import { stationModuleIds } from '../../specs/modules';
-import { Module } from './modules/module';
+import { Module, moduleMaximumHealth } from './modules/module';
 import { Item } from './item';
 import { paintColors } from '../../specs/colors';
 import { type player as localPlayer } from '../player';
-import { type CraftAction } from '../protocol/network';
+import { type CraftAction, type ReplicatedEntity } from '../protocol/network';
 import { simulationStep } from '../../specs/simulation';
 import { interpolatePose } from '../utilities/interpolate-pose';
 
@@ -51,6 +51,8 @@ const projectileMuzzleDistance = (weapon: Weapon) =>
 type DockActionRequest =
   | Exclude<CraftAction, { action: 'buy' }>
   | { action: 'buy'; module: number; moduleId?: number; mount?: number };
+
+type ShipRepairState = Pick<ReplicatedEntity, 'hullHealth' | 'modules'>;
 
 export class Ship extends Craft {
   declare name: string;
@@ -330,6 +332,118 @@ export class Ship extends Craft {
     const missing = this.fuelCapacity - this.fuel;
 
     return missing > 0.5 ? Math.ceil(missing * flight.fuelPrice) : 0;
+  }
+
+  refueled({
+    previousFuel,
+    fuel = this.fuel,
+  }: {
+    previousFuel?: number;
+    fuel?: number;
+  }) {
+    return (
+      previousFuel !== undefined &&
+      previousFuel < this.fuelCapacity &&
+      fuel === this.fuelCapacity
+    );
+  }
+
+  repaired({
+    previous,
+    current,
+  }: {
+    previous: ShipRepairState;
+    current: ShipRepairState;
+  }) {
+    const { hullHealth, modules } = current;
+
+    if (
+      !hullHealth ||
+      (hullHealth === previous.hullHealth && modules === previous.modules) ||
+      this.hullSegments.some(
+        ({ health }, index) =>
+          health !== undefined && !(hullHealth[index] >= health),
+      )
+    ) {
+      return false;
+    }
+
+    const fittedModules = modules?.filter(({ mount }) => mount >= 0) || [];
+
+    if (
+      fittedModules.some(
+        ({ type, health }) =>
+          (health ?? 0) < (moduleMaximumHealth(moduleTypes[type]) || 0),
+      )
+    ) {
+      return false;
+    }
+
+    return (
+      this.hullSegments.some(
+        ({ health }, index) =>
+          health !== undefined &&
+          (previous.hullHealth?.[index] ?? health) < health,
+      ) ||
+      fittedModules.some(
+        ({ id, type, mount, health }) =>
+          id !== undefined &&
+          health !== undefined &&
+          previous.modules?.some(
+            (before) =>
+              before.id === id &&
+              before.type === type &&
+              before.mount === mount &&
+              before.health !== undefined &&
+              before.health < health,
+          ),
+      )
+    );
+  }
+
+  repairedPart({
+    action,
+    previous,
+    current,
+  }: {
+    action: CraftAction;
+    previous: ShipRepairState;
+    current: ShipRepairState;
+  }) {
+    if (action.action === 'repairHull') {
+      const index = action.hullIndex;
+      const maximum = this.hullSegments[index]?.health;
+      const before = previous.hullHealth?.[index];
+
+      if (
+        maximum !== undefined &&
+        before !== undefined &&
+        before < maximum &&
+        current.hullHealth?.[index] === maximum
+      ) {
+        return `Hull ${String(index + 1).padStart(2, '0')}`;
+      }
+    } else if (action.action === 'repair' && action.moduleId !== undefined) {
+      const module = current.modules?.find(
+        ({ id, mount }) => id === action.moduleId && mount === action.mount,
+      );
+
+      if (!module) return;
+      const Type = moduleTypes[module.type];
+      const maximum = moduleMaximumHealth(Type);
+      const before = previous.modules?.find(
+        ({ id, type, mount }) =>
+          id === module.id && type === module.type && mount >= 0,
+      )?.health;
+
+      if (
+        before !== undefined &&
+        before < maximum &&
+        module.health === maximum
+      ) {
+        return Type.name;
+      }
+    }
   }
 
   consumeFuel(dt: number) {
