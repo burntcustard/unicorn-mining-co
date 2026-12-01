@@ -12,6 +12,11 @@ Both use a thinner outline with pointed joins instead of the usual bevels.
 
 The hollow upward arrow `⇧` (`U+21E7`) labels the Shift key.
 
+The game ships one variable WOFF2 with Light (300) through Regular (400).
+Regular is the default. Toast icons use Light at 1.75rem. The font viewer
+generates an in-memory preview with the same outlines plus Extra Light (200)
+and Medium (500).
+
 Letters, digits and other symbols have a 13-unit advance. Full stops and commas
 use a 6-unit advance, with the same stroke weight, so numbers stay compact.
 This spacing is built into the font and needs no CSS feature setting. Canvas
@@ -30,7 +35,7 @@ advances 6.5 units and has no visible outline.
 
 - Preview: `npm run tool:font-viewer`, then open the URL Vite prints
   (starting at port 3100). Saving glyphs updates the preview automatically.
-- Game development, production builds, and the font and module viewers generate
+- Game development, production builds, and the module viewer generate
   `gemetric.woff2` from `glyph-paths.ts`. To regenerate it manually, run
   `npm run font`.
 - Test: `npm run test font-generation font-viewer text-rendering`.

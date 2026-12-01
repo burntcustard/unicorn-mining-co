@@ -114,7 +114,7 @@ const presentItemPickup = ({
   if (!name || recentPickups.has(itemId)) return;
 
   recentPickups.set(itemId, tick);
-  showNotification({ message: `${name} collected`, type: 'success' });
+  showNotification({ heading: `${name} collected`, type: 'info' });
 };
 
 const telemetry = createTelemetry({

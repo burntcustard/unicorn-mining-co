@@ -40,6 +40,13 @@
         <output class="ml-auto" id="size-value" for="size">3rem</output>
       </label>
       <input id="size" type="range" min="0.75" max="8" step="0.125" value="3" />
+      <label class="mt-4 mb-2" for="font-weight">Font weight</label>
+      <select id="font-weight">
+        <option value="200">Extra Light (200)</option>
+        <option value="300">Light (300)</option>
+        <option value="400" selected>Regular (400)</option>
+        <option value="500">Medium (500)</option>
+      </select>
       <label class="mt-4 mb-2">
         <input id="font-metrics" type="checkbox" checked />
         Font metrics
@@ -78,6 +85,20 @@
           role="textbox"
           aria-multiline="true"
           aria-labelledby="lowercase-label"
+        ></p>
+      </div>
+      <div class="mt-8" aria-labelledby="notifications-label" role="region">
+        <h2 class="text-muted text-xs my-4" id="notifications-label">
+          Notification icons
+        </h2>
+        <p
+          id="notifications"
+          class="specimen"
+          contenteditable="plaintext-only"
+          spellcheck="false"
+          role="textbox"
+          aria-multiline="true"
+          aria-labelledby="notifications-label"
         ></p>
       </div>
       <div class="mt-8" aria-labelledby="symbols-label" role="region">

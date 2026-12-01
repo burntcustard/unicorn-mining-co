@@ -30,11 +30,15 @@ export class Weapon extends Module {
   updateVisual({
     craft,
     segments,
+    effects = true,
   }: {
     dt: number;
     segments: Segment[];
     craft: Craft;
+    effects?: boolean;
   }) {
+    if (!effects) return;
+
     this.presentShot({
       craft,
       segments,

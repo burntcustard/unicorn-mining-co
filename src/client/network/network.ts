@@ -34,6 +34,8 @@ import { autogunAmmo, itemTypes } from '../../specs/items';
 import { GameObject } from '../objects/game-object';
 import { Craft } from '../objects/craft';
 import { Ship } from '../objects/ship';
+import { moduleTypes } from '../objects/modules/index';
+import { moduleMaximumHealth } from '../objects/modules/module';
 import { Station } from '../objects/station';
 import { stationSpecsById, type StationId } from '../../specs/stations';
 import { NavBeacon } from '../objects/nav-beacon';
@@ -86,7 +88,7 @@ const notifyShipService = ({
     current.fuel !== undefined &&
     ship.refueled({ previousFuel: previous.fuel, fuel: current.fuel })
   ) {
-    showNotification({ message: 'Ship refueled', type: 'success' });
+    showNotification({ heading: 'Ship refueled', type: 'success' });
   }
 
   let partRepaired = false;
@@ -96,12 +98,77 @@ const notifyShipService = ({
 
     if (part) {
       partRepaired = true;
-      showNotification({ message: `${part} repaired`, type: 'success' });
+      showNotification({ heading: `${part} repaired`, type: 'success' });
     }
   }
 
   if ((!partRepaired || repairAll) && ship.repaired({ previous, current })) {
-    showNotification({ message: 'Ship repaired', type: 'success' });
+    showNotification({ heading: 'Ship repaired', type: 'success' });
+  }
+};
+
+const notifyPartDamage = ({
+  heading,
+  before,
+  after,
+  maximum,
+}: {
+  heading: string;
+  before: number | undefined;
+  after: number | undefined;
+  maximum: number | undefined;
+}) => {
+  if (before === undefined || before < 1 || after === undefined) return;
+
+  if (after < 1) {
+    showNotification({ heading, surtitle: 'Destroyed:', type: 'alert' });
+  } else if (before === maximum && after < before) {
+    showNotification({ heading, surtitle: 'Damaged:', type: 'warning' });
+  }
+};
+
+const notifyShipDamage = ({
+  ship,
+  previous,
+  current,
+}: {
+  ship: Ship;
+  previous: ReplicatedEntity;
+  current?: ReplicatedEntity;
+}) => {
+  if (previous.dockedTo || current?.dockedTo) return;
+
+  if (previous.hullHealth !== current?.hullHealth) {
+    previous.hullHealth?.forEach((before, index) => {
+      notifyPartDamage({
+        heading: `Hull ${String(index + 1).padStart(2, '0')}`,
+        before,
+        after: current ? current.hullHealth?.[index] : 0,
+        maximum: ship.hullSegments[index]?.health,
+      });
+    });
+  }
+
+  if (previous.modules === current?.modules) return;
+
+  const modules = new Map(current?.modules?.map((part) => [part.id, part]));
+
+  for (const part of previous.modules || []) {
+    if (part.mount < 0 || part.id === undefined) continue;
+
+    // Hull loss renumbers mount slots, so match the module's persistent ID.
+    const next = modules.get(part.id);
+
+    if (next && next.mount < 0) continue;
+
+    const Type = moduleTypes[part.type];
+
+    notifyPartDamage({
+      heading: Type.name,
+      before: part.health,
+      after: next ? next.health : 0,
+      maximum: moduleMaximumHealth(Type),
+    });
   }
 };
 
@@ -724,7 +791,8 @@ export class NetworkClient {
           this.showConnectionStatus();
 
           showNotification({
-            message: 'AWAY TOO LONG - RELOAD TO PLAY',
+            heading: 'AWAY TOO LONG',
+            description: 'Reload to reconnect',
             type: 'alert',
             placement: 'center',
             countdown: false,
@@ -1146,6 +1214,21 @@ export class NetworkClient {
             .map(({ action }) => this.resolveDockAction(action)),
           repairAll: acknowledgedActions?.some(({ repairAll }) => repairAll),
         });
+
+        if (message.type === 'snapshot') {
+          notifyShipDamage({
+            ship: ownShip,
+            previous: previousOwnShip,
+            current: full,
+          });
+
+          if (
+            (previousOwnShip.cargoContents?.length ?? 0) < ownShip.cargoSpace &&
+            (full.cargoContents?.length ?? 0) >= ownShip.cargoSpace
+          ) {
+            showNotification({ heading: 'Cargo full', type: 'info' });
+          }
+        }
       }
 
       if (full.kind === 'station') {
@@ -1156,6 +1239,19 @@ export class NetworkClient {
     });
 
     const visible = message.entityIds && new Set(message.entityIds);
+
+    // A destroyed ship leaves replication entirely, with no final part record.
+    if (
+      message.type === 'snapshot' &&
+      this.connected &&
+      !this.changingDockedShip &&
+      ownShip instanceof Ship &&
+      previousOwnShip &&
+      ((visible && !visible.has(previousOwnShip.id)) ||
+        message.removedEntityIds?.includes(previousOwnShip.id))
+    ) {
+      notifyShipDamage({ ship: ownShip, previous: previousOwnShip });
+    }
 
     if (visible) {
       this.entityRecords.forEach((_, id) => {

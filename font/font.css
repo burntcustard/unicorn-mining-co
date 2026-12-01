@@ -1,5 +1,6 @@
 @font-face {
   font-family: Gemetric;
   src: url('./gemetric.woff2') format('woff2');
+  font-weight: 300 400;
   font-display: block;
 }

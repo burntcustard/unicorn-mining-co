@@ -18,6 +18,8 @@
 
 **buy** - A docked action that pays credits for a ship, module, or item. Hangar adds a fully fueled ship with its standard loadout and immediately pilots it. Trade puts purchases in cargo contents; Outfitting buys and equips a module on a compatible empty mount in one action. It is the opposite of selling.
 
+Use **Buy** for the action label. In player-facing copy about completed transactions, replace **bought** with **purchased**. Format trade notification headings as `Purchased: Beam Laser` or `Sold: Beam Laser`.
+
 **cadence** - The timing of recurring snapshots or frames, including their rate and the gaps between them.
 
 **cargo** - Things carried inside a craft. Always clarify with an additional term, for example to refer to a craft's contents, capacity, or entry point.

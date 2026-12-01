@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { compactTrueType } from './compact-font.ts';
 import { ligatureTable } from './font-ligatures.ts';
+import { weightVariationTables, type WeightDeltas } from './variable-font.ts';
 import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import ClipperLib from 'clipper-lib';
@@ -23,9 +24,20 @@ const ligaturePaths = Object.entries(glyphPaths).filter(
 
 export function glyphContours(
   path: string,
-  { filled = false, miter = false }: { filled?: boolean; miter?: boolean } = {},
+  {
+    filled = false,
+    miter = false,
+    strokeWidth = miter ? 1 : 2,
+    merge = true,
+  }: {
+    filled?: boolean;
+    miter?: boolean;
+    strokeWidth?: number;
+    merge?: boolean;
+  } = {},
 ): TTF.Contour[] {
   const polygons: ClipperLib.Paths = [];
+  const halfStroke = strokeWidth / 2;
 
   const polygon = (points: number[][]) => {
     const contour = points.map(([x, y]) => ({
@@ -53,6 +65,18 @@ export function glyphContours(
       numbers.slice(i * 2, i * 2 + 2),
     );
 
+    if (!closed && points.length === 1) {
+      const [x, y] = points[0];
+
+      polygon([
+        [x - halfStroke, y - halfStroke],
+        [x + halfStroke, y - halfStroke],
+        [x + halfStroke, y + halfStroke],
+        [x - halfStroke, y + halfStroke],
+      ]);
+      continue;
+    }
+
     if (closed && filled) polygon(points);
 
     if (closed && miter) {
@@ -69,7 +93,7 @@ export function glyphContours(
         ClipperLib.EndType.etClosedLine,
       );
 
-      outline.Execute(contours, precision / 2);
+      outline.Execute(contours, halfStroke * precision);
       polygons.push(...contours);
       continue;
     }
@@ -82,7 +106,10 @@ export function glyphContours(
       const length = Math.hypot(nextX - x, nextY - y);
 
       if (!length) throw new Error(`Zero-length segment: ${path}`);
-      return [(y - nextY) / length, (nextX - x) / length];
+      return [
+        ((y - nextY) / length) * halfStroke,
+        ((nextX - x) / length) * halfStroke,
+      ];
     });
 
     normals.forEach(([nx, ny], i) => {
@@ -99,6 +126,8 @@ export function glyphContours(
       if (i || closed) {
         const [px, py] = normals[(i + normals.length - 1) % normals.length];
 
+        if (Math.abs(px * ny - py * nx) < Number.EPSILON) return;
+
         // Triangles bridge the outside of each join, exactly as a bevel does.
         for (const side of [-1, 1]) {
           polygon([
@@ -109,6 +138,12 @@ export function glyphContours(
         }
       }
     });
+  }
+
+  if (!merge) {
+    return polygons.map((contour) =>
+      contour.reverse().map(({ X, Y }) => ({ x: X, y: Y, onCurve: true })),
+    );
   }
 
   // Keep touching contours intact; SimplifyPolygons splits them apart.
@@ -143,9 +178,63 @@ export function glyphContours(
   });
 }
 
-export async function generateFont() {
+/**
+ * Pair merged outlines if the same vertices survive clipping at both weights.
+ * Contours can change order and starting point without changing their shape.
+ */
+function matchContours(regular: TTF.Contour[], variant: TTF.Contour[]) {
+  if (regular.length !== variant.length) return;
+  const remaining = [...variant];
+  const matched: TTF.Contour[] = [];
+
+  for (const contour of regular) {
+    let bestDistance = Infinity;
+    let bestIndex = -1;
+    let bestStart = 0;
+
+    for (const [index, candidate] of remaining.entries()) {
+      if (candidate.length !== contour.length) continue;
+
+      for (const start of candidate.keys()) {
+        let distance = 0;
+
+        for (const [i, point] of contour.entries()) {
+          const other = candidate[(i + start) % candidate.length];
+          const squared = (point.x - other.x) ** 2 + (point.y - other.y) ** 2;
+
+          if (squared > (2 * precision) ** 2) {
+            distance = Infinity;
+            break;
+          }
+
+          distance += squared;
+        }
+
+        if (distance >= bestDistance) continue;
+        bestDistance = distance;
+        bestIndex = index;
+        bestStart = start;
+      }
+    }
+
+    if (bestIndex < 0) return;
+    const [candidate] = remaining.splice(bestIndex, 1);
+
+    matched.push([
+      ...candidate.slice(bestStart),
+      ...candidate.slice(0, bestStart),
+    ]);
+  }
+
+  return matched;
+}
+
+export async function generateFont({ preview = false } = {}) {
   const font = Font.create();
   const data = font.get();
+  const overlappingGlyphs: number[] = [];
+
+  const deltas: WeightDeltas[] = [];
 
   data.glyf = [
     ['', ''],
@@ -153,19 +242,63 @@ export async function generateFont() {
     ['\u2009', ''],
     ...paths,
     ...ligaturePaths,
-  ].map(([character, path]) => {
-    const contours = path
-      ? glyphContours(path, {
-          filled: character === '★',
-          miter: character === '★' || character === '☆',
-        })
-      : [];
+  ].map(([character, path], glyphIndex) => {
+    const filled = character === '★';
+    const miter = filled || character === '☆';
+    const regularWidth = miter ? 1 : 2;
+    // Light strokes at 1.5rem match regular strokes at 1rem.
+    const variantWidths = [
+      regularWidth / 2,
+      regularWidth / 1.5,
+      regularWidth * 1.125,
+    ];
+    const outline = (strokeWidth: number, merge = true) =>
+      path ? glyphContours(path, { filled, miter, strokeWidth, merge }) : [];
+
+    let contours = outline(regularWidth);
+    let variants = variantWidths.map((width) =>
+      matchContours(contours, outline(width)),
+    );
+
+    if (variants.some((variant) => variant === undefined)) {
+      // Where strokes merge or split, keep the contributing polygons so each
+      // point has a counterpart throughout the weight range.
+      contours = outline(regularWidth, false);
+      variants = variantWidths.map((width) => outline(width, false));
+      overlappingGlyphs.push(glyphIndex);
+    }
 
     const points = contours.flat();
+
+    const deltasFor = (variant: TTF.Contour[] | undefined) => {
+      if (
+        variant?.length !== contours.length ||
+        variant.some(
+          (contour, index) => contour.length !== contours[index].length,
+        )
+      ) {
+        throw new Error(`Incompatible weight outlines for ${character}`);
+      }
+
+      return variant.flat().map(({ x, y }, index) => ({
+        x: x - points[index].x,
+        y: y - points[index].y,
+      }));
+    };
+
+    const light = deltasFor(variants[1]);
+
+    deltas.push(
+      preview
+        ? [deltasFor(variants[0]), light, deltasFor(variants[2])]
+        : [light],
+    );
+
+    const punctuation = character === '.' || character === ',';
+    const xOffset = punctuation ? 2 * precision : 0;
     const xs = points.map(({ x }) => x);
     const ys = points.map(({ y }) => y);
-    const xMin = points.length ? Math.min(...xs) : 0;
-    const punctuation = character === '.' || character === ',';
+    const xMin = points.length ? Math.min(...xs) - xOffset : 0;
     const ligature = Array.from(character).length > 1;
     const unicode = character && !ligature ? [character.codePointAt(0)!] : [];
 
@@ -174,19 +307,18 @@ export async function generateFont() {
     return {
       name: character || '.notdef',
       unicode,
-      // Moving stored coordinates to x=0 makes their deltas smaller. The
-      // original left bearing restores the exact placement during rendering.
+      // Variable TrueType requires the stored xMin to equal the left bearing.
       contours: contours.map((contour) =>
-        contour.map((point) => ({ ...point, x: point.x - xMin })),
+        contour.map((point) => ({ ...point, x: point.x - xOffset })),
       ),
-      xMin: 0,
+      xMin,
       yMin: points.length ? Math.min(...ys) : 0,
-      xMax: points.length ? Math.max(...xs) - xMin : 0,
+      xMax: points.length ? Math.max(...xs) - xOffset : 0,
       yMax: points.length ? Math.max(...ys) : 0,
       advanceWidth:
         (ligature ? 26 : character === '\u2009' ? 6.5 : punctuation ? 6 : 13) *
         precision,
-      leftSideBearing: xMin - (punctuation ? 2 * precision : 0),
+      leftSideBearing: xMin,
     };
   });
 
@@ -205,7 +337,7 @@ export async function generateFont() {
 
   Object.assign(data.head, {
     unitsPerEm: 16 * precision,
-    flags: 1, // The left bearing is no longer equal to the stored xMin.
+    flags: 3, // Baseline at y=0 and left side bearings equal xMin.
   });
 
   Object.assign(data.hhea, {
@@ -244,7 +376,16 @@ export async function generateFont() {
       compactTrueType({
         buffer: font.write({ type: 'ttf', toBuffer: true }),
         family: 'Gemetric',
-        ligatureSubstitutions: ligatureTable(ligatures),
+        names: {
+          256: 'Weight',
+          257: 'Light',
+          ...(preview ? { 258: 'Extra Light', 259: 'Medium' } : {}),
+        },
+        overlappingGlyphs,
+        additionalTables: {
+          GSUB: ligatureTable(ligatures),
+          ...weightVariationTables(deltas, preview),
+        },
       }),
     ),
   );
@@ -266,13 +407,15 @@ export async function writeFont() {
 }
 
 if (import.meta.main) {
-  const buffer = await writeFont();
+  const preview = process.argv.includes('--preview');
+  const buffer = preview ? await generateFont({ preview }) : await writeFont();
 
   console.log(
-    process.argv.includes('--json')
+    preview || process.argv.includes('--json')
       ? JSON.stringify({
           characters: paths.map(([character]) => character),
           bytes: buffer.length,
+          ...(preview ? { font: buffer.toString('base64') } : {}),
         })
       : `Gemetric WOFF2: ${buffer.length} bytes (${(buffer.length / 1024).toFixed(2)} KiB)`,
   );

@@ -5,6 +5,8 @@
 export function createSpecimens(characters: string[]) {
   const uppercase = 'PACK MY BOX WITH FIVE DANG QUARTZ JEWELS';
   const lowercase = uppercase.toLowerCase();
+  const notifications =
+    '⚠\u00a0WARNING  ⊗\u00a0ALERT  🛈\u00a0INFO  ☑\u00a0SUCCESS';
   const symbols = characters
     .filter(
       (character) =>
@@ -12,5 +14,5 @@ export function createSpecimens(characters: string[]) {
     )
     .join('');
 
-  return { uppercase, lowercase, symbols };
+  return { uppercase, lowercase, notifications, symbols };
 }

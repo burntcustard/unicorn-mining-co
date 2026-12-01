@@ -13,6 +13,7 @@ for (const specimen of specimens) {
 
 const status = document.querySelector('#status')!;
 const sizeValue = document.querySelector('#size-value')!;
+const fontWeight = document.querySelector<HTMLSelectElement>('#font-weight')!;
 const outlineOpacity =
   document.querySelector<HTMLInputElement>('#outline-opacity')!;
 const outlineOpacityValue = document.querySelector('#outline-opacity-value')!;
@@ -32,6 +33,7 @@ const updateControls = () => {
     );
   }
 
+  preview.style.setProperty('--font-weight', fontWeight.value);
   sizeValue.textContent = `${inputs.find((input) => input.id === 'size')!.value}rem`;
   const opacity = outlineOpacity.valueAsNumber;
 
@@ -43,6 +45,7 @@ const updateControls = () => {
 };
 
 for (const input of inputs) input.addEventListener('input', updateControls);
+fontWeight.addEventListener('change', updateControls);
 updateControls();
 
 let activeFont: FontFace | undefined;
@@ -60,6 +63,7 @@ const updateFont = async (metadata: {
     const face = await new FontFace(
       `Gemetric-${metadata.revision}`,
       `url('/gemetric.woff2?v=${metadata.revision}')`,
+      { weight: '200 500' },
     ).load();
 
     if (metadata.revision !== newestRevision) return;

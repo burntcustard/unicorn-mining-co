@@ -481,8 +481,8 @@ checkUi: try {
         : panel.classList.contains('hud-telemetry') ? [12, 12, 12, 12]
         : panel.matches('.hud-credits, .hud-sector') ? [8, 18, 6, 18]
         : panel.classList.contains('chat-panel') ? [12, 18, 18, 18]
-        : panel.matches('.notification:has(> .hud-notification-dismiss)') ? [20, 36, 20, 36]
-        : panel.classList.contains('notification') ? [20, 16, 20, 16]
+        : panel.matches(':is(.toast-notifications, .hud-notification-exits) > .notification') ? [12, 48, 12, 48]
+        : panel.classList.contains('notification') ? [20, 48, 20, 48]
         : [16, 16, 16, 16];
       return ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].every((side, index) =>
         style.getPropertyValue(side) === expected[index] + 'px');
@@ -2493,7 +2493,7 @@ checkUi: try {
 
   const stack = '.hud > .toast-notifications';
   const centeredNote = '.hud > .center-notifications > .notification';
-  const stackCards = `${stack} > .notification:not(.hud-notification-overflow)`;
+  const stackCards = `${stack} > .notification:nth-last-child(-n+3)`;
   const stackPanels = `Array.from(document.querySelectorAll('${stackCards}'))`;
   const notificationType = `(panel => ['alert', 'warning', 'success', 'info'].find(type => panel.classList.contains(type)))`;
   const stackTypes = `${stackPanels}.map(${notificationType})`;
@@ -2541,8 +2541,13 @@ checkUi: try {
     ],
     'collecting a message item shows its coordinates and paint unlock immediately',
   );
-  await check(
-    'void (window.dismissCenteredNote = fixture.showNotificationSamples())',
+  assert(
+    await check(`(() => {
+      window.dismissCenteredNote = fixture.showNotificationSamples();
+      const timer = (${countdowns}).at(-1);
+      return timer.playbackRate === 0 && timer.currentTime === 0;
+    })()`),
+    'the countdown stays full during the toast entrance',
   );
   assert.deepEqual(
     await check(stackTypes),
@@ -2560,7 +2565,9 @@ checkUi: try {
     await check(`(() => {
       const panel = document.querySelector('${centeredNote}');
       const box = panel.getBoundingClientRect();
-      return panel.classList.contains('alert') && panel.textContent === 'AWAY TOO LONG - RELOAD TO PLAY' &&
+      return panel.classList.contains('alert') && panel.querySelector('h3').textContent === 'AWAY TOO LONG' &&
+        panel.querySelector('p').textContent === 'Reload to reconnect' &&
+        box.width === document.querySelector('${stack}').getBoundingClientRect().width &&
         Math.abs(box.x + box.width / 2 - innerWidth / 2) < 1 && Math.abs(box.y + box.height / 2 - innerHeight / 2) < 1 &&
         !panel.querySelector('.hud-notification-dismiss, .hud-notification-countdown');
     })()`),
@@ -2568,10 +2575,16 @@ checkUi: try {
   );
 
   await waitFor(
-    stackFolded,
-    'older notifications overlap the newest with narrower peeks while collapsed',
+    `${stackFolded} && ${countdowns}.every(timer => timer.playbackRate === 1)`,
+    'collapsed toasts overlap and their countdowns begin after the entrance',
   );
   const collapsed = await check(stackBoxes);
+
+  assert.equal(
+    collapsed.at(-1).height,
+    68,
+    'single-line toasts keep their height',
+  );
 
   assert(
     await check(`(() => {
@@ -2590,7 +2603,15 @@ checkUi: try {
     'the stack is anchored at the HUD bottom center above docking and lets pointer input through outside',
   );
 
+  const dismissColor = `getComputedStyle(document.querySelector('${newestNote} .hud-notification-dismiss')).color`;
+  const restingDismissColor = await check(dismissColor);
+
   await hover(newestNote);
+  assert.equal(
+    await check(dismissColor),
+    'rgb(255, 255, 255)',
+    'hovering the toast body highlights its dismiss button',
+  );
   await waitFor(
     `${stackBoxes}.every((box, index, boxes) =>
       !box.inert && Math.abs(box.inset) < 0.5 && (!index || Math.abs(box.top - boxes[index - 1].bottom - 8) < 1))`,
@@ -2629,12 +2650,17 @@ checkUi: try {
     pausedTimes,
     'hovering a gap keeps every countdown paused at its own remaining time',
   );
+  assert.equal(
+    await check(dismissColor),
+    restingDismissColor,
+    'hovering a gap leaves the dismiss button dim',
+  );
 
-  await click(`${newestNote} .hud-notification-dismiss`);
+  await click(newestNote);
   assert.deepEqual(
     await check(stackTypes),
     ['success', 'info', 'warning'],
-    'dismissing the newest notification reveals an older unexpired one',
+    'clicking the newest notification body dismisses it and reveals an older one',
   );
   const pausedWidths = await check(countdownWidths);
 
@@ -3665,6 +3691,14 @@ checkUi: try {
     beforeLaserPurchase[2],
     'automatic fitting leaves existing cargo untouched',
   );
+  assert.deepEqual(
+    await check(`(() => {
+      const toast = document.querySelector('${newestNote}');
+      return [toast?.querySelector('.hud-notification-surtitle')?.textContent, toast?.querySelector('h3')?.textContent, toast?.offsetHeight];
+    })()`),
+    ['Purchased & Equipped:', 'Beam Laser', 76],
+    'purchase and equip shows a full-height receipt with its own surtitle',
+  );
   assert(
     await check(`document.activeElement.matches('[data-command="REMOVE"]')`),
     'buying an empty-slot module focuses its fitted controls',
@@ -4352,6 +4386,28 @@ checkUi: try {
       );
     };
 
+    const expectPointerTradeOverview = async () => {
+      assert(
+        await check(`!document.activeElement.closest('.dock-screen')
+          && document.querySelector('[data-title]').textContent === 'Trade'
+          && document.querySelector('[data-detail-preview]').hidden`),
+        'removing a clicked Trade row returns to the overview without moving focus',
+      );
+    };
+
+    const expectPointerTradePreview = async (selector: string) => {
+      await hover(selector);
+      assert(
+        await check(`(() => {
+          const row = document.querySelector(${JSON.stringify(selector)});
+          return row.matches(':hover') && !row.matches(':focus')
+            && document.querySelector('[data-title]').textContent === row.querySelector('.dock-trade-name').textContent
+            && !document.querySelector('[data-detail-preview]').hidden;
+        })()`),
+        'moving to a remaining Trade row previews the item under the pointer',
+      );
+    };
+
     const ammoStock = '[data-stock-items] [data-key="shop:item-5"]';
 
     for (let purchase = 0; purchase < 2; purchase++) {
@@ -4432,6 +4488,8 @@ checkUi: try {
             await check(`!document.querySelector('${row}')`),
             'selling the last item removes its row',
           );
+
+          if (activation === 'click') await expectPointerTradeOverview();
         }
       }
     }
@@ -4532,11 +4590,22 @@ checkUi: try {
     );
     assert.equal(purchased[2].length, beforePurchase[2].length + 1);
     assert(purchased[0] < beforePurchase[0]);
-    assert(
-      await check(`!!document.activeElement.closest('[data-stock-items]')`),
-      'a completed purchase keeps focus in station stock',
-    );
+
+    if (activation === 'click') {
+      await expectPointerTradeOverview();
+      await expectPointerTradePreview(firstStock);
+    } else {
+      await expectFocus(
+        `${ammoStock}:focus-visible`,
+        'a keyboard purchase focuses the next station stock row',
+      );
+    }
+
     const soldRow = `[data-trade-items] [data-key="cargo:module-${stockIds[1]}"]`;
+    const previousCargo = await check(
+      `document.querySelector('${soldRow}').previousElementSibling.getAttribute('data-key')`,
+    );
+    const remainingCargo = `[data-trade-items] [data-key="${previousCargo}"]`;
 
     await focusDock(soldRow);
     await check('fixture.replaceTradeCargo()');
@@ -4559,10 +4628,16 @@ checkUi: try {
       sold[3].includes(stockIds[0]),
       'selling preserves the other stock instance',
     );
-    assert(
-      await check(`!!document.activeElement.closest('[data-trade-items]')`),
-      'a completed sale keeps focus in remaining cargo',
-    );
+
+    if (activation === 'click') {
+      await expectPointerTradeOverview();
+      await expectPointerTradePreview(remainingCargo);
+    } else {
+      await expectFocus(
+        `${remainingCargo}:focus-visible`,
+        'a keyboard sale focuses the previous cargo row when selling the last row',
+      );
+    }
 
     await check('fixture.setFuel("full", 0)');
     await focusDock(firstStock);
@@ -6266,6 +6341,14 @@ checkUi: try {
     await check(`fixture.inspect()[0]`),
     beforeRefit,
     'equipping an owned module does not buy it again',
+  );
+  assert.deepEqual(
+    await check(`(() => {
+      const toast = document.querySelector('${newestNote}');
+      return [toast?.querySelector('.hud-notification-surtitle')?.textContent, toast?.querySelector('h3')?.textContent];
+    })()`),
+    ['Equipped:', 'Autogun'],
+    'Equip shows a surtitle above the module name',
   );
   await click('[data-command="REMOVE"]');
   await expectEmptySlot();

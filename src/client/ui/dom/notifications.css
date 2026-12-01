@@ -17,50 +17,76 @@
     initial-value: 0px;
   }
 
+  @property --notification-flash {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+  }
+
   .toast-notifications {
+    --toast-cards-height: var(--toast-front-height);
     --toast-spacing: 10px;
-    --hud-notification-motion: 200ms ease-out;
+    --toast-motion: 200ms ease-out;
     position: absolute;
     grid-area: -2 / 1 / -1 / -1;
-    inset: auto 0 0;
+    inset-block-end: 0;
     z-index: 20;
-    width: 26rem;
+    display: grid;
+    align-content: end;
+    align-items: end;
+    justify-self: center;
     height: calc(
-      var(--toast-front-height) + var(--toast-older-count) *
+      var(--toast-cards-height) + var(--toast-older-count) *
         var(--toast-spacing)
     );
-    margin-inline: auto;
     pointer-events: auto;
-    transition: height var(--hud-notification-motion);
+    transition: height var(--toast-motion);
 
     & > .notification {
       --toast-depth: 2;
       --toast-inset: calc(var(--toast-depth) * 7px);
       --toast-shell-height: var(--toast-front-height);
-      position: absolute;
-      inset: auto 0 0;
+      --toast-card-shift: calc(var(--toast-height) - var(--toast-front-height));
       transform: translateY(calc(48px * var(--toast-entering)));
-      translate: 0
-        calc(
-          var(--toast-height) - var(--toast-front-height) - var(--toast-depth) *
-            var(--toast-spacing)
-        );
-      transition: var(--hud-notification-motion);
-      transition-property:
-        --toast-entering, --toast-inset, --toast-shell-height, translate,
-        opacity;
+      transition:
+        --toast-entering var(--toast-motion),
+        --toast-inset var(--toast-motion),
+        --toast-shell-height var(--toast-motion),
+        translate var(--toast-motion),
+        opacity var(--toast-motion),
+        color 150ms;
+
+      & > * {
+        transition: opacity 150ms;
+      }
+
+      &[inert] {
+        color: var(--notification-middle-color);
+      }
+
+      &:nth-last-child(n + 4) {
+        opacity: 0;
+      }
 
       &:nth-last-child(2) {
         --toast-depth: 1;
       }
 
-      &:last-child {
-        --toast-depth: 0;
-        translate: 0 0;
+      &:not(:last-child) {
+        position: absolute;
+        inset: auto 0 0;
+        translate: 0
+          calc(
+            var(--toast-card-shift) - var(--toast-depth) * var(--toast-spacing)
+          );
       }
 
-      & > * {
-        transition: opacity 150ms ease;
+      &:last-child {
+        --toast-depth: 0;
+      }
+
+      &:has(> .hud-notification-dismiss)::before {
+        pointer-events: auto;
       }
 
       &.hud-notification-preparing {
@@ -75,25 +101,14 @@
     }
 
     &.toast-notifications-expanded {
+      --toast-cards-height: var(--toast-total-height);
       --toast-spacing: 8px;
-      height: calc(
-        var(--toast-total-height) + var(--toast-older-count) *
-          var(--toast-spacing)
-      );
 
       & > .notification {
         --toast-inset: 0px;
         --toast-shell-height: var(--toast-height);
-        translate: 0
-          calc(
-            0px - var(--toast-offset) - var(--toast-depth) *
-              var(--toast-spacing)
-          );
+        --toast-card-shift: calc(0px - var(--toast-offset));
       }
-    }
-
-    & > .hud-notification-overflow {
-      opacity: 0;
     }
   }
 
@@ -107,26 +122,42 @@
     --toast-bottom-offset: calc(
       var(--toast-height) - var(--toast-visible-height)
     );
+    min-height: 68px;
+    padding-block: 12px;
+    align-content: center;
     border-color: transparent;
     background: transparent;
     backdrop-filter: none;
     pointer-events: none;
 
     /* Animate the shell dimensions to keep its border 2px. */
-    &::before {
-      content: '';
-      position: absolute;
+    &::before,
+    &::after {
       inset: 0 var(--toast-visible-inset) auto;
-      z-index: -1;
       height: var(--toast-visible-height);
       margin: calc(-1 * var(--ui-border-width));
-      border: var(--ui-border-width) solid var(--ui-line);
-      background: rgb(from var(--ui-panel) r g b / 0.94);
     }
 
-    & > span {
-      position: relative;
-      top: calc(-0.5 * var(--toast-bottom-offset));
+    &::before {
+      content: '';
+      border-color: var(--ui-line);
+      background: rgb(from var(--ui-panel) r g b / 0.94);
+    }
+  }
+
+  :is(.toast-notifications, .center-notifications)
+    > .notification:not(.hud-notification-preparing) {
+    animation: hud-notification-flash 1000ms ease-in-out;
+
+    &.alert {
+      animation-iteration-count: infinite;
+    }
+  }
+
+  /* 450ms in, 550ms out. Alerts repeat. */
+  @keyframes hud-notification-flash {
+    45% {
+      --notification-flash: 1;
     }
   }
 
@@ -154,6 +185,10 @@
     display: grid;
     place-items: center;
     padding-inline: 20px;
+
+    & > .notification:has(> .hud-notification-dismiss) {
+      pointer-events: auto;
+    }
   }
 
   :is(.toast-notifications, .center-notifications):empty {
@@ -161,36 +196,122 @@
   }
 
   .notification {
+    --toast-visible-inset: 0px;
+    --toast-bottom-offset: 0px;
+    --ui-line: color-mix(
+      in srgb,
+      var(--notification-middle-color),
+      currentcolor calc(100% * var(--notification-flash))
+    );
+    color: var(--notification-bright-color);
     position: relative;
-    padding-block: 20px;
+    isolation: isolate;
+    padding: 20px 48px;
+    width: 28rem;
     max-width: 100%;
+    text-align: center;
 
-    &:has(> .hud-notification-dismiss) {
-      padding-inline: 36px;
+    &::before,
+    &::after {
+      position: absolute;
+      z-index: -1;
+      border: var(--ui-border-width) solid transparent;
     }
+
+    &::after {
+      --notification-glow: rgb(from var(--ui-line) r g b / 0.3);
+      content: '';
+      inset: calc(-1 * var(--ui-border-width));
+      box-shadow:
+        0 0 8px var(--notification-glow),
+        inset 0 0 8px var(--notification-glow);
+      opacity: var(--notification-flash);
+      pointer-events: none;
+    }
+  }
+
+  .hud-notification-content {
+    color: var(--ui-color);
+    translate: 0
+      calc(var(--notification-text-nudge, 1px) - var(--toast-bottom-offset) / 2);
+
+    & > :is(h3, .hud-notification-surtitle) {
+      text-transform: uppercase;
+    }
+
+    &:has(> .hud-notification-surtitle) {
+      --notification-text-nudge: 0px;
+      grid-template-rows: minmax(1lh, auto);
+    }
+
+    &:has(> .hud-notification-surtitle, > .hud-notification-credits) {
+      display: grid;
+      align-items: start;
+      margin-inline: 18px -14px;
+      text-align: start;
+      overflow-wrap: anywhere;
+    }
+
+    &:has(> .hud-notification-credits) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 12px;
+
+      & > .hud-notification-surtitle + h3,
+      & > p {
+        grid-column: 1 / -1;
+      }
+    }
+  }
+
+  .hud-notification-surtitle {
+    align-self: center;
+    color: #bbc;
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.2;
+  }
+
+  .hud-notification-credits {
+    grid-area: 1 / 2;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .hud-notification-icon {
+    position: absolute;
+    inset-inline-start: calc(22px + var(--toast-visible-inset));
+    top: calc(50% + 1px - var(--toast-bottom-offset) / 2);
+    translate: 0 -50%;
+    color: var(--ui-line);
+    font-size: 1.75rem;
+    font-weight: 300;
+    line-height: 1;
   }
 
   .hud-notification-dismiss {
     position: absolute;
-    inset: 2px calc(2px + var(--toast-visible-inset, 0px)) auto auto;
+    inset: 2px calc(2px + var(--toast-visible-inset)) auto auto;
     display: grid;
     place-items: center;
     width: 28px;
     height: 28px;
     color: #bbc;
-    font-family: system-ui, sans-serif;
-    line-height: 1;
+    font:
+      1.5rem / 1 system-ui,
+      sans-serif;
     pointer-events: auto;
 
-    &:is(:hover, :focus-visible) {
+    .notification:hover > &,
+    &:focus-visible {
       color: #fff;
     }
   }
 
   .hud-notification-countdown {
     position: absolute;
-    inset: auto var(--toast-visible-inset, 0px) var(--toast-bottom-offset, 0px);
-    height: 2px;
-    transform-origin: left;
+    inset: auto var(--toast-visible-inset) var(--toast-bottom-offset);
+    margin: 2px;
+    border-block-end: 2px solid var(--ui-line);
+    pointer-events: none;
   }
 }

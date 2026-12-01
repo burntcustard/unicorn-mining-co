@@ -1755,11 +1755,12 @@ export const fuelState = () => [
 export { saveHideUi };
 
 export const showNotificationSamples = () => {
-  showNotification({ message: 'Warning', type: 'warning' });
-  showNotification({ message: 'Alert', type: 'alert' });
+  showNotification({ heading: 'Warning', type: 'warning' });
+  showNotification({ heading: 'Alert', type: 'alert' });
 
   return showNotification({
-    message: 'AWAY TOO LONG - RELOAD TO PLAY',
+    heading: 'AWAY TOO LONG',
+    description: 'Reload to reconnect',
     type: 'alert',
     placement: 'center',
   });

@@ -349,7 +349,7 @@ export const createHud = ({
     ammoToast = {
       type,
       text: content,
-      dismiss: showNotification({ message: content, type }),
+      dismiss: showNotification({ heading: content, type }),
     };
   };
 

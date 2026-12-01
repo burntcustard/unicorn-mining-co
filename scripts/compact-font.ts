@@ -1,30 +1,49 @@
 import { Buffer } from 'node:buffer';
 
 /**
- * Four Windows Unicode names, sharing one family string and one style string.
+ * Windows Unicode names with shared strings for repeated labels.
  */
-function nameTable(family: string) {
-  const strings = [family, 'Regular'].map((text) =>
-    Buffer.from(text, 'utf16le').swap16(),
-  );
-  const header = Buffer.alloc(6 + 4 * 12);
+function nameTable(family: string, names: Record<number, string>) {
+  const entries = Object.entries({
+    1: family,
+    2: 'Regular',
+    4: family,
+    6: family,
+    ...names,
+  });
 
-  header.writeUInt16BE(4, 2);
+  const strings = new Map<string, { bytes: Buffer; offset: number }>();
+
+  const header = Buffer.alloc(6 + entries.length * 12);
+  let stringOffset = 0;
+
+  header.writeUInt16BE(entries.length, 2);
   header.writeUInt16BE(header.length, 4);
 
-  [1, 2, 4, 6].forEach((id, index) => {
+  entries.forEach(([id, text], index) => {
     const offset = 6 + index * 12;
-    const style = id === 2;
+    let string = strings.get(text);
+
+    if (!string) {
+      const bytes = Buffer.from(text, 'utf16le').swap16();
+
+      string = { bytes, offset: stringOffset };
+      strings.set(text, string);
+      stringOffset += bytes.length;
+    }
 
     header.writeUInt16BE(3, offset); // Windows
     header.writeUInt16BE(1, offset + 2); // Unicode BMP
     header.writeUInt16BE(0x409, offset + 4); // English
-    header.writeUInt16BE(id, offset + 6);
-    header.writeUInt16BE(strings[style ? 1 : 0].length, offset + 8);
-    header.writeUInt16BE(style ? strings[0].length : 0, offset + 10);
+    header.writeUInt16BE(Number(id), offset + 6);
+    header.writeUInt16BE(string.bytes.length, offset + 8);
+    header.writeUInt16BE(string.offset, offset + 10);
   });
 
-  return Buffer.concat([header, ...strings]);
+  return Buffer.concat([
+    header,
+    ...Array.from(strings.values(), ({ bytes }) => bytes),
+  ]);
 }
 
 /**
@@ -68,21 +87,25 @@ function characterMap(bytes: Buffer) {
 export function compactTrueType({
   buffer,
   family,
-  ligatureSubstitutions,
+  names,
+  overlappingGlyphs,
+  additionalTables,
 }: {
   buffer: Buffer;
   family: string;
-  ligatureSubstitutions?: Buffer;
+  names: Record<number, string>;
+  overlappingGlyphs: readonly number[];
+  additionalTables: Record<string, Buffer>;
 }) {
   const tables = Array.from({ length: buffer.readUInt16BE(4) }, (_, i) => {
     const record = 12 + i * 16;
     const tag = buffer.toString('ascii', record, record + 4);
     const start = buffer.readUInt32BE(record + 8);
-    let bytes = Buffer.from(
+    let bytes: Buffer = Buffer.from(
       buffer.subarray(start, start + buffer.readUInt32BE(record + 12)),
     );
 
-    if (tag === 'name') bytes = nameTable(family);
+    if (tag === 'name') bytes = nameTable(family, names);
 
     if (tag === 'cmap') bytes = characterMap(bytes);
 
@@ -101,15 +124,31 @@ export function compactTrueType({
     return { tag, bytes, paddedLength: (bytes.length + 3) & ~3 };
   });
 
-  if (ligatureSubstitutions) {
-    tables.push({
-      tag: 'GSUB',
-      bytes: Buffer.from(ligatureSubstitutions),
-      paddedLength: (ligatureSubstitutions.length + 3) & ~3,
-    });
+  // TrueType stores OVERLAP_SIMPLE on the first point flag of each glyph.
+  const glyf = tables.find(({ tag }) => tag === 'glyf')!.bytes;
+  const loca = tables.find(({ tag }) => tag === 'loca')!.bytes;
+  const longLoca =
+    tables.find(({ tag }) => tag === 'head')!.bytes.readInt16BE(50) === 1;
 
-    tables.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+  for (const index of overlappingGlyphs) {
+    const offset = longLoca
+      ? loca.readUInt32BE(4 * index)
+      : 2 * loca.readUInt16BE(2 * index);
+    const instructions = offset + 10 + 2 * glyf.readUInt16BE(offset);
+    const firstFlag = instructions + 2 + glyf.readUInt16BE(instructions);
+
+    glyf[firstFlag] |= 0x40;
   }
+
+  for (const [tag, bytes] of Object.entries(additionalTables)) {
+    tables.push({
+      tag,
+      bytes,
+      paddedLength: (bytes.length + 3) & ~3,
+    });
+  }
+
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
 
   let offset = 12 + tables.length * 16;
   const result = Buffer.alloc(

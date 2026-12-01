@@ -150,12 +150,13 @@
 [-] Small asteroid chunk pop animation
 [-] Make big ships turn slow
 [x] Make Items and other Game Objects block light
+[ ] Consolidate/refine/reduce number of grey text color variants
 
 ## Big future things
 
 [ ] New UI v2
 [ ] Roads
-[ ] New ships
+[ ] New ships, some with reverse thrusters
 [x] New space stations, with more than 1 docking bay
 [ ] Flashy dots near docking bays
 [ ] Explosives

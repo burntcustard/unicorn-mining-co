@@ -1,28 +1,39 @@
 import { colors } from '../../../specs/colors';
+import { type Shades } from '../../types';
 
 type NotificationOptions = {
-  message: string | Text;
+  heading: string | Text;
+  surtitle?: string;
+  description?: string;
+  creditChange?: number;
   type: 'success' | 'warning' | 'alert' | 'info';
+  shades?: Shades;
   placement?: 'stack' | 'center';
   countdown?: boolean;
   dismissible?: boolean;
 };
 
-const countdownColors = {
-  success: colors.green[2],
-  warning: colors.orange[2],
-  alert: colors.red[2],
-  info: colors.cyan[2],
-};
+const notificationStyles = new Map([
+  ['success', { shades: colors.green, symbol: '☑' }],
+  ['warning', { shades: colors.orange, symbol: '⚠' }],
+  ['alert', { shades: colors.red, symbol: '⊗' }],
+  ['info', { shades: colors.white, symbol: '🛈' }],
+] as const);
 
 const countdowns = new WeakMap<Element, Animation>();
 const expandedClass = 'toast-notifications-expanded';
-const overflowClass = 'hud-notification-overflow';
+const visibleSelector = ':nth-last-child(-n+3)';
 const preparingClass = 'hud-notification-preparing';
 let stack: HTMLElement;
 let exits: HTMLElement;
 let centered: HTMLElement;
 let stackObserver: ResizeObserver;
+
+const makeElement = <Tag extends keyof HTMLElementTagNameMap>(
+  tag: Tag,
+  className: string,
+  textContent = '',
+) => Object.assign(document.createElement(tag), { className, textContent });
 
 const cancelCountdown = (panel: Element) => {
   countdowns.get(panel)?.cancel();
@@ -32,17 +43,19 @@ const cancelCountdown = (panel: Element) => {
 const layoutStack = () => {
   if (stack.hidden || !stack.firstElementChild) return;
 
-  const visible = [...stack.children].slice(-3).reverse() as HTMLElement[];
-  const heights = visible.map((panel) => panel.offsetHeight);
+  const visible = Array.from(
+    stack.querySelectorAll<HTMLElement>(`:scope > ${visibleSelector}`),
+    (panel) => ({ panel, height: panel.offsetHeight }),
+  ).reverse();
   let offset = 0;
 
-  visible.forEach((panel, index) => {
-    panel.style.setProperty('--toast-height', `${heights[index]}px`);
+  for (const { panel, height } of visible) {
+    panel.style.setProperty('--toast-height', `${height}px`);
     panel.style.setProperty('--toast-offset', `${offset}px`);
-    offset += heights[index];
-  });
+    offset += height;
+  }
 
-  stack.style.setProperty('--toast-front-height', `${heights[0]}px`);
+  stack.style.setProperty('--toast-front-height', `${visible[0].height}px`);
   stack.style.setProperty('--toast-total-height', `${offset}px`);
   stack.style.setProperty('--toast-older-count', String(visible.length - 1));
 
@@ -53,27 +66,49 @@ const layoutStack = () => {
   // Resolve wrapped card sizes before enabling the entrance transition.
   preparing[0].getBoundingClientRect();
   preparing.forEach((panel) => panel.classList.remove(preparingClass));
+
+  for (const panel of preparing) {
+    const countdown = countdowns.get(panel);
+
+    if (!countdown || countdown.playState === 'finished') continue;
+    const entrance = panel
+      .getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition &&
+          animation.transitionProperty === '--toast-entering',
+      );
+
+    if (!entrance) continue;
+    // Hold the remaining time while hover continues to control pause and play.
+    countdown.playbackRate = 0;
+
+    const release = () => {
+      if (countdowns.get(panel) === countdown) countdown.playbackRate = 1;
+    };
+
+    void entrance.finished.then(release, release);
+  }
 };
 
-const syncStack = (expand = stack.classList.contains(expandedClass)) => {
-  const expanded = expand && !stack.hidden && Boolean(stack.lastElementChild);
-  const collapsed = !expanded && stack.classList.contains(expandedClass);
-  const panels = [...stack.children] as HTMLElement[];
+const syncStack = (expand?: boolean) => {
+  const wasExpanded = stack.classList.contains(expandedClass);
+  const newest = stack.lastElementChild;
+  const expanded = (expand ?? wasExpanded) && !stack.hidden && newest !== null;
+  const collapsed = wasExpanded && !expanded;
 
   stack.classList.toggle(expandedClass, expanded);
 
-  panels.forEach((panel, index) => {
-    const overflow = index < panels.length - 3;
-
-    panel.classList.toggle(overflowClass, overflow);
-    panel.inert = overflow || (!expanded && panel !== stack.lastElementChild);
+  for (const panel of stack.children as HTMLCollectionOf<HTMLElement>) {
+    panel.inert =
+      !panel.matches(visibleSelector) || (!expanded && panel !== newest);
 
     const countdown = countdowns.get(panel);
 
     if (expanded && countdown?.playState === 'running') countdown.pause();
 
     if (collapsed && countdown?.playState === 'paused') countdown.play();
-  });
+  }
 
   layoutStack();
 };
@@ -81,16 +116,19 @@ const syncStack = (expand = stack.classList.contains(expandedClass)) => {
 const retireStackNotification = (panel: HTMLElement) => {
   stackObserver.unobserve(panel);
 
-  if (stack.hidden || panel.classList.contains(overflowClass)) {
+  if (stack.hidden || !panel.matches(visibleSelector)) {
     return panel.remove();
   }
 
-  const { left, top, width, height } = panel.getBoundingClientRect();
-  const { opacity } = getComputedStyle(panel);
-  const { height: shellHeight, insetInlineStart } = getComputedStyle(
-    panel,
-    '::before',
-  );
+  const { left, top } = panel.getBoundingClientRect();
+  const panelStyle = getComputedStyle(panel);
+  const { opacity } = panelStyle;
+  const flash = panelStyle.getPropertyValue('--notification-flash');
+  const {
+    height: shellHeight,
+    insetInlineStart,
+    borderTopColor,
+  } = getComputedStyle(panel, '::before');
   const bar = panel.querySelector<HTMLElement>('.hud-notification-countdown');
 
   for (const child of panel.children as HTMLCollectionOf<HTMLElement>) {
@@ -104,31 +142,27 @@ const retireStackNotification = (panel: HTMLElement) => {
         : getComputedStyle(bar).scale;
   }
 
-  Object.assign(panel.style, {
-    left: `${left}px`,
-    top: `${top}px`,
-    width: `${width}px`,
-    height: `${height}px`,
-    opacity,
-  });
-
+  panel.style.inset = `${top}px auto auto ${left}px`;
+  panel.style.opacity = opacity;
   panel.style.setProperty('--toast-shell-height', shellHeight);
   panel.style.setProperty('--toast-inset', insetInlineStart);
+  panel.style.setProperty('--ui-line', borderTopColor);
+  panel.style.setProperty('--notification-flash', flash);
 
   // Keep the departing card out of the live stack and its hover area.
   exits.append(panel);
-  panel.addEventListener('animationend', () => panel.remove(), { once: true });
+
+  panel.addEventListener('animationend', (event) => {
+    if (event.animationName === 'hud-notification-disappear') panel.remove();
+  });
 };
 
 export const mountNotifications = (root: HTMLElement) => {
-  stack = document.createElement('div');
+  stack = makeElement('div', 'toast-notifications');
   stackObserver = new ResizeObserver(layoutStack);
-  exits = document.createElement('div');
-  centered = document.createElement('div');
-  stack.className = 'toast-notifications';
-  exits.className = 'hud-notification-exits';
+  exits = makeElement('div', 'hud-notification-exits');
+  centered = makeElement('div', 'center-notifications');
   exits.inert = true;
-  centered.className = 'center-notifications';
   root.append(stack, exits, centered);
 
   stack.addEventListener('pointerenter', (event) => {
@@ -156,20 +190,62 @@ export const clearNotifications = () => {
 };
 
 export const showNotification = ({
-  message,
+  heading,
+  surtitle,
+  description,
+  creditChange,
   type,
+  shades,
   placement = 'stack',
   countdown = placement === 'stack',
   dismissible = placement === 'stack',
 }: NotificationOptions) => {
   if (!stack) return () => {};
 
-  const panel = document.createElement('div');
-  const text = document.createElement('span');
+  const { shades: defaultShades, symbol } = notificationStyles.get(type)!;
+  const [, middle, bright] = shades ?? defaultShades;
+  const panel = makeElement('div', `notification ${type} ui-surface ui-card`);
+  const content = makeElement('div', 'hud-notification-content');
+  const title = document.createElement('h3');
+  const icon = makeElement('div', 'hud-notification-icon', symbol);
 
-  panel.className = `notification ${type} ui-surface ui-card text-center uppercase`;
-  text.append(message);
-  panel.append(text);
+  panel.style.setProperty('--notification-middle-color', middle);
+  panel.style.setProperty('--notification-bright-color', bright);
+
+  if (surtitle) {
+    content.append(
+      makeElement('span', 'hud-notification-surtitle', surtitle),
+      ' ',
+    );
+  }
+
+  title.append(heading);
+  content.append(title);
+
+  if (creditChange !== undefined) {
+    const gained = creditChange > 0;
+    const amount = makeElement(
+      'span',
+      'hud-notification-credits',
+      `${gained ? '+' : ''}${(creditChange || 0).toLocaleString('en-US')}$`,
+    );
+
+    if (creditChange) {
+      amount.classList.add(gained ? 'text-green' : 'text-orange');
+    }
+
+    content.append(amount);
+  }
+
+  if (description) {
+    const detail = document.createElement('p');
+
+    detail.textContent = description;
+    content.append(detail);
+  }
+
+  icon.setAttribute('aria-hidden', 'true');
+  panel.append(content, icon);
 
   const dismiss = () => {
     if (panel.parentElement === stack) {
@@ -183,21 +259,17 @@ export const showNotification = ({
   };
 
   if (dismissible) {
-    const button = document.createElement('button');
+    const button = makeElement('button', 'hud-notification-dismiss', '×');
 
     button.setAttribute('type', 'button');
-    button.className = 'hud-notification-dismiss text-lg';
     button.setAttribute('aria-label', 'Dismiss');
-    button.textContent = '×';
-    button.addEventListener('click', dismiss);
+    panel.addEventListener('click', dismiss);
     panel.append(button);
   }
 
   if (countdown) {
-    const bar = document.createElement('div');
+    const bar = makeElement('div', 'hud-notification-countdown');
 
-    bar.className = 'hud-notification-countdown';
-    bar.style.backgroundColor = countdownColors[type];
     panel.append(bar);
     const animation = bar.animate({ scale: ['1 1', '0 1'] }, 10000);
 

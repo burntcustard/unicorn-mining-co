@@ -203,8 +203,8 @@ const bundle = await rolldown({
       load: (id) => {
         if (id === notificationModule) {
           return `export const notifications = [];
-                  export const showNotification = ({message, type, placement, countdown, dismissible}) =>
-                    notifications.push([message, type, placement, countdown, dismissible]);`;
+                  export const showNotification = ({heading, description, type, placement, countdown, dismissible}) =>
+                    notifications.push([heading, description, type, placement, countdown, dismissible]);`;
         }
 
         return id === entry
@@ -335,7 +335,7 @@ assert.equal(status.textContent, 'CONNECTING TO GAME...');
 sockets.at(-1)!.close(4002);
 assert.equal(status.hidden, true);
 assert.deepEqual(built.notifications, [
-  ['AWAY TOO LONG - RELOAD TO PLAY', 'alert', 'center', false, false],
+  ['AWAY TOO LONG', 'Reload to reconnect', 'alert', 'center', false, false],
 ]);
 const idleSocketCount = sockets.length;
 

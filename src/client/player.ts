@@ -53,15 +53,21 @@ const paintUnlocks = new Map<string, Shades>([
 export const paintUnlocked = (shades: Shades) =>
   player.unlockedPaints.includes(shades);
 
-export const unlockPaint = (color: string, reason: string) => {
+export const unlockPaint = (
+  color: string,
+  reason: string,
+  { surtitle, creditChange }: { surtitle?: string; creditChange?: number } = {},
+) => {
   const shades = paintUnlocks.get(color);
 
   if (shades && !paintUnlocked(shades)) {
     player.unlockedPaints.push(shades);
 
     showNotification({
-      message: `${reason} - ${color} UNLOCKED`,
+      heading: `${reason} - ${color} UNLOCKED`,
+      surtitle,
       type: 'success',
+      creditChange,
     });
 
     return true;
@@ -93,7 +99,7 @@ export const readSlate = ({
   unlock?: string;
 }) => {
   if (unlock) unlockPaint(unlock, 'CARGO FOUND');
-  showNotification({ message, type: 'info' });
+  showNotification({ heading: message, type: 'info' });
 };
 
 export const adoptPlayerShip = ({
