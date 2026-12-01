@@ -654,9 +654,12 @@ mod tests {
         );
 
         assert_eq!(world.calls.len(), calls.len());
-        for (actual, expected) in world.calls.iter().zip(calls) {
-            assert_eq!(actual.kind, expected.kind);
-            assert!((actual.value - expected.value).abs() <= 1e-12);
+        for (index, (actual, expected)) in world.calls.iter().zip(calls).enumerate() {
+            assert_eq!(actual.kind, expected.kind, "call {index}");
+            assert!(
+                (actual.value - expected.value).abs() <= 1e-12,
+                "call {index}: {actual:?} != {expected:?}"
+            );
         }
 
         Ok(())

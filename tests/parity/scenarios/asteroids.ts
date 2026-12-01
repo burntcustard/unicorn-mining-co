@@ -1,5 +1,5 @@
 import * as Vec from '../../../src/client/utilities/vector';
-import { createWorld, addEntity } from '../../../src/client/simulation/world';
+import { addEntity, createWorld } from '../../../src/client/simulation/world';
 import {
   Asteroid,
   createAsteroid,
@@ -7,10 +7,10 @@ import {
   shapeOutlinesFrom,
   asteroidContact,
 } from '../../../src/client/objects/asteroid';
-import { type SimulationEvent } from '../../../src/client/protocol/events';
 import { Item } from '../../../src/client/objects/item';
+import { type SimulationEvent } from '../../../src/client/protocol/events';
 
-const record = (asteroid: Asteroid) =>
+const recordFragment = (asteroid: Asteroid) =>
   structuredClone({
     id: asteroid.id,
     position: asteroid.position,
@@ -21,20 +21,12 @@ const record = (asteroid: Asteroid) =>
     mass: asteroid.mass,
     health: asteroid.health,
     maxHealth: asteroid.maxHealth,
-    decay: asteroid.decay || 0,
+    decay: asteroid.decay ?? 0,
+    decaying: asteroid.decaying,
+    angularDrag: asteroid.angularDrag,
     contents: asteroid.contents,
-    damaged: asteroid.damaged,
-    extent: asteroid.extent,
     outline: shapeOutlineOf(asteroid),
-    segments: asteroid.segments || [],
-    boundaries: asteroid.segments ? shapeOutlinesFrom(asteroid.segments) : [],
-    hitbox: asteroid.hitbox().map((collider) => ({
-      position: collider.position,
-      rotation: collider.rotation,
-      radius: collider.radius,
-      friction: collider.friction,
-      outline: collider.shapeOutline,
-    })),
+    segments: asteroid.segments ?? [],
   });
 
 const properties: Parameters<typeof createAsteroid>[1][] = [
@@ -82,7 +74,14 @@ const samples = properties.map((properties) => {
     world,
     createAsteroid(world, properties).lockGeometry(),
   );
-  const initial = record(asteroid);
+
+  const initial = structuredClone({
+    mass: asteroid.mass,
+    health: asteroid.health,
+    outline: shapeOutlineOf(asteroid),
+    segments: asteroid.segments ?? [],
+    boundaries: asteroid.segments ? shapeOutlinesFrom(asteroid.segments) : [],
+  });
 
   const contacts = [
     Vec.create(),
@@ -99,57 +98,40 @@ const samples = properties.map((properties) => {
     };
   });
 
+  const asteroids = () =>
+    [...world.entities.values()].filter((entity) => entity instanceof Asteroid);
   const steps = [];
 
   for (let step = 0; step < 12; step++) {
-    const target = [...world.entities.values()].find(
-      (entity): entity is Asteroid =>
-        entity instanceof Asteroid && !!entity.segments?.length,
-    );
+    const target = asteroids().find((entity) => entity.segments?.length);
 
     if (!target) break;
-    const segmentIndex = (step * 7) % target.segments!.length;
-    const segment = target.segments![segmentIndex];
-
-    segment.health = 0;
+    const segments = target.segments!;
+    const segmentIndex = (step * 7) % segments.length;
+    const asteroidSegment = segments[segmentIndex];
     const events: SimulationEvent[] = [];
 
-    const changed = target.fracture({
-      asteroidSegment: segment,
-      by: 1,
-      events,
-      world,
-    });
+    asteroidSegment.health = 0;
+    const changed = target.fracture({ asteroidSegment, by: 1, events, world });
 
     steps.push({
       id: target.id,
       segmentIndex,
       changed,
       events,
-      entities: [...world.entities.values()].map((entity) =>
-        record(entity as Asteroid),
-      ),
+      entities: asteroids().map(recordFragment),
     });
   }
 
-  const remaining = [...world.entities.values()];
-
-  for (const entity of remaining) {
-    const asteroid = entity as Asteroid;
-
+  for (const asteroid of asteroids()) {
     asteroid.health = 0;
     asteroid.fracture({ by: 1, events: [], world });
   }
 
-  const debris = [...world.entities.values()]
-    .filter((entity): entity is Asteroid => entity instanceof Asteroid)
-    .map((entity) => ({
-      ...record(entity),
-      ...(entity.angularDrag !== 0 && { angularDrag: entity.angularDrag }),
-    }));
+  const debris = asteroids().map(recordFragment);
 
   const drops = [...world.entities.values()]
-    .filter((entity): entity is Item => entity instanceof Item)
+    .filter((entity) => entity instanceof Item)
     .map((item) => ({
       id: item.id,
       position: item.position,

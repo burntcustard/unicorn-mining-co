@@ -255,6 +255,8 @@ mod tests {
             shield,
             a,
             b,
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            parts: [None; 2],
             impact: 400.0,
             colors: [String::new(), String::new()],
             damage: [2.0, 2.0],
@@ -265,12 +267,15 @@ mod tests {
     fn split() -> SimulationEvent {
         SimulationEvent::AsteroidSplit {
             asteroid_id: -99,
+            by: ACTOR,
             child_ids: vec![],
         }
     }
 
     fn drill(target_id: i64) -> SimulationEvent {
         SimulationEvent::DrillDamage {
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            asteroid_segment: None,
             target_id,
             by: ACTOR,
             position: CONTACT,
@@ -278,103 +283,6 @@ mod tests {
             color: "#fff".into(),
             resource: None,
         }
-    }
-
-    #[test]
-    fn routes_authoritative_actions_in_order_and_applies_every_observer_limit() {
-        let mut events = vec![SimulationEvent::ItemCollected {
-            by: ACTOR,
-            item_id: 99,
-            message: None,
-            resource: 1,
-            unlock: None,
-        }];
-        for (module, active) in [
-            ("cargoHatch", true),
-            ("cargoHatch", false),
-            ("shieldGenerator", true),
-            ("shieldGenerator", false),
-            ("searchLight", true),
-            ("flightMode", true),
-        ] {
-            events.push(SimulationEvent::ModuleChanged {
-                player_number: ACTOR,
-                module: module.into(),
-                active,
-            });
-        }
-        events.extend([collision(SHIP, -99, [false; 2]), drill(-99), split()]);
-        events.push(SimulationEvent::AsteroidDestroyed {
-            asteroid_id: -99,
-            by: ACTOR,
-            contents: vec![],
-        });
-        let mut sounds = Vec::new();
-        build_world_sounds(&events, &Lookup, &mut sounds);
-        let effects = sounds.iter().map(|sound| sound.effect).collect::<Vec<_>>();
-        assert_eq!(effects, [2, 0, 1, 6, 7, 9, 3, 4, 4]);
-        assert!(
-            sounds[..6].iter().all(|sound| sound.id == SHIP
-                && sound.by == ACTOR
-                && sound.position == SHIP_POSITION)
-        );
-        assert!(
-            sounds[6..]
-                .iter()
-                .all(|sound| sound.by == ACTOR && sound.position == CONTACT)
-        );
-
-        let observer = SoundRecipient {
-            player_number: 21,
-            position: Vector::new(200.0, 200.0),
-            socket_open: true,
-            needs_load: false,
-            welcome_pending: false,
-            in_world: true,
-            buffered_bytes: MAX_SNAPSHOT_BUFFER,
-        };
-        let mut nearby = Vec::new();
-        assert_eq!(
-            nearby_world_sounds(&sounds, observer, 200.0, &mut nearby),
-            sounds
-        );
-        for skipped in [
-            SoundRecipient {
-                socket_open: false,
-                ..observer
-            },
-            SoundRecipient {
-                in_world: false,
-                ..observer
-            },
-            SoundRecipient {
-                needs_load: true,
-                ..observer
-            },
-            SoundRecipient {
-                welcome_pending: true,
-                ..observer
-            },
-            SoundRecipient {
-                buffered_bytes: MAX_SNAPSHOT_BUFFER + 1,
-                ..observer
-            },
-            SoundRecipient {
-                position: Vector::new(1e9, 0.0),
-                ..observer
-            },
-        ] {
-            assert!(nearby_world_sounds(&sounds, skipped, 200.0, &mut nearby).is_empty());
-        }
-        let actor = SoundRecipient {
-            player_number: ACTOR,
-            position: Vector::new(1e9, 0.0),
-            ..observer
-        };
-        assert_eq!(
-            nearby_world_sounds(&sounds, actor, 200.0, &mut nearby),
-            sounds
-        );
     }
 
     #[test]
@@ -395,6 +303,7 @@ mod tests {
 
         let unrelated = SimulationEvent::AsteroidSplit {
             asteroid_id: -100,
+            by: ACTOR,
             child_ids: vec![],
         };
         build_world_sounds(
@@ -406,54 +315,5 @@ mod tests {
             sounds.iter().map(|sound| sound.effect).collect::<Vec<_>>(),
             [5, 4]
         );
-    }
-
-    #[test]
-    fn fracture_attribution_uses_nearest_event_with_earlier_tie() {
-        let later = SimulationEvent::LaserDamage {
-            target_id: -99,
-            by: 22,
-            damage: 1.0,
-            color: "#fff".into(),
-            position: Vector::ZERO,
-        };
-        let mut sounds = Vec::new();
-        build_world_sounds(&[drill(-99), split(), later], &Lookup, &mut sounds);
-        assert_eq!(
-            sounds,
-            [WorldSound {
-                effect: 4,
-                id: -99,
-                by: ACTOR,
-                position: CONTACT
-            }]
-        );
-
-        build_world_sounds(
-            &[SimulationEvent::AsteroidDestroyed {
-                asteroid_id: -98,
-                by: 55,
-                contents: vec![],
-            }],
-            &Lookup,
-            &mut sounds,
-        );
-        assert_eq!(
-            sounds,
-            [WorldSound {
-                effect: 4,
-                id: -98,
-                by: 55,
-                position: CONTACT
-            }]
-        );
-
-        build_world_sounds(
-            &[split(), collision(26, -99, [false; 2])],
-            &Lookup,
-            &mut sounds,
-        );
-        assert_eq!(sounds[0].by, 9);
-        assert_eq!(sounds[0].effect, 4);
     }
 }

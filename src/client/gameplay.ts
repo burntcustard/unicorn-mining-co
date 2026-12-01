@@ -700,7 +700,7 @@ const gameLoop = GameLoop({
 
     syncDockedUi({
       ship: renderedShip,
-      available: Boolean(game.uiVisible && !network.shipDestroyed),
+      available: Boolean(!observedShip && game.uiVisible && !network.shipDestroyed),
     });
 
     if (!ui.current) {

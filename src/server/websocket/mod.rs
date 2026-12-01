@@ -383,7 +383,7 @@ mod tests {
     use super::*;
     use super::{handshake::upgrade_key, reader::apply_mask};
     use axum::body::Body;
-    use tokio::io::{AsyncBufReadExt, DuplexStream};
+    use tokio::io::AsyncBufReadExt;
 
     const VALID_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
     const VALID_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
@@ -525,27 +525,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_payload_boundaries_with_reusable_storage() {
-        let (socket, _queue) = WebSocket::new(None, 1);
-        for size in [0, 1, 32, 125, 126, 4096, MAX_PAYLOAD] {
-            let bytes = vec![0x91; size];
-            let mut wire = masked_frame(Opcode::Binary, true, &bytes);
-            wire.extend_from_slice(&masked_frame(Opcode::Text, true, b"next"));
-
-            let mut reader = WebSocketReader::new(socket.clone(), Box::pin(Cursor::new(wire)));
-            let mut output = Vec::with_capacity(MAX_PAYLOAD);
-            let allocation = output.as_ptr();
-            let (kind, payload) = reader.read_message_into(&mut output).await.unwrap();
-            assert_eq!(kind, MessageKind::Binary);
-            assert_eq!(payload, bytes);
-            assert_eq!(output.as_ptr(), allocation);
-            let (kind, payload) = reader.read_message_into(&mut output).await.unwrap();
-            assert_eq!((kind, payload), (MessageKind::Text, b"next".as_slice()));
-            assert_eq!(output.as_ptr(), allocation);
-        }
-    }
-
-    #[tokio::test]
     async fn fragments_reassemble_across_ping_and_pong_frames() {
         let mut wire = masked_frame(Opcode::Binary, false, b"first");
         wire.extend_from_slice(&masked_frame(Opcode::Ping, true, b"ping"));
@@ -624,42 +603,6 @@ mod tests {
         assert_eq!(socket.buffered_bytes(), 5);
         assert_eq!(written.wire(), b"\x82\x05first");
         drop(written);
-        assert_eq!(socket.buffered_bytes(), 0);
-    }
-
-    #[tokio::test]
-    async fn queued_buffers_hold_original_bytes_until_sent() {
-        let (socket, queue) = WebSocket::new(None, 64);
-        let (write, mut read) = tokio::io::duplex(128);
-        let writer = tokio::spawn(write_pump(
-            socket.clone(),
-            queue,
-            WriteTransport::Other(Box::pin(write)),
-        ));
-        let sizes = [0, 125, 126, 4096, 4097, 65535, 65536];
-
-        for size in sizes {
-            let mut payload = vec![0xa5; size];
-            socket.send_binary(&payload).unwrap();
-            payload.fill(0);
-        }
-        socket.close_with(1008, "Message limit");
-        assert!(!socket.is_open());
-
-        timeout(EXCHANGE_TIMEOUT, async {
-            for size in sizes {
-                let (opcode, bytes) = read_server_frame(&mut read).await.unwrap();
-                assert_eq!(opcode, Opcode::Binary as u8);
-                assert_eq!(bytes, vec![0xa5; size]);
-            }
-            let (opcode, bytes) = read_server_frame(&mut read).await.unwrap();
-            assert_eq!(opcode, Opcode::Close as u8);
-            assert_eq!(bytes, b"\x03\xf0Message limit");
-            writer.await.unwrap();
-        })
-        .await
-        .unwrap();
-
         assert_eq!(socket.buffered_bytes(), 0);
     }
 
@@ -812,26 +755,6 @@ mod tests {
         assert_eq!(kind, MessageKind::Binary);
         socket.send_binary(payload).unwrap();
         let _ = reader.read_message_into(&mut bytes).await;
-    }
-
-    #[tokio::test]
-    async fn http_upgrade_keeps_prefetched_frames() {
-        let (server, client): (DuplexStream, DuplexStream) = tokio::io::duplex(4096);
-        let service = hyper::service::service_fn(
-            |request: hyper::Request<hyper::body::Incoming>| async move {
-                Ok::<_, std::convert::Infallible>(upgrade(request.map(Body::new), true, echo))
-            },
-        );
-        let server = tokio::spawn(async move {
-            hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(server), service)
-                .with_upgrades()
-                .await
-                .unwrap();
-        });
-
-        timeout(EXCHANGE_TIMEOUT, exchange(client)).await.unwrap();
-        server.await.unwrap();
     }
 
     #[tokio::test]

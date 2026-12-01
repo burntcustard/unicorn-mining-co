@@ -172,6 +172,8 @@ fn damage_nearby<W: WeaponWorld>(
             context.events.push(SimulationEvent::CollisionEvent {
                 a: source.id,
                 b: id,
+                #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+                parts: [None, Some(collider.part)],
                 by,
                 shield: [false; 2],
                 impact: 0.0,

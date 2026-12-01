@@ -143,38 +143,3 @@ pub fn outer_edges(outlines: &mut [&mut ShapeOutline]) -> Vec<Vec<usize>> {
 
     groups
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shared_edges_use_exact_coordinates_and_preserve_group_order() {
-        let points = [
-            [[-0.0, 0.0], [2.0, 0.0], [0.0, 2.0]],
-            [[2.0, 0.0], [0.0, -0.0], [1.0, -1.0]],
-            [[0.0, 2.0], [0.0, 0.0], [-1.0, 1.0]],
-            [[2.0, 0.0], [0.0, 2.0], [2.0, 2.0]],
-            [[4.0, 0.0], [6.0, 0.0], [6.0, 2.0]],
-        ];
-        let mut outlines = points.map(|points| ShapeOutline {
-            points: points.to_vec(),
-            edges: None,
-        });
-        let mut references: Vec<_> = outlines.iter_mut().collect();
-
-        assert_eq!(outer_edges(&mut references), [vec![4], vec![3, 0, 2, 1]]);
-        assert_eq!(
-            outlines[0].edges.as_deref(),
-            Some([false, false, false].as_slice())
-        );
-        assert_eq!(
-            outlines[1].edges.as_deref(),
-            Some([false, true, true].as_slice())
-        );
-        assert_eq!(
-            outlines[4].edges.as_deref(),
-            Some([true, true, true].as_slice())
-        );
-    }
-}

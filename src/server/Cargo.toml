@@ -25,6 +25,11 @@ test-fixtures = []
 benchmark-fixtures = []
 
 [[example]]
+name = "miner_benchmark"
+path = "../../benchmarking/npc/mining.rs"
+required-features = ["test-fixtures", "benchmark-fixtures"]
+
+[[example]]
 name = "trade_fixture"
 path = "../../tests/server/trade_fixture.rs"
 required-features = ["test-fixtures"]

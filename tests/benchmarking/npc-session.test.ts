@@ -50,6 +50,29 @@ assert.throws(
   /require collection scenarios/,
 );
 
+const threeHulls = parseNPCOptions({
+  args: [
+    '--scenario',
+    'collection-finch,collection-mustang,collection-courser',
+    '--concurrency',
+    '3',
+    '--seed',
+    '25',
+  ],
+});
+
+const hullJobs = npcLanes(threeHulls).flatMap(({ queue }) => queue);
+
+assert.equal(threeHulls.scenarios.length, 3);
+assert.equal(hullJobs.length, 9);
+
+for (const scenario of threeHulls.scenarios) {
+  assert.deepEqual(
+    hullJobs.filter((job) => job.scenario === scenario).map((job) => job.seed),
+    [25, 26, 27],
+  );
+}
+
 const override = parseNPCOptions({
   args: collectionArguments([
     '--seconds',
@@ -69,6 +92,26 @@ assert.equal(override.watch, true);
 assert.equal(override.repetitions, 2);
 assert.equal(override.seed, 0);
 assert.equal(override.output, '/tmp/custom.json');
+
+const capture = parseNPCOptions({
+  args: collectionArguments([
+    '--capture',
+    '/tmp/collection-flight',
+    '--video',
+    '--samples-per-second',
+    '8',
+  ]),
+});
+
+assert.equal(capture.watch, true);
+assert.equal(capture.capture, '/tmp/collection-flight');
+assert.equal(capture.video, true);
+assert.equal(capture.samplesPerSecond, 8);
+assert.throws(() => parseNPCOptions({ args: ['--video'] }), /--capture/);
+assert.throws(
+  () => parseNPCOptions({ args: ['--samples-per-second', '31'] }),
+  /between 1 and 30/,
+);
 
 const helpLines: string[] = [];
 const log = console.log;

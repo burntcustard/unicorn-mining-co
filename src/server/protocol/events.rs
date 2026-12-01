@@ -10,15 +10,25 @@ pub enum SimulationEvent {
     },
     AsteroidSplit {
         asteroid_id: i64,
+        by: i64,
         child_ids: Vec<i64>,
     },
     AsteroidDestroyed {
         asteroid_id: i64,
+        source_id: i64,
         by: i64,
         contents: Vec<i32>,
     },
+    ItemMined {
+        asteroid_id: i64,
+        source_id: i64,
+        item_id: i64,
+        by: i64,
+    },
     DrillDamage {
         target_id: i64,
+        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+        asteroid_segment: Option<usize>,
         by: i64,
         damage: f64,
         color: String,
@@ -38,6 +48,8 @@ pub enum SimulationEvent {
         shield: [bool; 2],
         a: i64,
         b: i64,
+        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+        parts: [Option<crate::gameplay::collision_world::ColliderPart>; 2],
         impact: f64,
         colors: [String; 2],
         damage: [f64; 2],

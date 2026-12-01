@@ -22,6 +22,7 @@
     "benchmark:movement": "node benchmarking/movement/run.ts",
     "benchmark:npc": "node benchmarking/npc/run.ts",
     "benchmark:npc:collection": "node benchmarking/npc/collection-run.ts",
+    "benchmark:npc:mining": "node benchmarking/npc/mining-run.ts",
     "benchmark:npc:prepare": "node benchmarking/npc/fixture.ts",
     "benchmark:pirate:prepare": "node benchmarking/rendering/pirate-fixture.ts",
     "benchmark:server:live": "node benchmarking/server/run.ts --target live",

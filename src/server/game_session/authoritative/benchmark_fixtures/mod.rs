@@ -1,4 +1,6 @@
 mod collector_cleanup;
+#[cfg(feature = "test-fixtures")]
+pub(super) mod mining;
 mod movement;
 pub(super) mod npc;
 mod pirate;

@@ -310,29 +310,47 @@ fn trace_impact<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
             sweep_b.a0 = shot.target_motion_dt.map_or(collider.pose.rotation, |dt| {
                 collider.pose.rotation - object.spin * dt
             });
-            let result = find_time_of_impact(
-                ToiInput {
-                    proxy_a: shot.shape,
-                    proxy_b: proxy,
-                    sweep_a: &mut sweep_a,
-                    sweep_b: &mut sweep_b,
-                    t_max: fraction,
-                },
+            if let Some(time) = swept_weapon_contact(
+                shot.shape,
+                proxy,
+                &mut sweep_a,
+                &mut sweep_b,
+                fraction,
                 linear_slop,
-            );
-
-            if (result.touching || result.t == 0.0) && (first.is_none() || result.t < fraction) {
+            ) && (first.is_none() || time < fraction)
+            {
                 first = Some(WeaponImpact {
                     collider: collider.user_data,
-                    fraction: result.t,
+                    fraction: time,
                     physical: collider.physical,
                 });
-                fraction = result.t;
+                fraction = time;
             }
         });
     }
 
     first
+}
+
+fn swept_weapon_contact(
+    shot: &BaseShape,
+    target: &BaseShape,
+    sweep_a: &mut Sweep,
+    sweep_b: &mut Sweep,
+    t_max: f64,
+    linear_slop: f64,
+) -> Option<f64> {
+    let result = find_time_of_impact(
+        ToiInput {
+            proxy_a: shot,
+            proxy_b: target,
+            sweep_a,
+            sweep_b,
+            t_max,
+        },
+        linear_slop,
+    );
+    (result.touching || result.t == 0.0).then_some(result.t)
 }
 
 pub(super) fn trace_world<W: WeaponWorld>(
@@ -376,6 +394,37 @@ pub struct Projectile {
 }
 
 impl Projectile {
+    pub(crate) fn forecast_sweep(&self, time: f64, dt: f64) -> Option<Sweep> {
+        if self.object.dead
+            || self.damage <= 0.0
+            || self.object.health <= (time + dt) * (self.damage / self.spec.lifetime)
+        {
+            return None;
+        }
+        let mut sweep = Sweep::default();
+        sweep.c0 = self.object.position.add_scaled(self.object.velocity, time);
+        sweep.c = sweep.c0.add_scaled(self.object.velocity, dt);
+        Some(sweep)
+    }
+
+    pub(crate) fn forecast_contact(
+        &self,
+        target: &BaseShape,
+        shot: &mut Sweep,
+        body: &mut Sweep,
+        fraction: f64,
+        linear_slop: f64,
+    ) -> Option<f64> {
+        let adjusted;
+        let proxy = if self.proxy.base.radius == self.object.radius {
+            &self.proxy
+        } else {
+            adjusted = CircleShape::new(Vector::ZERO, self.object.radius);
+            &adjusted
+        };
+        swept_weapon_contact(&proxy.base, target, shot, body, fraction, linear_slop)
+    }
+
     pub fn new(
         id: i64,
         definition: &str,
@@ -521,6 +570,8 @@ impl Projectile {
         context.events.push(SimulationEvent::CollisionEvent {
             a: self.object.id,
             b: impact.collider.owner,
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            parts: [None, Some(impact.collider.part)],
             by: if applied > 0.0 { by } else { 0 },
             shield: [false; 2],
             impact: self.object.velocity.distance(velocity),

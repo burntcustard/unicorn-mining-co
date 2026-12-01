@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use crate::game_server::{Client, ClientId, Session};
 use crate::game_session::sector_transit::{SectorArrival, relocate_local_player};
-use crate::npc::world_host::NpcPlayer;
+use crate::npc::sector::NpcPlayer;
 use crate::objects::craft::CargoObject;
 use crate::objects::ship::Ship;
 use crate::persistence::{DEFAULT_PAINTS, PlayerRole};
@@ -31,6 +31,8 @@ use crate::websocket::{MAX_SOCKET_BUFFER, WebSocket};
 
 #[cfg(feature = "benchmark-fixtures")]
 mod benchmark_fixtures;
+#[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+pub use benchmark_fixtures::mining::MiningCase;
 mod connection;
 mod snapshot;
 use snapshot::send_snapshot;

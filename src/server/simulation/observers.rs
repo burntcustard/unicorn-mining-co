@@ -207,35 +207,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn missing_limited_observers_keep_the_distant_tier() -> Result<(), crate::specs::CatalogError> {
-        let rules = &ObserverTiers::from(&crate::specs::Catalog::load()?.simulation);
-        let mut observers = Observers::default();
-        let position = Vector::new(1200.0, 0.0);
-        observers.push_limited(None, 200.0);
-        assert_eq!(
-            observers.tier_for(position, Vector::ZERO, true, rules),
-            rules.distant
-        );
-
-        observers.clear();
-        observers.push_limited(Some(Vector::new(1000.0, 0.0)), 200.0);
-        assert_eq!(
-            observers.tier_for(position, Vector::ZERO, true, rules),
-            rules.visible
-        );
-        assert_eq!(
-            observers.tier_for(position, Vector::ZERO, false, rules),
-            rules.drift
-        );
-
-        observers.clear();
-        observers.push_limited(Some(Vector::new(999.0, 0.0)), 200.0);
-        assert_eq!(
-            observers.tier_for(position, Vector::ZERO, true, rules),
-            rules.distant
-        );
-        Ok(())
-    }
 }

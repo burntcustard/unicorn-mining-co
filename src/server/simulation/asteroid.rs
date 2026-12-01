@@ -38,6 +38,8 @@ struct Uncut {
 }
 
 pub struct Asteroid {
+    pub source_id: i64,
+    pub source_offset: Vector,
     pub object: GameObject,
     pub contents: Vec<i32>,
     pub max_health: f64,
@@ -130,6 +132,8 @@ impl Asteroid {
                 OnceLock::from(segments)
             });
         Self {
+            source_id: object.id,
+            source_offset: Vector::ZERO,
             object,
             contents: properties.contents,
             max_health,
@@ -217,6 +221,11 @@ impl Asteroid {
             .expect("asteroid outline")
     }
 
+    /// The client draws ore in a detached, unsegmented piece without a lamp.
+    pub fn exposed_contents(&self) -> bool {
+        self.uncut.is_none() && self.segments.get().is_none()
+    }
+
     pub fn segments(&self) -> Option<&[AsteroidSegment]> {
         if let Some(uncut) = &self.uncut {
             return Some(self.segments.get_or_init(|| {
@@ -239,6 +248,12 @@ impl Asteroid {
                 segments
             }));
         }
+        self.segments.get().map(Vec::as_slice)
+    }
+
+    /// Read geometry for diagnostics without replacing the deferred collider.
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    pub(crate) fn cached_segments(&self) -> Option<&[AsteroidSegment]> {
         self.segments.get().map(Vec::as_slice)
     }
 
@@ -448,10 +463,9 @@ fn lock_outline(outline: &mut ShapeOutline) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::objects::item::Item;
     use crate::simulation::game_object::MotionContext;
-
-    use super::*;
 
     #[test]
     fn debris_retained_by_items_has_their_mass_and_settles_like_loose_cargo() {
