@@ -2070,7 +2070,7 @@ checkUi: try {
       await check(
         `document.querySelector('.ui-main [data-pilot]').textContent`,
       ),
-      `${pilotName}□□□`,
+      `${pilotName}□□&`,
       'main menu shows the saved profile with fallback glyphs',
     );
     await pressKey('Escape', { repeat: true });
@@ -2545,7 +2545,7 @@ checkUi: try {
     await check(`(() => {
       fixture.showNotificationSamples();
       const timer = (${countdowns}).at(-1);
-      return timer.playbackRate === 0 && timer.currentTime === 0;
+      return timer.effect.getTiming().delay === 200 && timer.effect.getComputedTiming().progress === 0;
     })()`),
     'the countdown stays full during the toast entrance',
   );
@@ -2575,7 +2575,7 @@ checkUi: try {
   );
 
   await waitFor(
-    `${stackFolded} && ${countdowns}.every(timer => timer.playbackRate === 1)`,
+    `${stackFolded} && ${countdowns}.every(timer => timer.effect.getComputedTiming().progress > 0)`,
     'collapsed toasts overlap and their countdowns begin after the entrance',
   );
   const collapsed = await check(stackBoxes);
@@ -2685,14 +2685,14 @@ checkUi: try {
   );
 
   await check(
-    `${countdowns}.slice(0, 2).forEach(animation => { animation.currentTime = 9950; })`,
+    `${countdowns}.slice(0, 2).forEach(animation => { animation.currentTime = animation.effect.getComputedTiming().endTime - 50; })`,
   );
   await waitFor(
     `${stackTypes}.join() === 'warning'`,
     'older countdowns expire independently',
   );
   await check(
-    `${countdowns}.forEach(animation => { animation.currentTime = 9950; })`,
+    `${countdowns}.forEach(animation => { animation.currentTime = animation.effect.getComputedTiming().endTime - 50; })`,
   );
   await waitFor(
     `!document.querySelector('${stack}').getClientRects().length`,

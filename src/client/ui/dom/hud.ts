@@ -174,11 +174,13 @@ export const createHud = ({
     ['[data-map-zoom-in]', 1],
     ['[data-map-zoom-out]', -1],
   ] as const) {
-    query<HTMLButtonElement>(mapPanel, selector).addEventListener(
+    const button = query<HTMLButtonElement>(mapPanel, selector);
+
+    button.addEventListener(
       'click',
-      (event) => {
+      () => {
         zoomMap(direction);
-        (event.currentTarget as HTMLButtonElement).blur();
+        button.blur();
       },
       { signal },
     );
@@ -278,7 +280,7 @@ export const createHud = ({
     .querySelectorAll<HTMLButtonElement>('.hud-stores button')
     .forEach((button) => {
       button.style.setProperty('--ui-color', colors.white[2]);
-      button.addEventListener('click', () => button.blur());
+      button.addEventListener('click', () => button.blur(), { signal });
     });
 
   let moduleKey = '';

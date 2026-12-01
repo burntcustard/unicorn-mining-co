@@ -794,9 +794,7 @@ export class NetworkClient {
             heading: 'AWAY TOO LONG',
             description: 'Reload to reconnect',
             type: 'alert',
-            placement: 'center',
-            countdown: false,
-            dismissible: false,
+            centered: true,
           });
         } else {
           this.showConnectionStatus('AWAY TOO LONG - PRESS PLAY TO RECONNECT');

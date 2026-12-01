@@ -1765,7 +1765,7 @@ export const showNotificationSamples = (countdown = false) => {
     heading: 'AWAY TOO LONG',
     description: 'Reload to reconnect',
     type: 'alert',
-    placement: 'center',
+    centered: true,
     countdown,
   });
 };

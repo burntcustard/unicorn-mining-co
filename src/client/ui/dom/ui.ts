@@ -3,7 +3,7 @@ import './notifications.css';
 import { backdropBlur, hideUi } from './graphics';
 import {
   mountNotifications,
-  setNotificationStackHidden,
+  setToastNotificationsHidden,
 } from './notifications';
 import {
   playHoverSound,
@@ -149,7 +149,7 @@ mountNotifications(root);
 
 const updateGraphics = () => {
   hudElement.style.opacity = hideUi ? '0' : '';
-  setNotificationStackHidden(hideUi);
+  setToastNotificationsHidden(hideUi);
   root.style.setProperty(
     '--ui-backdrop-filter',
     backdropBlur ? 'blur(4px)' : 'none',
@@ -278,6 +278,17 @@ export const ui = (() => {
 
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Tab') element.classList.remove('ui-arrow-navigation');
+
+    if (event.key === 'F6') {
+      const dismiss = element.querySelector<HTMLButtonElement>(
+        '.toast-notifications:not([hidden]) > :last-child > .hud-notification-dismiss',
+      );
+
+      if (dismiss) {
+        event.preventDefault();
+        dismiss.focus({ preventScroll: true });
+      }
+    }
 
     if (
       event.defaultPrevented ||

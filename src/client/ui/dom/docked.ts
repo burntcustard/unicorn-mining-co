@@ -1488,9 +1488,12 @@ const createDocked = () => {
   window.addEventListener(
     'keydown',
     (event) => {
+      const origin = event.composedPath()[0];
+
       if (
         ui.current !== screen ||
         event.defaultPrevented ||
+        (origin instanceof Element && origin.closest('.toast-notifications')) ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
