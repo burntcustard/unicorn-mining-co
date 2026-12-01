@@ -182,10 +182,14 @@ export const setNotificationStackHidden = (hidden: boolean) => {
 };
 
 export const clearNotifications = () => {
-  for (const panel of stack.children) cancelCountdown(panel);
+  for (const panel of [...stack.children, ...centered.children]) {
+    cancelCountdown(panel);
+  }
+
   stackObserver.disconnect();
   stack.replaceChildren();
   exits.replaceChildren();
+  centered.replaceChildren();
   stack.classList.remove(expandedClass);
 };
 

@@ -2543,7 +2543,7 @@ checkUi: try {
   );
   assert(
     await check(`(() => {
-      window.dismissCenteredNote = fixture.showNotificationSamples();
+      fixture.showNotificationSamples();
       const timer = (${countdowns}).at(-1);
       return timer.playbackRate === 0 && timer.currentTime === 0;
     })()`),
@@ -2704,8 +2704,23 @@ checkUi: try {
     ),
     'expiring the stack leaves the centered connection alert visible',
   );
-  await check(`window.dismissCenteredNote();
-    document.querySelector('.hud-overlay').hidden = ${previousVisibility[0]};
+  await check('fixture.clearNotifications()');
+  assert(
+    await check(`!document.querySelector('${centeredNote}')`),
+    'resetting notifications clears the persistent centered alert',
+  );
+  assert(
+    await check(`(() => {
+      fixture.showNotificationSamples(true);
+      const centeredCountdown = document.querySelector('${centeredNote} .hud-notification-countdown');
+      const timers = [...${countdowns}, ...centeredCountdown.getAnimations()];
+      fixture.clearNotifications();
+      return timers.length === 3 && timers.every(timer => timer.playState === 'idle') &&
+        !document.querySelector('${stack} > .notification, ${centeredNote}');
+    })()`),
+    'resetting notifications removes both placements and cancels their countdowns',
+  );
+  await check(`document.querySelector('.hud-overlay').hidden = ${previousVisibility[0]};
     fixture.saveHideUi(${previousVisibility[1]});`);
 
   const unitLigatures = await check(`(async () => {

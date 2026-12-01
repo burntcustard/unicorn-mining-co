@@ -9,7 +9,10 @@ import { init } from '../../src/client/core.ts';
 import { game } from '../../src/client/game.ts';
 import { ui } from '../../src/client/ui/dom/ui.ts';
 import { saveHideUi } from '../../src/client/ui/dom/graphics';
-import { showNotification } from '../../src/client/ui/dom/notifications';
+import {
+  clearNotifications,
+  showNotification,
+} from '../../src/client/ui/dom/notifications';
 import { syncDockedUi } from '../../src/client/ui/dom/docked-loader.ts';
 import { setCraftActionDispatcher } from '../../src/client/network/craft-actions.ts';
 import {
@@ -1752,17 +1755,18 @@ export const fuelState = () => [
   player.ship.refuelCost,
 ];
 
-export { saveHideUi };
+export { clearNotifications, saveHideUi };
 
-export const showNotificationSamples = () => {
+export const showNotificationSamples = (countdown = false) => {
   showNotification({ heading: 'Warning', type: 'warning' });
   showNotification({ heading: 'Alert', type: 'alert' });
 
-  return showNotification({
+  showNotification({
     heading: 'AWAY TOO LONG',
     description: 'Reload to reconnect',
     type: 'alert',
     placement: 'center',
+    countdown,
   });
 };
 
