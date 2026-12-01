@@ -18,7 +18,7 @@ import { Autogun, CargoHatch, HornDrill, PowerPlant, PowerPlant2E, ShieldGenerat
 import { Item } from '${process.cwd()}/src/client/objects/item.ts';
 
 import { setCraftActionDispatcher } from '${process.cwd()}/src/client/network/craft-actions.ts';
-import { player, adoptPlayerShip, paintUnlocked, readSlate, syncPaintUnlocks, unlockPaint, updatePlayer } from '${process.cwd()}/src/client/player.ts';
+import { player, adoptPlayerShip, paintUnlocked, readSlate, syncPaintUnlocks, unlockPaint } from '${process.cwd()}/src/client/player.ts';
 import { game } from '${process.cwd()}/src/client/game.ts';
 import { presentEvents } from '${process.cwd()}/src/client/effects/present-events.ts';
 import { sparks } from '${process.cwd()}/src/client/effects/shrapnel.ts';
@@ -32,9 +32,9 @@ import { applyCraftAction } from '${process.cwd()}/src/client/network/craft-acti
 const redShades = colors.red;
 delete colors.red;
 colors.red = redShades;
-const noteBeforeUnknownReward = player.note;
+const paintsBeforeUnknownReward = [...player.unlockedPaints];
 assert(unlockPaint('UNKNOWN', 'TEST') === undefined);
-assert(player.note === noteBeforeUnknownReward);
+assert.deepEqual(player.unlockedPaints, paintsBeforeUnknownReward);
 
 sparks.length = 0;
 presentEvents({ events: [
@@ -199,21 +199,20 @@ assert(bought.shades===colors.violet && first.shades===colors.red, 'painting pre
 
 // Keep exercising unlock rewards with a restricted paint selection.
 syncPaintUnlocks(486);
-unlockPaint('RED', 'DAMAGED');
-assert(player.note === 'DAMAGED - RED UNLOCKED', 'red reward message');
+assert(unlockPaint('RED', 'DAMAGED'), 'RED unlocks its paint');
 assert(!('unlock' in messageSpec), 'wreckage messages do not reward paint');
 const slatePickup = {type:'itemCollected',itemId:999,resource:4,message:'GOLD ORE 100/200'};
-const noteBeforeOtherPickup = player.note;
-presentEvents({playerNumber:1,events:[{...slatePickup,by:2}],onMessage:readSlate});
-assert(player.note === noteBeforeOtherPickup,
-  'another player reading a slate does not show our message');
-presentEvents({playerNumber:1,events:[{...slatePickup,by:1}],onMessage:readSlate});
-assert(player.note === noteBeforeOtherPickup, 'coordinates wait for the current note');
-updatePlayer(10);
-assert(player.note === 'GOLD ORE 100/200', 'field coordinates follow the current note');
-player.noteFor = 0;
-presentEvents({playerNumber:1,events:[{...slatePickup,by:1,message:'AMETHYST CLUSTER 300/400'}],onMessage:readSlate});
-assert(player.note === 'AMETHYST CLUSTER 300/400', 'wreckage messages show coordinates without a paint reward');
+const messages = [];
+const onMessage = (slate) => {
+  messages.push(slate.message);
+  readSlate(slate);
+};
+presentEvents({playerNumber:1,events:[{...slatePickup,by:2}],onMessage});
+assert.deepEqual(messages, [], 'message items are presented only to the player who collected them');
+presentEvents({playerNumber:1,events:[{...slatePickup,by:1}],onMessage});
+presentEvents({playerNumber:1,events:[{...slatePickup,by:1,message:'AMETHYST CLUSTER 300/400'}],onMessage});
+assert.deepEqual(messages, ['GOLD ORE 100/200', 'AMETHYST CLUSTER 300/400'],
+  'message items deliver their coordinates without a paint reward');
 applyCraftAction(ship,{action:'paint',paint:0,moduleId:bought.id,mount:0});
 assert(bought.shades===colors.red && first.shades===colors.red, 'paint purchased instance');
 applyCraftAction(ship,{action:'paint',paint:1,moduleId:bought.id,mount:0});
@@ -263,11 +262,8 @@ syncPaintUnlocks(486);
 assert(!paintUnlocked(colors.cyan), 'cyan is locked before selling a diamond');
 applyCraftAction(ship,{action:'sell',objectIds:[ship.cargoContents[0].id]});
 assert(!ship.cargoContents.length && player.credits===beforeSale+CargoHatch.price+25, 'last cargo sale');
-unlockPaint('CYAN','DIAMOND SOLD');
-assert(paintUnlocked(colors.cyan) && player.note==='DIAMOND SOLD - CYAN UNLOCKED', 'diamond sale unlock message');
-player.note = 'UNCHANGED';
-unlockPaint('CYAN');
-assert(player.note === 'UNCHANGED', 'cyan only announces once');
+assert(unlockPaint('CYAN', 'DIAMOND SOLD') && paintUnlocked(colors.cyan), 'diamond sale unlocks cyan paint');
+assert.equal(unlockPaint('CYAN', 'DIAMOND SOLD'), undefined, 'cyan only unlocks once');
 syncPaintUnlocks(undefined);
 assert(paintUnlocked(colors.cyan), 'no authoritative mask preserves the optimistic unlock');
 syncPaintUnlocks(486);
@@ -390,10 +386,7 @@ assert(paintUnlocked(colors.yellow), 'YELLOW starts unlocked');
 assert(!paintUnlocked(colors.green), 'GREEN starts locked');
 unlockPaint('GREEN', '3 STATION VISITS');
 assert(paintUnlocked(colors.green), 'GREEN unlocks its paint');
-assert.equal(player.note, '3 STATION VISITS - GREEN UNLOCKED');
-player.note = 'UNCHANGED';
-unlockPaint('GREEN');
-assert.equal(player.note, 'UNCHANGED', 'GREEN only announces once');
+assert.equal(unlockPaint('GREEN', '3 STATION VISITS'), undefined, 'GREEN only unlocks once');
 const replacement = new Ship({shades:colors.white}).addToScene();
 const spareShip = new Ship({shades:colors.yellow});
 const ownedShips = player.ships;
@@ -401,13 +394,9 @@ player.ships.push(spareShip);
 player.ship.docked(new Ship({id:700}));
 player.ship.docked(new Ship({id:700}));
 assert(player.visitedStations.size === 1, 'recreated station objects count as the same visit');
-player.note = 'SHIP REPLACED';
-player.noteFor = 7;
-player.queuedNotes.push('NEXT MESSAGE');
 player.started = true;
 const creditsBefore = player.credits;
 const paintsBefore = [...player.unlockedPaints];
-const notesBefore = [...player.queuedNotes];
 const updateBefore = replacement.update;
 adoptPlayerShip({ship:replacement});
 assert(player.ship === replacement, 'presentation adopts the canonical simulation object');
@@ -415,9 +404,6 @@ assert(player.ships === ownedShips, 'ship adoption preserves the owned-ships arr
 assert.deepEqual(player.ships, [replacement, spareShip], 'replacing the active ship retains other owned ships');
 assert(player.credits === creditsBefore, 'credits survive ship replacement');
 assert.deepEqual(player.unlockedPaints, paintsBefore, 'paint unlocks survive ship replacement');
-assert.deepEqual(player.queuedNotes, notesBefore, 'queued notes survive ship replacement');
-assert(player.note === 'SHIP REPLACED' && player.noteFor === 7,
-  'current note survives ship replacement');
 assert(player.started, 'started state survives ship replacement');
 replacement.docked(new Ship({id:701}));
 assert(player.visitedStations.size === 2, 'new ship retains the docking reward callback and visit history');

@@ -106,7 +106,11 @@ assert(
 );
 assert(
   productionCss.includes('.dock-paints') &&
-    productionCss.includes('.ui-notification'),
+    [
+      '.notification',
+      '.toast-notifications-expanded',
+      '.hud-notification-countdown',
+    ].every((selector) => productionCss.includes(selector)),
   'production CSS retains dynamically applied classes',
 );
 assert(
@@ -477,6 +481,8 @@ checkUi: try {
         : panel.classList.contains('hud-telemetry') ? [12, 12, 12, 12]
         : panel.matches('.hud-credits, .hud-sector') ? [8, 18, 6, 18]
         : panel.classList.contains('chat-panel') ? [12, 18, 18, 18]
+        : panel.matches('.notification:has(> .hud-notification-dismiss)') ? [20, 36, 20, 36]
+        : panel.classList.contains('notification') ? [20, 16, 20, 16]
         : [16, 16, 16, 16];
       return ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].every((side, index) =>
         style.getPropertyValue(side) === expected[index] + 'px');
@@ -1841,7 +1847,7 @@ checkUi: try {
           !document.querySelector('.hud-instruments') &&
           ['.hud-modules', '.hud-stores', '.hud-credits', '.hud-target', '.hud-sector', '.hud-map'].every(selector => document.querySelector(selector).parentElement === root) &&
           document.querySelector('.chat-panel').parentElement === root &&
-          document.querySelector('.ui-notification').parentElement === root.parentElement;
+          ['.toast-notifications', '.center-notifications'].every(selector => document.querySelector(selector).parentElement === root.parentElement);
       })()`),
       'instruments and chat share a HUD container while notifications remain outside it',
     );
@@ -2484,6 +2490,197 @@ checkUi: try {
     `!!document.querySelector('.dock-screen')`,
     'the deferred docking screen finishes loading',
   );
+
+  const stack = '.hud > .toast-notifications';
+  const centeredNote = '.hud > .center-notifications > .notification';
+  const stackCards = `${stack} > .notification:not(.hud-notification-overflow)`;
+  const stackPanels = `Array.from(document.querySelectorAll('${stackCards}'))`;
+  const notificationType = `(panel => ['alert', 'warning', 'success', 'info'].find(type => panel.classList.contains(type)))`;
+  const stackTypes = `${stackPanels}.map(${notificationType})`;
+  const stackBoxes = `${stackPanels}.map(panel => {
+    const shell = getComputedStyle(panel, '::before');
+    return {
+      ...panel.getBoundingClientRect().toJSON(),
+      inset: parseFloat(shell.insetInlineStart),
+      border: [shell.borderTopWidth, shell.borderRightWidth, shell.borderBottomWidth, shell.borderLeftWidth],
+      inert: panel.inert,
+    };
+  })`;
+  const stackFolded = `(() => {
+    const boxes = ${stackBoxes};
+    return boxes.length === 3 && boxes.every((box, index) => {
+      const next = boxes[index + 1];
+      return next
+        ? box.inert && box.inset > next.inset && box.top < next.top && box.bottom > next.top
+        : !box.inert && Math.abs(box.inset) < 0.5 &&
+          Math.abs(box.bottom - document.querySelector('${stack}').getBoundingClientRect().bottom) < 0.5;
+    });
+  })()`;
+  const countdowns = `Array.from(document.querySelectorAll('${stackCards} .hud-notification-countdown'), bar =>
+    bar.getAnimations().find(animation => animation.constructor === Animation))`;
+  const countdownWidths = `Array.from(document.querySelectorAll('${stackCards} .hud-notification-countdown'), bar => bar.getBoundingClientRect().width)`;
+  const newestNote = `${stackCards}:last-child`;
+
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  const previousVisibility = await check(`(() => {
+    const overlay = document.querySelector('.hud-overlay');
+    const previous = [overlay.hidden, localStorage.getItem('unicorn-hide-ui') === 'true'];
+    overlay.hidden = true;
+    fixture.saveHideUi(false);
+    return previous;
+  })()`);
+
+  await check('fixture.collectMessageNotification()');
+  assert.deepEqual(
+    await check(
+      `${stackPanels}.map(panel => [${notificationType}(panel), panel.firstElementChild.textContent])`,
+    ),
+    [
+      ['success', 'CARGO FOUND - CYAN UNLOCKED'],
+      ['info', 'X 1,200 - Y 400'],
+    ],
+    'collecting a message item shows its coordinates and paint unlock immediately',
+  );
+  await check(
+    'void (window.dismissCenteredNote = fixture.showNotificationSamples())',
+  );
+  assert.deepEqual(
+    await check(stackTypes),
+    ['info', 'warning', 'alert'],
+    'only the three most recent stack notifications are displayed',
+  );
+  assert.deepEqual(
+    await check(
+      `${countdowns}.map(animation => animation.effect.getTiming().duration)`,
+    ),
+    [10000, 10000, 10000],
+    'each stack notification has a ten-second countdown',
+  );
+  assert(
+    await check(`(() => {
+      const panel = document.querySelector('${centeredNote}');
+      const box = panel.getBoundingClientRect();
+      return panel.classList.contains('alert') && panel.textContent === 'AWAY TOO LONG - RELOAD TO PLAY' &&
+        Math.abs(box.x + box.width / 2 - innerWidth / 2) < 1 && Math.abs(box.y + box.height / 2 - innerHeight / 2) < 1 &&
+        !panel.querySelector('.hud-notification-dismiss, .hud-notification-countdown');
+    })()`),
+    'a persistent connection alert is centered and has no controls or countdown',
+  );
+
+  await waitFor(
+    stackFolded,
+    'older notifications overlap the newest with narrower peeks while collapsed',
+  );
+  const collapsed = await check(stackBoxes);
+
+  assert(
+    await check(`(() => {
+      const [oldest, middle, newest] = ${stackBoxes};
+      const button = document.querySelector('.dock-screen [data-tab]');
+      const box = button.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      return document.querySelector('.hud-overlay').hidden &&
+        document.elementFromPoint(x, y)?.closest('button') === button &&
+        [oldest, middle, newest].every(card => card.width === newest.width && card.border.every(width => width === '2px')) &&
+        Math.abs(newest.x + newest.width / 2 - innerWidth / 2) < 1 &&
+        Math.abs(newest.bottom - (innerHeight - parseFloat(getComputedStyle(document.querySelector('.hud')).paddingBottom))) < 1 &&
+        !!document.elementFromPoint(newest.x + newest.width / 2, (oldest.top + middle.top) / 2)?.closest('${stack}');
+    })()`),
+    'the stack is anchored at the HUD bottom center above docking and lets pointer input through outside',
+  );
+
+  await hover(newestNote);
+  await waitFor(
+    `${stackBoxes}.every((box, index, boxes) =>
+      !box.inert && Math.abs(box.inset) < 0.5 && (!index || Math.abs(box.top - boxes[index - 1].bottom - 8) < 1))`,
+    'hover expands the older notifications into panels with gaps',
+  );
+  const expanded = await check(stackBoxes);
+
+  assert(
+    Math.abs(expanded.at(-1).bottom - collapsed.at(-1).bottom) < 0.5,
+    'the newest notification stays anchored',
+  );
+  assert(
+    expanded
+      .slice(0, -1)
+      .every(
+        (box: DOMRect, index: number) =>
+          box.top < collapsed[index].top &&
+          Math.abs(box.height - collapsed[index].height) < 0.5,
+      ),
+    `older notifications expand upward (${JSON.stringify({ collapsed, expanded })})`,
+  );
+
+  const pausedTimes = await check(
+    `${countdowns}.map(animation => animation.currentTime)`,
+  );
+
+  await c.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: expanded[1].x + expanded[1].width / 2,
+    y: (expanded[0].bottom + expanded[1].top) / 2,
+  });
+
+  await pause(180);
+  assert.deepEqual(
+    await check(`${countdowns}.map(animation => animation.currentTime)`),
+    pausedTimes,
+    'hovering a gap keeps every countdown paused at its own remaining time',
+  );
+
+  await click(`${newestNote} .hud-notification-dismiss`);
+  assert.deepEqual(
+    await check(stackTypes),
+    ['success', 'info', 'warning'],
+    'dismissing the newest notification reveals an older unexpired one',
+  );
+  const pausedWidths = await check(countdownWidths);
+
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  await waitFor(
+    `${countdownWidths}.every((width, index) => width < ${JSON.stringify(pausedWidths)}[index])`,
+    'countdown bars resume shrinking after the pointer leaves',
+  );
+  await waitFor(stackFolded, 'the stack collapses after the pointer leaves');
+
+  await check('fixture.saveHideUi(true)');
+  assert(
+    await check(`!document.querySelector('${stack}').getClientRects().length &&
+      !!document.querySelector('${centeredNote}').getClientRects().length &&
+      !!document.querySelector('.dock-screen').getClientRects().length`),
+    'Hide UI hides the stack while docking and the centered connection alert remain visible',
+  );
+  await check('fixture.saveHideUi(false)');
+  assert(
+    await check(`!!document.querySelector('${stack}').getClientRects().length`),
+    'turning Hide UI off restores the active stack',
+  );
+
+  await check(
+    `${countdowns}.slice(0, 2).forEach(animation => { animation.currentTime = 9950; })`,
+  );
+  await waitFor(
+    `${stackTypes}.join() === 'warning'`,
+    'older countdowns expire independently',
+  );
+  await check(
+    `${countdowns}.forEach(animation => { animation.currentTime = 9950; })`,
+  );
+  await waitFor(
+    `!document.querySelector('${stack}').getClientRects().length`,
+    'the last expiration hides the stack',
+  );
+  assert(
+    await check(
+      `!!document.querySelector('${centeredNote}').getClientRects().length`,
+    ),
+    'expiring the stack leaves the centered connection alert visible',
+  );
+  await check(`window.dismissCenteredNote();
+    document.querySelector('.hud-overlay').hidden = ${previousVisibility[0]};
+    fixture.saveHideUi(${previousVisibility[1]});`);
 
   const unitLigatures = await check(`(async () => {
     const units = ['kg', 'm/s', 'm/s²', '°/s'];
@@ -3487,26 +3684,6 @@ checkUi: try {
   await pause(250);
 
   assert(await check(`!!document.querySelector('[data-loadout]')`));
-  await check(`fixture.notification('DIAMOND SOLD - CYAN UNLOCKED')`);
-  assert(
-    await check(`(() => {
-    const note = document.querySelector('.ui-notification');
-    return !note.hidden && note.textContent === 'DIAMOND SOLD - CYAN UNLOCKED' &&
-      getComputedStyle(note).pointerEvents === 'none' && Number(getComputedStyle(note).zIndex) > (Number(getComputedStyle(document.querySelector('.hud')).zIndex) || 0);
-  })()`),
-    'notifications appear above docking without blocking pointer input',
-  );
-  await check(`fixture.notification('')`);
-  assert(
-    await check(`document.querySelector('.ui-notification').hidden`),
-    'expired notifications leave no visible overlay',
-  );
-  const notifications = await check('fixture.checkNotifications()');
-
-  for (const [behavior, passed] of Object.entries(notifications)) {
-    assert(passed, `notifications: ${behavior}`);
-  }
-
   assert.deepEqual(
     await check(`fixture.previewStability()`),
     [true, true, true, true, true, true, true, true],

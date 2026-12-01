@@ -174,6 +174,7 @@ Object.assign(globalThis, {
 });
 
 const entry = resolve('src/__connection_test.ts');
+const notificationModule = resolve('src/client/ui/dom/notifications.ts');
 const bannedMessage =
   'Sorry, you have been banned. Contact john@burnt.io if you think this was a mistake';
 
@@ -199,10 +200,17 @@ const bundle = await rolldown({
     {
       name: 'connection-test',
       resolveId: (id) => (id === entry ? entry : undefined),
-      load: (id) =>
-        id === entry
+      load: (id) => {
+        if (id === notificationModule) {
+          return `export const notifications = [];
+                  export const showNotification = ({message, type, placement, countdown, dismissible}) =>
+                    notifications.push([message, type, placement, countdown, dismissible]);`;
+        }
+
+        return id === entry
           ? `import {NetworkClient} from '${resolve('src/client/network/network.ts')}';
              import {emptyPlayerInput} from '${resolve('src/client/protocol/input.ts')}';
+             export {notifications} from '${notificationModule}';
              export default (url = 'test', deferred = false) => new NetworkClient({url, deferred});
              export const startPlaying = client => client.enterWorld();
              export const returnToMenu = client => client.leaveWorld();
@@ -263,7 +271,8 @@ const bundle = await rolldown({
              export const setWorldTick = (client, tick) => {
                client.world.tick = tick;
              };`
-          : undefined,
+          : undefined;
+      },
     },
     buildPrePlugin(),
     testBuildPlugin(),
@@ -297,7 +306,6 @@ assert.deepEqual(
 for (const [code, reason, expected] of [
   [4003, bannedMessage, bannedMessage],
   [4001, 'Session opened elsewhere', 'GAME OPEN IN ANOTHER TAB'],
-  [4002, 'Idle timeout', 'AWAY TOO LONG - RELOAD TO PLAY'],
 ] as const) {
   connect();
   let retries = 0;
@@ -319,6 +327,21 @@ for (const [code, reason, expected] of [
     globalThis.setTimeout = setTimeout;
   }
 }
+
+timers.clear();
+connect();
+advanceTimers(1000);
+assert.equal(status.textContent, 'CONNECTING TO GAME...');
+sockets.at(-1)!.close(4002);
+assert.equal(status.hidden, true);
+assert.deepEqual(built.notifications, [
+  ['AWAY TOO LONG - RELOAD TO PLAY', 'alert', 'center', false, false],
+]);
+const idleSocketCount = sockets.length;
+
+advanceTimers(15_000);
+assert.equal(status.hidden, true);
+assert.equal(sockets.length, idleSocketCount);
 
 timers.clear();
 connect('test', true);
@@ -370,6 +393,7 @@ for (const code of [4002, 1006]) {
     advanceTimers(1000);
     assert.equal(sockets.length, socketCount);
     assert.equal(status.textContent, 'AWAY TOO LONG - PRESS PLAY TO RECONNECT');
+    assert.equal(built.notifications.length, 1);
   }
 
   const nextReady = built.startPlaying(client);

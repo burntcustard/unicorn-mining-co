@@ -136,7 +136,7 @@
 
 **physics substep** - A shorter interval that the continuous collision solver advances after a time-of-impact contact within a simulation tick. It is separate from the game’s movement subdivision.
 
-**player** - A participant in the game who can pilot one active ship at a time. A player can also stay at a station without owning a ship. Players fly and dock their ships, operate modules, collect cargo, buy and sell items or modules, repair and equip their ships, apply unlocked paints, and earn rewards. The client tracks whether play has started and queues HUD messages.
+**player** - A participant in the game who can pilot one active ship at a time. A player can also stay at a station without owning a ship. Players fly and dock their ships, operate modules, collect cargo, buy and sell items or modules, repair and equip their ships, apply unlocked paints, and earn rewards. The client tracks whether play has started.
 
 **player account** - A player's saved profile and progress, including their display name, role, ban status, credits, unlocked paints, docking history, and owned ships. Fitted modules and cargo contents belong to each ship.
 

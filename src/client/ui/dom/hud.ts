@@ -19,7 +19,9 @@ import * as Vec from '../../utilities/vector';
 import { reconcileRows } from '../../utilities/reconcile-rows';
 import { colors } from '../../../specs/colors';
 import { jumpGateSpec } from '../../../specs/jump-gate';
+import { autogunAmmo } from '../../../specs/items/autogun-ammo';
 import { renderTargetPreview } from '../target-preview';
+import { showNotification } from './notifications';
 
 const hudInterval = 1000 / 30;
 
@@ -322,6 +324,35 @@ export const createHud = ({
   let nextInstruments = -Infinity;
   let instrumentShipId: number | undefined;
 
+  let ammoToast:
+    | { type: 'alert' | 'warning'; text: Text; dismiss: () => void }
+    | undefined;
+
+  const updateAmmoToast = (rounds?: number) => {
+    if (rounds === undefined || rounds > 50) {
+      ammoToast?.dismiss();
+      ammoToast = undefined;
+      return;
+    }
+
+    const type = rounds === 0 ? 'alert' : 'warning';
+    const message = rounds === 0 ? 'No ammo remaining' : `Low ammo [${rounds}]`;
+
+    if (ammoToast?.type === type) {
+      if (ammoToast.text.data !== message) ammoToast.text.data = message;
+      return;
+    }
+
+    ammoToast?.dismiss();
+    const content = document.createTextNode(message);
+
+    ammoToast = {
+      type,
+      text: content,
+      dismiss: showNotification({ message: content, type }),
+    };
+  };
+
   const setShown = (shown: boolean) => {
     if (shown === isShown) return;
     isShown = shown;
@@ -329,6 +360,7 @@ export const createHud = ({
     if (!shown) {
       nextInstruments = -Infinity;
       nextMapDraw = -Infinity;
+      updateAmmoToast();
     }
 
     panels.forEach((panel) => {
@@ -345,10 +377,12 @@ export const createHud = ({
       clearTimeout(mapCollapse);
       mapResize.disconnect();
       mapOptions = undefined;
+      updateAmmoToast();
       panels.forEach((panel) => element.removeChild(panel));
     },
     update({
       ship,
+      isPlayerShip = true,
       credits,
       displayName: nextDisplayName,
       sectorName: nextSectorName,
@@ -363,6 +397,7 @@ export const createHud = ({
       shown,
     }: {
       ship: Ship;
+      isPlayerShip?: boolean;
       credits: number;
       displayName: string;
       sectorName: string;
@@ -445,6 +480,7 @@ export const createHud = ({
         sectorChanged ||
         instrumentShipId !== ship.id
       ) {
+        if (instrumentShipId !== ship.id) updateAmmoToast();
         nextInstruments =
           !sectorChanged &&
           instrumentShipId === ship.id &&
@@ -544,8 +580,19 @@ export const createHud = ({
 
         hidden(modulesPanel, !rows.length);
 
-        rows.forEach(({ Type, element: row }) => {
+        let projectileRounds: number | undefined;
+
+        rows.forEach(({ Type, element: row }, index) => {
           const active = ship.moduleActive({ module: Type });
+
+          if (
+            active &&
+            isPlayerShip &&
+            !ship.dockedTo &&
+            Type.ammo?.resource === autogunAmmo.resource
+          ) {
+            projectileRounds = modules[index].rounds;
+          }
 
           attribute(
             row,
@@ -553,6 +600,8 @@ export const createHud = ({
             String(active),
           );
         });
+
+        updateAmmoToast(projectileRounds);
 
         const entries = ship.powerEntries.sort(
           (a, b) =>

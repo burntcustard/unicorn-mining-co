@@ -4,11 +4,12 @@ import {
   defaultKeybindings,
   moduleBinding,
 } from '../../src/client/input/keybindings';
-import { player } from '../../src/client/player.ts';
+import { player, readSlate } from '../../src/client/player.ts';
 import { init } from '../../src/client/core.ts';
 import { game } from '../../src/client/game.ts';
-import { ui, updateNotification } from '../../src/client/ui/dom/ui.ts';
-import { hideUi, saveHideUi } from '../../src/client/ui/dom/graphics';
+import { ui } from '../../src/client/ui/dom/ui.ts';
+import { saveHideUi } from '../../src/client/ui/dom/graphics';
+import { showNotification } from '../../src/client/ui/dom/notifications';
 import { syncDockedUi } from '../../src/client/ui/dom/docked-loader.ts';
 import { setCraftActionDispatcher } from '../../src/client/network/craft-actions.ts';
 import {
@@ -39,7 +40,7 @@ import {
   moduleMaximumHealth,
   type Module,
 } from '../../src/client/objects/modules/module.ts';
-import { paintColors } from '../../src/specs/colors.ts';
+import { colors, paintColors } from '../../src/specs/colors.ts';
 import { type ShipPreview } from '../../src/client/ui/dom/identity.ts';
 import {
   addEntity,
@@ -1751,48 +1752,32 @@ export const fuelState = () => [
   player.ship.refuelCost,
 ];
 
-export const notification = (message: string) => updateNotification(message);
+export { saveHideUi };
 
-export const checkNotifications = () => {
-  const note = ui.element.querySelector<HTMLElement>('.ui-notification')!;
-  const previousMessage = note.hidden ? '' : note.textContent!;
-  const previousHideUi = hideUi;
-  const previousHudHidden = ui.hudElement.hidden;
-  const checks: Record<string, boolean> = {};
+export const showNotificationSamples = () => {
+  showNotification({ message: 'Warning', type: 'warning' });
+  showNotification({ message: 'Alert', type: 'alert' });
+
+  return showNotification({
+    message: 'AWAY TOO LONG - RELOAD TO PLAY',
+    type: 'alert',
+    placement: 'center',
+  });
+};
+
+export const collectMessageNotification = () => {
+  const paints = player.unlockedPaints.slice();
+
+  player.unlockedPaints.splice(
+    0,
+    paints.length,
+    ...paints.filter((paint) => paint !== colors.cyan),
+  );
 
   try {
-    ui.hudElement.hidden = true;
-    saveHideUi(false);
-    updateNotification('DIAMOND SOLD - CYAN UNLOCKED');
-    checks['visible while the docked screen hides the in-game HUD'] =
-      Boolean(ui.current?.element.getClientRects().length) &&
-      note.parentElement === ui.element &&
-      note.getClientRects().length > 0 &&
-      getComputedStyle(note).opacity === '1' &&
-      note.textContent === 'DIAMOND SOLD - CYAN UNLOCKED';
-    saveHideUi(true);
-    checks[
-      'Hide UI makes the notification transparent without removing its text'
-    ] =
-      getComputedStyle(note).opacity === '0' &&
-      !note.hidden &&
-      note.textContent === 'DIAMOND SOLD - CYAN UNLOCKED' &&
-      getComputedStyle(ui.current!.element).opacity === '1';
-    saveHideUi(false);
-    checks[
-      'turning Hide UI off restores the active notification while docked'
-    ] =
-      ui.hudElement.hidden &&
-      note.getClientRects().length > 0 &&
-      getComputedStyle(note).opacity === '1';
-    updateNotification('');
-    checks['expiration still hides the notification'] =
-      note.hidden && note.getClientRects().length === 0;
-    return checks;
+    readSlate({ message: 'X 1,200 - Y 400', unlock: 'CYAN' });
   } finally {
-    ui.hudElement.hidden = previousHudHidden;
-    saveHideUi(previousHideUi);
-    updateNotification(previousMessage);
+    player.unlockedPaints.splice(0, player.unlockedPaints.length, ...paints);
   }
 };
 

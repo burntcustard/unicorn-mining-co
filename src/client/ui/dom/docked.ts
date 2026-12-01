@@ -18,6 +18,7 @@ import {
   query,
   ui,
 } from './ui';
+import { showNotification } from './notifications';
 import { player, paintUnlocked, unlockPaint } from '../../player';
 import { paintColors } from '../../../specs/colors';
 import { type Craft } from '../../objects/craft';
@@ -82,6 +83,9 @@ const tabContent = new Map([
 const buyLabel = (price = 0, label = 'Buy') =>
   player.credits < price ? `${label} (insufficient funds)` : label;
 
+const notifySuccess = (message: string) =>
+  showNotification({ message, type: 'success' });
+
 const createDocked = () => {
   const screen = createScreen(html);
   const root = screen.element;
@@ -106,6 +110,7 @@ const createDocked = () => {
   let hangarPaint = false;
   let dialogShipId = 0;
   let purchaseShipIds: number[] | undefined;
+  let hangarConfirmation: (() => string | undefined) | undefined;
   const saleDialog = query<HTMLDialogElement>(root, '[data-ship-sale-dialog]');
   const renameDialog = query<HTMLDialogElement>(
     root,
@@ -534,6 +539,16 @@ const createDocked = () => {
       : undefined;
 
     if (purchased || hangarState.error) purchaseShipIds = undefined;
+
+    if (purchased) notifySuccess(`BOUGHT ${purchased.name}`);
+
+    if (hangarState.error) hangarConfirmation = undefined;
+    const confirmation = hangarConfirmation?.();
+
+    if (confirmation) {
+      hangarConfirmation = undefined;
+      notifySuccess(confirmation);
+    }
 
     if (purchased && selection.tab === 'hangar') {
       selection.key = selection.inspected = `owned:${purchased.id}`;
@@ -1387,15 +1402,17 @@ const createDocked = () => {
       ship.mounts.reduce((sum, mount) => sum + ship.repairCost(mount), 0);
 
     if (player.credits < total) return;
-    applyCraftAction(ship, { action: 'repair' });
+    const options = { repairAll: true };
+
+    applyCraftAction(ship, { action: 'repair' }, options);
 
     ship.mounts.forEach((mount, index) => {
       if (mount.module) {
-        applyCraftAction(ship, {
-          action: 'repair',
-          mount: index,
-          moduleId: mount.module.id,
-        });
+        applyCraftAction(
+          ship,
+          { action: 'repair', mount: index, moduleId: mount.module.id },
+          options,
+        );
       }
     });
   };
@@ -1725,6 +1742,15 @@ const createDocked = () => {
       }
 
       if (element.hasAttribute('data-confirm-ship-sale')) {
+        const sold = player.ships.find((owned) => owned.id === dialogShipId);
+
+        if (sold && !hangarState.busy) {
+          hangarConfirmation = () =>
+            player.ships.some((owned) => owned.id === sold.id)
+              ? undefined
+              : `SOLD ${sold.name}`;
+        }
+
         applyHangarAction('SELL', dialogShipId);
         saleDialog.close();
         update();
@@ -1765,11 +1791,18 @@ const createDocked = () => {
         const command = element.getAttribute('data-hangar-command');
 
         if (element.hasAttribute('data-paint') && owned) {
-          applyHangarAction(
-            'PAINT',
-            owned.id,
-            element.getAttribute('data-paint'),
-          );
+          const paint = element.getAttribute('data-paint');
+          const shades = paintColors[Number(paint)];
+
+          if (!hangarState.busy && owned.shades !== shades) {
+            hangarConfirmation = () =>
+              player.ships.find((ship) => ship.id === owned.id)?.shades ===
+              shades
+                ? 'PAINT APPLIED'
+                : undefined;
+          }
+
+          applyHangarAction('PAINT', owned.id, paint);
         } else if (command === 'BUY' || command === 'SPECIAL') {
           purchaseShipIds = player.ships.map((ship) => ship.id);
           applyHangarAction(command, 0, selection.key.slice('offer:'.length));
@@ -1847,7 +1880,9 @@ const createDocked = () => {
               : undefined);
 
         if (element.hasAttribute('data-paint')) {
-          applyCraftAction(ship, {
+          const changed = element.getAttribute('aria-pressed') !== 'true';
+
+          const painted = applyCraftAction(ship, {
             action: 'paint',
             paint: Number(element.getAttribute('data-paint')),
             ...(selection.key !== 'paint' && {
@@ -1855,6 +1890,8 @@ const createDocked = () => {
               ...(mount?.module && { mount: index }),
             }),
           });
+
+          if (painted && changed) notifySuccess('PAINT APPLIED');
         }
 
         if (command === 'FIX') {
@@ -1893,6 +1930,8 @@ const createDocked = () => {
                 })
               : undefined;
 
+          if (applied) notifySuccess(`BOUGHT ${item.name}`);
+
           if (applied?.action === 'buyStock') {
             inDetails = false;
             selection.key = '';
@@ -1919,11 +1958,14 @@ const createDocked = () => {
               object instanceof Item && object.resource === item.ammo?.resource,
           );
 
-          if (stock) {
+          if (
+            stock &&
             applyCraftAction(ship, {
               action: 'buyStock',
               objectIds: [stock.id],
-            });
+            })
+          ) {
+            notifySuccess(`BOUGHT ${stock.name}`);
           }
         }
 
@@ -1960,7 +2002,12 @@ const createDocked = () => {
             objectIds: object ? [object.id] : [],
           });
 
-          if (sold && item.resource === 0) unlockPaint('CYAN', 'DIAMOND SOLD');
+          if (
+            sold &&
+            !(item.resource === 0 && unlockPaint('CYAN', 'DIAMOND SOLD'))
+          ) {
+            notifySuccess(`SOLD ${item.name}`);
+          }
 
           if (sold && selection.tab === 'outfitting') {
             selection.candidate = '';

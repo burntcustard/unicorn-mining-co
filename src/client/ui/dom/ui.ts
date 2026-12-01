@@ -1,5 +1,10 @@
 import './ui.css';
+import './notifications.css';
 import { backdropBlur, hideUi } from './graphics';
+import {
+  mountNotifications,
+  setNotificationStackHidden,
+} from './notifications';
 import {
   playHoverSound,
   playNavigationSound,
@@ -140,18 +145,11 @@ root.append(hudElement);
 
 if (!root.isConnected) document.body.append(root);
 
-const notification =
-  root.querySelector<HTMLElement>('.ui-notification') ||
-  document.createElement('div');
-
-notification.className =
-  'ui-notification ui-surface ui-card text-center uppercase';
-notification.setAttribute('role', 'status');
-notification.hidden = true;
-root.append(notification);
+mountNotifications(root);
 
 const updateGraphics = () => {
-  hudElement.style.opacity = notification.style.opacity = hideUi ? '0' : '';
+  hudElement.style.opacity = hideUi ? '0' : '';
+  setNotificationStackHidden(hideUi);
   root.style.setProperty(
     '--ui-backdrop-filter',
     backdropBlur ? 'blur(4px)' : 'none',
@@ -160,11 +158,6 @@ const updateGraphics = () => {
 
 updateGraphics();
 window.addEventListener('ui-graphics', updateGraphics);
-
-export const updateNotification = (message: string) => {
-  if (notification.textContent !== message) notification.textContent = message;
-  notification.hidden = !message;
-};
 
 export const ui = (() => {
   const element = root;

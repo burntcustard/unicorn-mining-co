@@ -51,6 +51,8 @@ const fields = [
   'radiusEven',
 ] as const;
 
+const fuelIndex = fields.indexOf('fuel');
+
 const valuesOf = (target: any, keys: readonly string[]) => {
   const values: Record<string, any> = {};
 
@@ -103,6 +105,10 @@ export class EntityState {
   readonly spin: number;
   private readonly values: any[];
   readonly velocity: Vec.Value;
+
+  get fuel(): number | undefined {
+    return this.values[fuelIndex];
+  }
 
   constructor(entity: GameObject) {
     this.entity = entity;

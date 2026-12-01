@@ -45,7 +45,10 @@ import { cloneEntity } from '../simulation/world-state';
 import { RemoteMotion } from '../prediction/remote-motion';
 import { maxPredictionTicks } from '../../specs/prediction';
 import { simulationStep } from '../../specs/simulation';
-import { setCraftActionDispatcher } from './craft-actions';
+import {
+  type CraftActionOptions,
+  setCraftActionDispatcher,
+} from './craft-actions';
 import { type CraftAction } from '../protocol/network';
 import { shadesOf } from '../../specs/colors';
 import { hangarState, setHangarActionDispatcher } from './hangar-actions';
@@ -53,12 +56,54 @@ import { type HangarAction } from '../protocol/network';
 import { shipSpecsById } from '../../specs/ships';
 import { MovementChannel } from './movement-channel';
 import { playerIdStorageKey } from '../ui/dom/identity';
+import { showNotification } from '../ui/dom/notifications';
 
 const asteroidRecords = new WeakMap<Asteroid, ReplicatedEntity>();
 const stationRecords = new WeakMap<Station, ReplicatedEntity>();
 const stationPoseTicks = new WeakMap<ReplicatedEntity, number>();
 const stockItems = new WeakMap<StationStockEntry, GameObject>();
 const connectionStatusDelay = 1000;
+
+type ShipServiceState = Pick<
+  ReplicatedEntity,
+  'fuel' | 'hullHealth' | 'modules'
+>;
+
+const notifyShipService = ({
+  ship,
+  previous,
+  current,
+  partRepairs = [],
+  repairAll,
+}: {
+  ship: Ship;
+  previous: ShipServiceState;
+  current: ShipServiceState;
+  partRepairs?: CraftAction[];
+  repairAll?: boolean;
+}) => {
+  if (
+    current.fuel !== undefined &&
+    ship.refueled({ previousFuel: previous.fuel, fuel: current.fuel })
+  ) {
+    showNotification({ message: 'Ship refueled', type: 'success' });
+  }
+
+  let partRepaired = false;
+
+  for (const action of partRepairs) {
+    const part = ship.repairedPart({ action, previous, current });
+
+    if (part) {
+      partRepaired = true;
+      showNotification({ message: `${part} repaired`, type: 'success' });
+    }
+  }
+
+  if ((!partRepaired || repairAll) && ship.repaired({ previous, current })) {
+    showNotification({ message: 'Ship repaired', type: 'success' });
+  }
+};
 
 const makeEntity = ({
   entity,
@@ -323,7 +368,11 @@ export class NetworkClient {
   private acknowledgedDockSequence = 0;
   private dockSequence = 0;
   private dockIds = new Map<number, number>();
-  private pendingDockActions: { sequence: number; action: CraftAction }[] = [];
+  private pendingDockActions: {
+    sequence: number;
+    action: CraftAction;
+    repairAll?: boolean;
+  }[] = [];
   private hangarListPending = false;
   connected = false;
   private entityRecords = new Map<number, ReplicatedEntity>();
@@ -671,11 +720,20 @@ export class NetworkClient {
       }
 
       if (code === 4002) {
-        this.showConnectionStatus(
-          this.playing
-            ? 'AWAY TOO LONG - RELOAD TO PLAY'
-            : 'AWAY TOO LONG - PRESS PLAY TO RECONNECT',
-        );
+        if (this.playing) {
+          this.showConnectionStatus();
+
+          showNotification({
+            message: 'AWAY TOO LONG - RELOAD TO PLAY',
+            type: 'alert',
+            placement: 'center',
+            countdown: false,
+            dismissible: false,
+          });
+        } else {
+          this.showConnectionStatus('AWAY TOO LONG - PRESS PLAY TO RECONNECT');
+        }
+
         return;
       }
 
@@ -836,10 +894,34 @@ export class NetworkClient {
         throw new Error('Unknown hangar ship');
       }
 
+      const previousShips = this.ownedShips;
+
       this.ownedShips = message.ships.map((entity) => {
         const ship = makeEntity({ entity, world: this.world });
 
         if (!(ship instanceof Ship)) throw new Error('Invalid hangar ship');
+
+        // Active ship service is reported by world snapshots.
+        if (
+          this.connected &&
+          entity.id !== message.shipId &&
+          !this.world.entities.has(entity.id)
+        ) {
+          const previous = previousShips?.find(({ id }) => id === entity.id);
+
+          if (previous) {
+            notifyShipService({
+              ship,
+              previous: {
+                fuel: previous.fuel,
+                hullHealth: previous.hullHealth,
+                modules: previous.moduleStates,
+              },
+              current: entity,
+            });
+          }
+        }
+
         return ship;
       });
 
@@ -985,14 +1067,17 @@ export class NetworkClient {
       return;
     }
 
+    const previousDockSequence =
+      this.pendingSnapshot?.acknowledgedDockSequence ??
+      this.acknowledgedDockSequence;
+    const { acknowledgedDockSequence } = message;
+
     if (
       (message.type === 'snapshot' &&
         message.serverTick <
           (this.pendingSnapshot?.serverTick ?? this.serverTick)) ||
-      (message.acknowledgedDockSequence !== undefined &&
-        message.acknowledgedDockSequence <
-          (this.pendingSnapshot?.acknowledgedDockSequence ??
-            this.acknowledgedDockSequence))
+      (acknowledgedDockSequence !== undefined &&
+        acknowledgedDockSequence < previousDockSequence)
     ) {
       return;
     }
@@ -1005,6 +1090,18 @@ export class NetworkClient {
     );
 
     message.dockIds?.forEach(([from, to]) => this.dockIds.set(from, to));
+
+    const acknowledgedActions =
+      acknowledgedDockSequence !== undefined &&
+      acknowledgedDockSequence > previousDockSequence
+        ? this.pendingDockActions.filter(
+            ({ sequence }) =>
+              sequence > previousDockSequence &&
+              sequence <= acknowledgedDockSequence,
+          )
+        : undefined;
+    const ownShip = this.authoritativeEntities.get(this.shipId!);
+    const previousOwnShip = this.entityRecords.get(this.shipId!);
 
     if (message.type === 'load') {
       this.entityRecords.clear();
@@ -1025,6 +1122,31 @@ export class NetworkClient {
       });
 
       this.entityRecords.set(record.id, full);
+
+      // Check each confirmed update before snapshots are coalesced for prediction.
+      if (
+        this.connected &&
+        full.id === this.shipId &&
+        full.kind === 'ship' &&
+        ownShip instanceof Ship &&
+        previousOwnShip
+      ) {
+        notifyShipService({
+          ship: ownShip,
+          previous: previousOwnShip,
+          current: full,
+          partRepairs: acknowledgedActions
+            ?.filter(
+              ({ action, repairAll }) =>
+                !repairAll &&
+                (action.action === 'repairHull' ||
+                  (action.action === 'repair' &&
+                    action.moduleId !== undefined)),
+            )
+            .map(({ action }) => this.resolveDockAction(action)),
+          repairAll: acknowledgedActions?.some(({ repairAll }) => repairAll),
+        });
+      }
 
       if (full.kind === 'station') {
         stationPoseTicks.set(full, message.serverTick);
@@ -1177,11 +1299,11 @@ export class NetworkClient {
     this.socket.send(encodeClientMessage(message));
   }
 
-  sendCraftAction(action: CraftAction) {
+  sendCraftAction(action: CraftAction, { repairAll }: CraftActionOptions = {}) {
     if (!this.connected) return;
     const sequence = ++this.dockSequence;
 
-    this.pendingDockActions.push({ sequence, action });
+    this.pendingDockActions.push({ sequence, action, repairAll });
     this.send({ ...this.resolveDockAction(action), sequence, type: 'dock' });
   }
 
@@ -1206,7 +1328,11 @@ export class NetworkClient {
         : action;
   }
 
-  applyCraftAction(ship: Ship, action: Parameters<Ship['applyDockAction']>[0]) {
+  applyCraftAction(
+    ship: Ship,
+    action: Parameters<Ship['applyDockAction']>[0],
+    options?: CraftActionOptions,
+  ) {
     if (!this.connected || this.socket.readyState !== WebSocket.OPEN) return;
 
     if (action.action === 'buyAmmo') {
@@ -1226,7 +1352,7 @@ export class NetworkClient {
     if (applied) {
       if (applied.action === 'buy') this.dockIds.delete(applied.moduleId);
       this.prediction.invalidateFrame();
-      this.sendCraftAction(applied);
+      this.sendCraftAction(applied, options);
     }
 
     return applied;
@@ -1436,6 +1562,6 @@ export const network = new NetworkClient({
 });
 
 setHangarActionDispatcher((action) => network.sendHangarAction(action));
-setCraftActionDispatcher((ship, action) =>
-  network.applyCraftAction(ship, action),
+setCraftActionDispatcher((ship, action, options) =>
+  network.applyCraftAction(ship, action, options),
 );

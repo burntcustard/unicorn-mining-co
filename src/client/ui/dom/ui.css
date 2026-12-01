@@ -80,8 +80,8 @@
       background-color: transparent;
       backdrop-filter: blur(0);
       transition:
-        background-color 0.2s ease,
-        backdrop-filter 0.2s ease;
+        background-color 150ms ease,
+        backdrop-filter 150ms ease;
     }
 
     &:has(> .ui-backdrop:not([hidden]))::before {
@@ -106,15 +106,6 @@
     position: absolute;
     inset: 0;
     pointer-events: auto;
-  }
-
-  .ui-notification {
-    position: fixed;
-    inset: auto 40px 40px;
-    z-index: 20;
-    width: fit-content;
-    margin-inline: auto;
-    pointer-events: none;
   }
 
   .ui-screen {
@@ -230,7 +221,7 @@
       inset: 0;
       z-index: -1;
       opacity: 0;
-      transition: opacity 0.2s ease;
+      transition: opacity 150ms ease;
     }
 
     &:is(
@@ -430,7 +421,7 @@
     margin-bottom: -2px;
     padding-block: 10px;
     padding-inline: 8px;
-    transition: border-bottom-color 0.2s ease;
+    transition: border-bottom-color 150ms ease;
 
     &:is(
       :hover:not(:where(.dock-keyboard *)),

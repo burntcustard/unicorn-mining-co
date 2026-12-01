@@ -10,10 +10,12 @@ import { addEffect } from './effect';
  */
 export const presentEvents = ({
   events,
+  onItemCollected,
   onMessage,
   playerNumber,
 }: {
   events: SimulationEvent[];
+  onItemCollected?: (item: { itemId: number; resource: number }) => void;
   onMessage?: (note: { message: string; unlock?: string }) => void;
   playerNumber?: number;
   shipId?: number;
@@ -40,6 +42,8 @@ export const presentEvents = ({
       });
     } else if (event.type === 'itemCollected') {
       if (event.by !== playerNumber) return;
+
+      onItemCollected?.(event);
 
       if (event.message) {
         onMessage?.({ message: event.message, unlock: event.unlock });
