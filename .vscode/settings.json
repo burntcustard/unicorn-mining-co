@@ -1,0 +1,5 @@
+{
+  "files.watcherExclude": {
+    "**/benchmarking/_local/**": true
+  }
+}
