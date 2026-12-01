@@ -167,10 +167,13 @@ export async function generateFont() {
     const xMin = points.length ? Math.min(...xs) : 0;
     const punctuation = character === '.' || character === ',';
     const ligature = Array.from(character).length > 1;
+    const unicode = character && !ligature ? [character.codePointAt(0)!] : [];
+
+    if (character === ' ') unicode.push(0xa0); // Non-breaking space.
 
     return {
       name: character || '.notdef',
-      unicode: character && !ligature ? [character.codePointAt(0)!] : [],
+      unicode,
       // Moving stored coordinates to x=0 makes their deltas smaller. The
       // original left bearing restores the exact placement during rendering.
       contours: contours.map((contour) =>

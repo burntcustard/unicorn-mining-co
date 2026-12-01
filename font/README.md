@@ -24,8 +24,9 @@ advance 26 units, matching two regular characters. The original text remains
 available for copying and accessibility; disabling ligatures shows the separate
 characters instead.
 
-The thin space (`U+2009`, `&#8201;` in HTML) advances 6.5 units, exactly half
-the width of the regular space, and has no visible outline.
+The non-breaking space (`U+00A0`, `&nbsp;` in HTML) shares the regular space
+glyph and its 13-unit advance. The thin space (`U+2009`, `&#8201;` in HTML)
+advances 6.5 units and has no visible outline.
 
 - Preview: `npm run tool:font-viewer`, then open the URL Vite prints
   (starting at port 3100). Saving glyphs updates the preview automatically.

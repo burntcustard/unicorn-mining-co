@@ -30,8 +30,8 @@ for (const character of 'abcdefghijklmnopqrstuvwxyz') {
 
 assert.deepEqual(
   Object.keys(font.cmap).map(Number),
-  [32, 0x2009, ...characters].toSorted((a, b) => a - b),
-  'the font maps authored characters and space, excluding placeholders',
+  [32, 0xa0, 0x2009, ...characters].toSorted((a, b) => a - b),
+  'the font maps authored characters and spaces, excluding placeholders',
 );
 
 const space = font.glyf[font.cmap[32]];
@@ -40,6 +40,12 @@ const filledStar = font.glyf[font.cmap['★'.codePointAt(0)!]];
 const outlinedStar = font.glyf[font.cmap['☆'.codePointAt(0)!]];
 const infinity = font.glyf[font.cmap['∞'.codePointAt(0)!]];
 const shift = font.glyf[font.cmap['⇧'.codePointAt(0)!]];
+
+assert.equal(
+  font.cmap[0xa0],
+  font.cmap[32],
+  'regular and non-breaking spaces share one glyph and advance',
+);
 
 assert.equal(infinity.contours.length, 3, 'infinity has two enclosed loops');
 assert.equal(shift.contours.length, 2, 'the Shift arrow has a hollow center');
