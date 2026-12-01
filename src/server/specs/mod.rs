@@ -19,7 +19,7 @@ pub use craft::{
     Booster, CargoGeometry, CargoStock, DrillTip, HullSegment, InitialModule, ModelPart, Module,
     MountPoint, Projectile, ProjectileExplosion, Ship, ShipOffer, Station,
 };
-pub use npc::{Collector, CollectorDialog, Marauder, NpcMovement, Pirate, PirateDialog};
+pub use npc::{Collector, CollectorDialog, Marauder, Miner, NpcMovement, Pirate, PirateDialog};
 pub use objects::{Item, JumpGate, JumpGateDialog, NavBeacon, Portal, Wormhole};
 pub use protocol::{BinaryFields, Protocol};
 pub use simulation::{
@@ -47,6 +47,7 @@ const CATALOG_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/catalog.json"
 #[serde(rename_all = "camelCase")]
 pub struct Catalog {
     pub marauder_spec: Marauder,
+    pub miner_spec: Miner,
     pub npc_movement: NpcMovement,
     pub pirate_spec: Pirate,
     pub collector_spec: Collector,

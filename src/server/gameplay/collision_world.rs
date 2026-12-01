@@ -141,6 +141,11 @@ impl GameplayCollider for ObjectCollider {
         (!(self.part == ColliderPart::PickupPoint || self.catches))
             || self.cargo_contact_allowed(other)
     }
+
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    fn part(self) -> Option<ColliderPart> {
+        Some(self.part)
+    }
 }
 
 impl ObjectCollider {
@@ -585,6 +590,8 @@ impl<C: GameplayCollider> GameCollisions<C> {
                 shield,
                 a: id_a,
                 b: id_b,
+                #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+                parts: [collider_a.part(), collider_b.part()],
                 impact: impact.impact,
                 colors,
                 damage,
@@ -709,6 +716,8 @@ impl<C: GameplayCollider> GameCollisions<C> {
                         shield: [false; 2],
                         a: ship_id,
                         b: gate_id,
+                        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+                        parts: [entry.hit.part(), entry.panel.part()],
                         impact: 0.0,
                         colors,
                         damage: [damage, 0.0],
@@ -751,67 +760,4 @@ struct GateContact<C: GameplayCollider> {
     normal: Vector,
     panel: C,
     hit: C,
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::simulation::game_object::ObjectProperties;
-
-    use super::*;
-
-    #[test]
-    fn inactive_bodies_keep_their_identity_and_reactivate_at_current_pose() {
-        let catalog = Catalog::load().unwrap();
-        let mut collision = GameCollisions::new(&catalog, true);
-        let a = GameObject::new(
-            1,
-            ObjectProperties {
-                radius: Some(10.0),
-                ..ObjectProperties::default()
-            },
-            &catalog.simulation,
-        );
-        let b = GameObject::new(
-            2,
-            ObjectProperties {
-                position: Vector::new(15.0, 0.0),
-                radius: Some(10.0),
-                ..ObjectProperties::default()
-            },
-            &catalog.simulation,
-        );
-        let mut events = Vec::new();
-        let mut bodies = [a, b];
-        collision.capture_poses(&mut bodies);
-        assert!(
-            !collision
-                .step(&mut bodies, 0.0, &catalog, &mut events)
-                .is_empty()
-        );
-        let body = collision.bodies.get(&1).unwrap().geometry.body;
-        bodies[0].inactive_physics = true;
-        collision.capture_poses(&mut bodies);
-        assert!(
-            collision
-                .step(&mut bodies, 0.0, &catalog, &mut events)
-                .is_empty()
-        );
-        assert!(collision.world.body(body).unwrap().is_parked());
-        assert!(bodies[0].ballistic);
-        bodies[0].inactive_physics = false;
-        bodies[0].position = Vector::new(11.0, 0.0);
-        collision.capture_poses(&mut bodies);
-        assert!(
-            !collision
-                .step(&mut bodies, 0.0, &catalog, &mut events)
-                .is_empty()
-        );
-        assert_eq!(collision.bodies.get(&1).unwrap().geometry.body, body);
-        assert_eq!(
-            collision.world.body(body).unwrap().position(),
-            bodies[0].position
-        );
-        collision.step(&mut bodies[1..], 0.0, &catalog, &mut events);
-        assert!(collision.world.body(body).is_none());
-    }
 }

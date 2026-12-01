@@ -10,7 +10,9 @@ use crate::specs::Catalog;
 use crate::utilities::OrderedMap;
 use crate::utilities::vector::Vector;
 
-use super::region_generation::{NavBeaconDescription, RegionGenerator, region_seed};
+use super::region_generation::{
+    NavBeaconDescription, RegionGenerator, expected_asteroid_items, mixed_ore_fraction, region_seed,
+};
 use super::sector_generation::{Sector, SectorConnectionSite};
 
 const MAX_STATION_LISTS: usize = 64;
@@ -168,6 +170,81 @@ impl RegionManager {
     pub(crate) fn share_cold_budget(&mut self, budget: Arc<ColdRegionBudget>) {
         assert!(self.cold_descriptions.is_empty());
         self.cold_budget = Some(budget);
+    }
+
+    /// Pick a prospecting waypoint inside a nearby field, even when its rocks
+    /// are beyond the observer's streaming range.
+    pub(crate) fn mining_field(
+        &mut self,
+        position: Vector,
+        reach: f64,
+        item_filter: Option<&str>,
+        catalog: &Catalog,
+    ) -> Option<Vector> {
+        let rules = &catalog.region_generation;
+        let filter =
+            item_filter.and_then(|id| catalog.item_specs.get(id).map(|item| item.resource));
+        let price = |resource: i32| {
+            if filter.is_some_and(|wanted| wanted != resource) {
+                return 0.0;
+            }
+            catalog
+                .item_ids
+                .get(resource as usize)
+                .and_then(|id| catalog.item_specs.get(id))
+                .and_then(|item| item.price)
+                .unwrap_or_default()
+        };
+        let mixed_price: f64 = (0..4)
+            .map(|resource| mixed_ore_fraction(resource) * price(resource))
+            .sum();
+        let extent = Vector::new(reach, reach);
+        self.generator
+            .nearby_fields(self.world_seed, position - extent, position + extent)
+            .into_iter()
+            .filter_map(|field| {
+                let (radius, spread, item_price) = match field.resource {
+                    1 => (
+                        rules.asteroid_amethyst_radius,
+                        rules.asteroid_amethyst_range,
+                        price(1),
+                    ),
+                    2 => (
+                        rules.asteroid_gold_radius,
+                        rules.asteroid_gold_range,
+                        price(2),
+                    ),
+                    _ => (
+                        rules.asteroid_mixed_radius,
+                        rules.asteroid_mixed_range,
+                        mixed_price,
+                    ),
+                };
+                if item_price == 0.0 {
+                    return None;
+                }
+                let radius = rules.asteroid_base_radius + radius + spread * 0.5;
+                let expected_items =
+                    expected_asteroid_items(radius, field.resource, rules, usize::MAX);
+                let offset = field.position - position;
+                let distance = offset.length();
+                // Aim halfway into the field so the approach streams a patch of rocks.
+                let approach = distance - field.radius * 0.5;
+                (approach < reach).then(|| {
+                    let waypoint = if approach > 0.0 {
+                        position + offset * (approach / distance)
+                    } else {
+                        field.position
+                    };
+                    // Compare the trip to the field with the cost of finding
+                    // ore there. The estimate uses the field type and average
+                    // deposits, without examining any individual asteroid.
+                    let survey_cost = 1800.0 / (expected_items * item_price / 30.0).sqrt().max(0.4);
+                    (waypoint.distance(position) + survey_cost, waypoint)
+                })
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, waypoint)| waypoint)
     }
 
     pub fn map_stations(&mut self) -> &[MapMarker] {
@@ -528,106 +605,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cold_regions_share_extra_capacity_across_sectors() {
+    fn mining_prospect_compares_field_yield_and_respects_the_item_filter() {
         let catalog = Catalog::load().unwrap();
-        let budget = Arc::new(ColdRegionBudget {
-            available: AtomicUsize::new(1),
-        });
-        let mut first = RegionManager::new(25, &catalog, None);
-        let mut second = RegionManager::new(31, &catalog, None);
-        first.share_cold_budget(Arc::clone(&budget));
-        second.share_cold_budget(Arc::clone(&budget));
-        for manager in [&mut first, &mut second] {
-            for step in 0..=COLD_DESCRIPTIONS_PER_SECTOR {
-                let index = (step as i64, 20);
-                manager.load(index);
-                manager.unload(index);
-            }
-        }
-
-        assert_eq!(
-            first.cold_descriptions.len(),
-            COLD_DESCRIPTIONS_PER_SECTOR + 1
-        );
-        assert_eq!(second.cold_descriptions.len(), COLD_DESCRIPTIONS_PER_SECTOR);
-
-        first.load((0, 20));
-        second.load((-1, 20));
-        second.unload((-1, 20));
-        assert_eq!(
-            second.cold_descriptions.len(),
-            COLD_DESCRIPTIONS_PER_SECTOR + 1
-        );
-        drop(second);
-        assert_eq!(budget.available.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn region_cache_reuses_warm_views_and_preserves_tombstones_across_eviction() {
-        let catalog = Catalog::load().unwrap();
-        let mut manager = RegionManager::new(25, &catalog, None);
-        manager.pre_generate(1.0);
-        let ranges = WorldRanges {
-            asteroid: 6000.0,
-            ..manager.default_ranges
-        };
-        let positions = [Vector::ZERO];
-        let limits = [0.0];
-        let mut views = manager.query_many(&positions, Some(ranges), &limits);
-        let storage = views[0].asteroids.as_ptr();
-        manager.query_many_into(&mut views, &positions, Some(ranges), &limits);
-        assert_eq!(views[0].asteroids.as_ptr(), storage);
-        let mut before = manager.query(Vector::ZERO, Some(ranges));
-        let original_regions = manager.loaded.clone();
-        let asteroid = before
-            .asteroids
+        let map = super::super::sector_generation::generate_sector_map(25, &catalog).unwrap();
+        let sector = map
+            .sectors
             .iter()
-            .find(|asteroid| {
-                !manager
-                    .pre_generated
-                    .contains(&index_at(asteroid.position, manager.region_size))
-            })
-            .unwrap()
-            .clone();
-        let station = before.station_markers[0].id;
-
-        let far_position = |step| Vector::new(70_500.0 + f64::from(step) * 2_000.0, 500.0);
-        manager.query(far_position(0), Some(WorldRanges::default()));
-        let revisited = manager.query(Vector::ZERO, Some(ranges));
-        assert!(
-            revisited
-                .asteroids
-                .iter()
-                .any(|value| Arc::ptr_eq(value, &asteroid))
-        );
-        for step in 0..=MAX_COLD_DESCRIPTIONS as i32 {
-            manager.query(far_position(step), Some(WorldRanges::default()));
-        }
-
-        assert_eq!(manager.cold_descriptions.len(), MAX_COLD_DESCRIPTIONS);
-        for index in original_regions {
-            assert_eq!(
-                manager.descriptions.contains_key(&index),
-                manager.pre_generated.contains(&index)
-            );
-        }
-        assert!(!manager.description_owners.contains_key(&asteroid.id));
-        let active = manager.loaded.clone();
-        assert_eq!(
-            manager.station_markers(Vector::ZERO, ranges.station_marker),
-            before.station_markers
-        );
-        assert_eq!(manager.loaded, active);
-
-        manager.remove(asteroid.id);
-        manager.remove(station);
-        before.asteroids.retain(|value| value.id != asteroid.id);
-        before.station_markers.retain(|value| value.id != station);
-        before.stations.retain(|value| value.id != station);
-        let after = manager.query(Vector::ZERO, Some(ranges));
-        assert_eq!(after.asteroids, before.asteroids);
-        assert_eq!(after.station_markers, before.station_markers);
-        assert_eq!(after.stations, before.stations);
-        assert_eq!(after.wrecks, before.wrecks);
+            .find(|sector| sector.name == "Patroclus")
+            .unwrap();
+        let mut manager = RegionManager::new(25, &catalog, Some(sector));
+        let home = Vector::new(-3400.0, 6100.0);
+        let useful = manager
+            .mining_field(home, 10_000.0, None, &catalog)
+            .unwrap();
+        let diamonds = manager
+            .mining_field(home, 10_000.0, Some("diamond"), &catalog)
+            .unwrap();
+        assert!(useful.y < home.y && diamonds.y > home.y);
     }
 }

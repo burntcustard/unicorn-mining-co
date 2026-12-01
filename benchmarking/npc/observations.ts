@@ -4,18 +4,21 @@ import type { ProtocolRuntime } from '../utilities/protocol-runtime.ts';
  * Only the compiler fixture can confirm a trip's docking. A missing replicated
  * ship, ordinary dialogue, or another player's chat is not a completion signal.
  */
-export function npcDocked(
+export function npcTripEvent(
   message: ReturnType<ProtocolRuntime['decodeServerControl']>,
 ) {
   if (message.type !== 'chat' || message.sender !== 'NPC benchmark') return;
-  const match = /^\/npc-benchmark-docked (\d+) (\d+)$/.exec(message.text);
+  const match = /^\/npc-benchmark-(launched|docked) (\d+) (\d+)$/.exec(
+    message.text,
+  );
 
   if (!match) return;
-  const id = Number(match[1]);
-  const tick = Number(match[2]);
+  const [, kind, ship, step] = match;
+  const id = Number(ship);
+  const tick = Number(step);
 
   if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(tick)) {
-    return { id, tick };
+    return { kind: kind as 'launched' | 'docked', id, tick };
   }
 }
 
@@ -85,24 +88,19 @@ export function npcObservations() {
       }
     },
     summary() {
-      return Object.fromEntries([
-        ['samples', samples],
-        ['occupied-samples', occupiedSamples],
-        ['maximum-active', maximumActive],
-        [
-          'ships',
-          [...records].map(([id, record]) =>
-            Object.fromEntries([
-              ['ship-id', id],
-              ['samples', record.samples],
-              ['visible-samples', record.visible],
-              ['path-distance', record.path],
-              ['maximum-cargo', record.cargo],
-              ['states', [...record.states]],
-            ]),
-          ),
-        ],
-      ]);
+      return {
+        samples,
+        'occupied-samples': occupiedSamples,
+        'maximum-active': maximumActive,
+        ships: [...records].map(([id, record]) => ({
+          'ship-id': id,
+          samples: record.samples,
+          'visible-samples': record.visible,
+          'path-distance': record.path,
+          'maximum-cargo': record.cargo,
+          states: [...record.states],
+        })),
+      };
     },
   };
 }

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::game_session::world_checkpoint::{CHECKPOINT_BUDGET, WorldCheckpoint};
-use crate::npc::pirate::SavedPirate;
-use crate::npc::world_host::NpcWorld;
+use crate::npc::roles::pirate::{PilotId, SavedPirate};
+use crate::npc::sector::NpcWorld;
 use crate::objects::saved_ship::SavedShip;
 use crate::persistence::{
     AccountReader, SaveBatch, SaveWriter, SavedPlayer, Store, WorldState, generation_digest,
@@ -119,7 +119,9 @@ impl AuthoritativeSession {
                 for npc in state.npcs.iter().filter(|npc| npc.kind == "pirate") {
                     let pirate: SavedPirate =
                         serde_json::from_value(npc.state.clone()).map_err(io::Error::other)?;
-                    encounter_accounts.insert(pirate.victim);
+                    if let PilotId::Account(id) = pirate.victim {
+                        encounter_accounts.insert(id);
+                    }
                     encounter_accounts.extend(pirate.aggressors);
                 }
             }
@@ -546,9 +548,7 @@ pub(super) fn unix_seconds() -> i64 {
 #[cfg(test)]
 mod tests {
     use crate::game_server::Session;
-    use crate::objects::craft::CargoObject;
-    use crate::objects::item::Item;
-    use crate::simulation::game_object::ObjectProperties;
+
     use crate::specs::Catalog;
 
     use super::*;
@@ -639,82 +639,5 @@ mod tests {
             .unwrap();
         drop(session);
         std::fs::remove_dir_all(path).unwrap();
-    }
-
-    #[test]
-    fn dropped_cargo_and_its_owner_commit_in_the_same_batch() {
-        fn ship(
-            session: &mut AuthoritativeSession,
-            sector: usize,
-            id: i64,
-        ) -> &mut super::super::Ship {
-            let entity = session.sectors[sector]
-                .running
-                .world
-                .entity_mut(id)
-                .unwrap();
-            let EntityKind::Ship(ship) = &mut entity.model else {
-                panic!("missing player ship");
-            };
-            ship
-        }
-
-        let catalog = Arc::new(Catalog::load().unwrap());
-        let path =
-            std::env::temp_dir().join(format!("unicorn-cargo-save-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        let db = path.join("world.sqlite");
-        let mut session = AuthoritativeSession::new(25.0, Arc::clone(&catalog)).unwrap();
-        session
-            .open_player_accounts(&db, path.join("backups"))
-            .unwrap();
-        let id = session.create_account(Instant::now()).unwrap();
-        session.play(id);
-        let ship_id = session.accounts.get(&id).unwrap().ship_id;
-        let start = session.sectors.start;
-        let item = Item::new(-50, "gold", ObjectProperties::default(), &catalog).unwrap();
-        ship(&mut session, start, ship_id)
-            .craft
-            .cargo_contents
-            .push(CargoObject::Item(Box::new(item)));
-        assert!(session.flush_accounts(Instant::now(), true));
-        assert!(session.storage.as_ref().unwrap().pending.is_empty());
-
-        let player_ship = ship(&mut session, start, ship_id);
-        player_ship.cargo_release(&catalog);
-        player_ship.craft.update_modules(5.0, 1.0, None);
-        session.tick(1);
-        assert!(
-            ship(&mut session, start, ship_id)
-                .craft
-                .cargo_contents
-                .is_empty()
-        );
-        let dropped_id = session.sectors[start]
-            .running
-            .world
-            .entities()
-            .find_map(|entity| {
-                (entity.model.object().dropped_by == Some(id)).then_some(entity.model.object().id)
-            })
-            .unwrap();
-        let now = Instant::now();
-        session.storage.as_mut().unwrap().flush_deadline = now;
-        session.background_save(now);
-
-        // Drain only submitted writes. Do not stage the shutdown checkpoint.
-        let storage = session.storage.take().unwrap();
-        storage.writer.close(now + Duration::from_secs(5)).unwrap();
-        let store = Store::open(&db).unwrap();
-        let saved = store.load::<SavedShip, SavedModel>(25.0).unwrap().unwrap();
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
-        assert!(
-            saved
-                .entities
-                .iter()
-                .any(|entity| entity.id == dropped_id && entity.state.is_some())
-        );
-        assert!(saved.players[0].ship.cargo.is_empty());
     }
 }

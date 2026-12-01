@@ -1,0 +1,100 @@
+//! Forward simulation events and chat to the appropriate NPCs.
+
+use std::sync::Arc;
+
+use crate::npc::roles::pirate::{PilotId, ShipView};
+use crate::npc::sector::world_access::WorldAccess;
+use crate::npc::sector::{NpcMessage, NpcWorld, SectorNpcs};
+use crate::protocol::SimulationEvent;
+use crate::simulation::world::Entity;
+
+impl SectorNpcs {
+    pub fn after_tick(&mut self, world: NpcWorld<'_>, events: &[SimulationEvent]) {
+        let catalog = Arc::clone(&world.running.world.catalog);
+        let mut access = WorldAccess::new(world, &mut self.access);
+        access.miners = self.miners_enabled.then_some(&mut self.miners);
+        self.pirates.items_collected(events, &catalog, &mut access);
+        for controller in &mut self.collectors {
+            controller.items_collected(events);
+        }
+        self.collector_dispatch.items_collected(events);
+        self.pirates.hits(events, &catalog, &mut access);
+        if let Some(miners) = access.miners.take()
+            && events.iter().any(|event| {
+                matches!(
+                    event,
+                    SimulationEvent::DrillDamage { .. }
+                        | SimulationEvent::AsteroidSplit { .. }
+                        | SimulationEvent::AsteroidDestroyed { .. }
+                        | SimulationEvent::ItemMined { .. }
+                        | SimulationEvent::ItemCollected { .. }
+                )
+            })
+        {
+            let now = access.tick() as f64 * catalog.simulation.simulation_step;
+            for miner in miners {
+                miner.observe_mining_events(now, &access, events);
+            }
+        }
+    }
+
+    pub fn drain_messages(&mut self) -> impl Iterator<Item = NpcMessage> + '_ {
+        self.access.messages.drain(..)
+    }
+
+    /// The world removes destroyed entities before the next controller step.
+    pub fn remember_destroyed_ship(&mut self, entity: &Entity) {
+        let object = entity.model.object();
+        if self.pirates.ship_ids().any(|id| id == object.id) {
+            self.access.destroyed_pirates.insert(
+                object.id,
+                ShipView {
+                    id: object.id,
+                    name: object.name.clone(),
+                    observer_id: object.player_number.unwrap_or_default(),
+                    dead: true,
+                    ..ShipView::default()
+                },
+            );
+        }
+    }
+}
+
+impl WorldAccess<'_, '_> {
+    pub(super) fn queue_cargo_demand(&mut self, id: i64, victim: &PilotId, active: bool) {
+        let victim = match victim {
+            PilotId::Miner(ship) => {
+                let now = self.tick() as f64 * self.live().catalog.simulation.simulation_step;
+                if active && let Some(miner) = self.miner_mut(*ship) {
+                    miner.receive_cargo_demand(id, now);
+                }
+                return;
+            }
+            PilotId::Account(account) => account,
+        };
+        if let Some(sender) = self.ship_name(id).map(str::to_owned)
+            && self
+                .world
+                .players
+                .iter()
+                .any(|player| &player.account == victim && player.connected)
+        {
+            self.state.messages.push(NpcMessage {
+                recipient: Some(victim.to_owned()),
+                sender,
+                role: "hostile",
+                text: String::new(),
+                cargo_demand: Some(if active { id } else { 0 }),
+            });
+        }
+    }
+
+    pub(super) fn warn_of_attack(&mut self, id: i64, victim: &PilotId, lines: &[String]) {
+        self.say(id, "hostile", lines, &[]);
+        if let PilotId::Miner(ship) = victim
+            && let Some(miner) = self.miner_mut(*ship)
+        {
+            miner.receive_attack_warning(id);
+        }
+    }
+}

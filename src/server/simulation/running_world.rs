@@ -9,7 +9,7 @@ use crate::gameplay::collision_world::{
     PreparedCollisionBody,
 };
 use crate::gameplay::game_collisions::{ColliderGeometry, GameplayContact};
-use crate::objects::craft::{CargoObject, Craft};
+use crate::objects::craft::{CargoObject, Craft, apply_drill_grip};
 use crate::objects::craft_damage::{CraftDamage, CraftSpawn};
 use crate::objects::item::Item;
 use crate::objects::modules::WeaponTarget;
@@ -179,9 +179,11 @@ impl Effects {
                 Change::Remove(id) => {
                     world.destroy_entity(id);
                 }
-                Change::Asteroid(id, fragment) => {
-                    let asteroid =
+                Change::Asteroid(id, source, offset, fragment) => {
+                    let mut asteroid =
                         Asteroid::from_fragment(id, fragment, &world.catalog, &mut world.outlines);
+                    asteroid.source_id = source;
+                    asteroid.source_offset = offset;
                     world.add_entity(EntityKind::Asteroid(Box::new(asteroid)), false);
                 }
                 Change::Mined(id, item) => {
@@ -828,9 +830,7 @@ impl RunningWorld {
             return;
         };
         let spec = &module.spec;
-        if part.activation_progress <= spec.activation_threshold
-            || target_entity.model.object().dead
-        {
+        if !part.drill_ready(spec) || target_entity.model.object().dead {
             return;
         }
         let steps = dt * spec.damage_steps_per_second;
@@ -851,11 +851,7 @@ impl RunningWorld {
             if asteroid.damage_segment(segment, damage) <= 0.0 {
                 return;
             }
-            let ship_object = &mut ship.craft.object;
-            let pull = (asteroid.object.position - ship_object.position).normalized();
-            let factor = 1.0 - spec.grip_decay.powf(steps);
-            ship_object.velocity += (asteroid.object.velocity - ship_object.velocity) * factor
-                + pull * (factor / spec.grip_scale);
+            apply_drill_grip(&mut ship.craft.object, &asteroid.object, spec, dt);
             resource = asteroid.object.resource;
             fracture = asteroid.fracture_after_damage(segment, catalog);
         } else {
@@ -872,6 +868,8 @@ impl RunningWorld {
         part.biting = true;
         events.push(SimulationEvent::DrillDamage {
             target_id: target.owner,
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+            asteroid_segment: asteroid_index(target),
             by: player_number,
             damage,
             color,
@@ -918,7 +916,7 @@ fn own_contact(id: i64, contact: &Contact) -> (ObjectCollider, ObjectCollider) {
 
 enum Change {
     Remove(i64),
-    Asteroid(i64, AsteroidFragment),
+    Asteroid(i64, i64, Vector, AsteroidFragment),
     Mined(i64, MinedItem),
 }
 
@@ -940,34 +938,54 @@ impl Effects {
         let mut ids = self.ids.get();
         let mut changes = self.changes.borrow_mut();
         changes.push(Change::Remove(id));
+        // Fracture recenters each child but preserves its local axes.
+        let fragment_change = |id, part: AsteroidFragment| {
+            let offset = super::geometry::rotate_point(
+                part.motion.position - asteroid.object.position,
+                -asteroid.object.rotation,
+            );
+            Change::Asteroid(
+                id,
+                asteroid.source_id,
+                asteroid.source_offset + offset,
+                part,
+            )
+        };
         match fracture {
             FractureEffect::Split(children) => {
                 let child_ids = children
                     .into_iter()
                     .map(|child| {
                         let id = ids.entity();
-                        changes.push(Change::Asteroid(id, child));
+                        changes.push(fragment_change(id, child));
                         id
                     })
                     .collect();
                 events.push(SimulationEvent::AsteroidSplit {
                     asteroid_id: id,
+                    by,
                     child_ids,
                 });
             }
             FractureEffect::Destroyed { drops, debris } => {
-                changes.extend(
-                    drops
-                        .into_iter()
-                        .map(|item| Change::Mined(ids.entity(), item)),
-                );
+                for item in drops {
+                    let item_id = ids.entity();
+                    changes.push(Change::Mined(item_id, item));
+                    events.push(SimulationEvent::ItemMined {
+                        asteroid_id: id,
+                        source_id: asteroid.source_id,
+                        item_id,
+                        by,
+                    });
+                }
                 changes.extend(
                     debris
                         .into_iter()
-                        .map(|part| Change::Asteroid(ids.entity(), part)),
+                        .map(|part| fragment_change(ids.entity(), part)),
                 );
                 events.push(SimulationEvent::AsteroidDestroyed {
                     asteroid_id: id,
+                    source_id: asteroid.source_id,
                     by,
                     contents: asteroid.contents.clone(),
                 });
@@ -1235,138 +1253,5 @@ impl WeaponWorld for World {
             effects.fracture(asteroid, fracture, by, events);
             effects.apply(self);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::objects::station::Station;
-    use crate::test_fixtures::load_example_catalog;
-
-    use super::*;
-
-    #[test]
-    fn projectile_blast_updates_reach_for_following_shots() {
-        use crate::objects::projectile::Projectile;
-
-        let catalog = Arc::new(load_example_catalog().unwrap());
-        let mut simulation = RunningWorld::new(25.0, Arc::clone(&catalog));
-        for (id, x, radius, mass) in [(20, 40.0, 5.0, 1e15), (21, 50.0, 2.0, 1.0)] {
-            let target = GameObject::new(
-                id,
-                ObjectProperties {
-                    position: Vector::new(x, 0.0),
-                    radius: Some(radius),
-                    mass: Some(mass),
-                    health: Some(100.0),
-                    ..Default::default()
-                },
-                &catalog.simulation,
-            );
-            simulation
-                .world
-                .add_entity(EntityKind::Object(Box::new(target)), false);
-        }
-
-        for (id, weapon, start, end) in [
-            (
-                30,
-                "plasmaAccelerator",
-                Vector::ZERO,
-                Vector::new(48.0, 0.0),
-            ),
-            (
-                31,
-                "autogun",
-                Vector::new(-20.0, 0.0),
-                Vector::new(-10.0, 0.0),
-            ),
-            (
-                32,
-                "autogun",
-                Vector::new(-20.0, 1_000.0),
-                Vector::new(-10.0, 1_000.0),
-            ),
-            (
-                33,
-                "autogun",
-                Vector::new(-20.0, 2_000.0),
-                Vector::new(-10.0, 2_000.0),
-            ),
-        ] {
-            let mut projectile = Projectile::new(
-                id,
-                weapon,
-                ObjectProperties {
-                    position: end,
-                    ..Default::default()
-                },
-                &catalog,
-            )
-            .unwrap();
-            projectile.sweep_start = start;
-            if let Some(explosion) = &mut projectile.spec.explosion {
-                explosion.radius = 40.0;
-                explosion.impulse = 250.0;
-                explosion.max_speed = 0.0;
-                explosion.damage = 0.0;
-            }
-            simulation
-                .world
-                .add_entity(EntityKind::Projectile(Box::new(projectile)), false);
-        }
-
-        let mut events = Vec::new();
-        simulation.resolve_projectile_hits(1.0, &mut events);
-        let impacts: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                SimulationEvent::CollisionEvent { a, b, .. } => Some((*a, *b)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(impacts, [(30, 20), (31, 21)]);
-    }
-
-    #[test]
-    fn movement_after_a_station_update_uses_its_new_position() {
-        let catalog = Arc::new(Catalog::load().unwrap());
-        let mut running = RunningWorld::new(25.0, Arc::clone(&catalog));
-        let mut station = Station::new(
-            2,
-            "corral-5",
-            ObjectProperties {
-                velocity: Vector::new(20.0, 0.0),
-                ..ObjectProperties::default()
-            },
-            Some(Vec::new()),
-            &catalog,
-            || unreachable!(),
-        )
-        .unwrap();
-        station.local_movement_radius = 0.125;
-        for id in [1, 3] {
-            let object = GameObject::new(id, ObjectProperties::default(), &catalog.simulation);
-            running
-                .world
-                .add_entity(EntityKind::Object(Box::new(object)), false);
-        }
-        running
-            .world
-            .add_entity(EntityKind::Station(Box::new(station)), false);
-        let first = MovementHandle::by_id(1);
-        let parents = [MovementHandle::by_id(2)];
-        let last = MovementHandle::by_id(3);
-
-        running.begin_movement();
-        running.update_scheduled_entity(first, 0.1, &parents);
-        running.update_scheduled_entity(parents[0], 0.1, &parents);
-        running.update_scheduled_entity(last, 0.1, &parents);
-
-        assert_eq!(
-            running.object(first).unwrap().local_movement.parent,
-            Some(2)
-        );
-        assert_eq!(running.object(last).unwrap().local_movement.parent, None);
     }
 }

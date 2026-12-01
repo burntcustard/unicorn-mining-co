@@ -42,13 +42,7 @@ impl Config {
         } else {
             3001
         };
-        let world_seed = if let Some(seed) = value("WORLD_SEED") {
-            seed.to_str()
-                .and_then(|value| value.parse().ok())
-                .ok_or_else(|| invalid("invalid WORLD_SEED"))?
-        } else {
-            25.0
-        };
+        let world_seed = parse_world_seed(value("WORLD_SEED").as_deref())?;
         Ok(Self {
             production,
             port,
@@ -87,6 +81,15 @@ impl Config {
         }
         Ok(())
     }
+}
+
+pub fn parse_world_seed(seed: Option<&OsStr>) -> io::Result<f64> {
+    let Some(seed) = seed.filter(|seed| !seed.is_empty()) else {
+        return Ok(25.0);
+    };
+    seed.to_str()
+        .and_then(|seed| seed.parse().ok())
+        .ok_or_else(|| invalid("invalid WORLD_SEED"))
 }
 
 fn invalid(message: &str) -> io::Error {

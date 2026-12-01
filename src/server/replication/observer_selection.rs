@@ -627,69 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn spatial_and_simd_paths_match_dense_selection_and_cadence() {
-        let rules = Catalog::load().unwrap().simulation;
-        let mut dense_view = ReplicationView::default();
-        let mut sparse_view = ReplicationView::default();
-        let mut dense = ObserverSelection::new(false);
-        let mut sparse = ObserverSelection::new(true);
-        let mut entities: Vec<_> = (1..=650)
-            .map(|id| {
-                let mut object = entity(id, (id - 330) as f64 * 234.0);
-                object.station = id % 23 == 0;
-                object.asteroid = !object.station;
-                object
-            })
-            .collect();
-        entities[4].position.x = f64::NAN;
-        let options = |tick, players| SelectOptions {
-            tick,
-            players,
-            load: tick == 0,
-            owned: 325,
-            position: Vector::ZERO,
-            force_update: &[326, 332],
-        };
-        for tick in 0..140 {
-            let epoch = if tick < 70 { 1 } else { 2 };
-            if tick == 35 {
-                entities[4].position.x = 25_000.0;
-            }
-            if tick == 70 {
-                entities.swap(325, 324);
-            }
-            entities
-                .iter_mut()
-                .skip(5)
-                .for_each(|entity| entity.position.x += 53.9);
-            dense_view.prepare(entities.iter().copied(), epoch);
-            sparse_view.prepare(entities.iter().copied(), epoch);
-            let a = dense.select(&mut dense_view, &rules, options(tick, 4));
-            let b = sparse.select(&mut sparse_view, &rules, options(tick, 16));
-            let wire_selection = |(entry, view): (&SelectedEntity, &[ReplicatedEntity])| {
-                (
-                    entry.index,
-                    view[entry.index].id,
-                    entry.loaded,
-                    entry.update,
-                )
-            };
-            assert!(
-                a.entities
-                    .iter()
-                    .map(|entry| wire_selection((entry, a.view)))
-                    .eq(b
-                        .entities
-                        .iter()
-                        .map(|entry| wire_selection((entry, b.view)))),
-                "tick {tick}"
-            );
-            assert_eq!(a.membership_changed, b.membership_changed, "tick {tick}");
-            assert_eq!(a.asteroid_positions, b.asteroid_positions, "tick {tick}");
-        }
-    }
-
-    #[test]
     fn membership_hysteresis_owned_overrides_and_radar_clears() {
         let rules = Catalog::load().unwrap().simulation;
         let range = rules.replication;

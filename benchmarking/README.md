@@ -1,8 +1,9 @@
 # Benchmarks
 
 Run one suite at a time. The NPC collection command builds and starts its own
-services; other suites require `npm run build` first. Local benchmarks use the
-normal frontend and Rust server on ports 3000/3001. Captures are saved in
+services. NPC mining runs an in-memory Rust session. Other suites require
+`npm run build` first. Networked local benchmarks use the normal frontend and
+Rust server on ports 3000/3001. Captures are saved in
 `benchmarking/_local/`, including partial results when a run fails.
 
 | Suite                | Command                                       |
@@ -10,6 +11,7 @@ normal frontend and Rust server on ports 3000/3001. Captures are saved in
 | Rendering            | `npm run benchmark -- --browser chrome`       |
 | Mustang movement     | `npm run benchmark:movement`                  |
 | NPC collection       | `npm run benchmark:npc:collection -- --watch` |
+| NPC mining           | `npm run benchmark:npc:mining`                |
 | NPC                  | `npm run benchmark:npc -- --scenario all`     |
 | Server CPU, local    | `npm run benchmark:server:local -- --cores 2` |
 | Server CPU, live     | `npm run benchmark:server:live`               |
@@ -25,12 +27,12 @@ One visible browser runs at the monitor's native resolution and pixel density.
 Choose `--browser chrome` (default) or `--browser firefox`. A short idle calibration
 measures refresh cadence automatically; frame statistics use that measured period.
 
-| Scenario | Workload                                                          |
-| -------- | ----------------------------------------------------------------- |
-| `live`   | Networked flight with the search light active                     |
-| `large`  | Large asteroids, weapons and fractures                            |
-| `combat` | Turning and firing among asteroids                                |
-| `flight` | Flight and firing through an asteroid corridor                    |
+| Scenario | Workload                                                       |
+| -------- | -------------------------------------------------------------- |
+| `live`   | Networked flight with the search light active                  |
+| `large`  | Large asteroids, weapons and fractures                         |
+| `combat` | Turning and firing among asteroids                             |
+| `flight` | Flight and firing through an asteroid corridor                 |
 | `pirate` | Courser, Mustang, Arrow, and Excel-8 fighting around asteroids |
 
 The default runs all five. Select one with `--scenario pirate`, or pass a
@@ -125,6 +127,61 @@ to your usual world.
 
 ## NPC
 
+### Capturing NPC benchmarks
+
+`--capture DIRECTORY` opens the visible viewer and saves JPEG frames alongside
+`frames.jsonl`. Add `--video` to encode `flight.webm` and write timestamped
+`flight.vtt` subtitles. Video encoding requires GStreamer with JPEG, VP8, and
+WebM support. Use a fresh capture directory for each command.
+
+```sh
+npm run benchmark:npc -- --scenario collector --repetitions 1 --capture benchmarking/_local/collector-flight --video
+```
+
+The networked NPC and collection suites record during the measurement window
+and link each run's capture from the report. `--samples-per-second N` sets both
+the sampling and video frame rate, which default to 12. Mining samples once
+per gameplay second and on notable events by default. The same option changes
+mining's regular sampling rate, and mining video plays the samples at 12 fps.
+Capture adds browser and disk work on the benchmark host. Video encoding runs
+after the measurements.
+
+Seeded collection trips measure pickups, docking, and the time limit in server
+simulation ticks. The report also includes elapsed wall time for the CPU
+measurements and each ship's launch heading for comparing runs on the same
+layout seed.
+
+### Miner trips
+
+The miner NPC is temporarily disabled in regular gameplay due to high server
+CPU usage. The benchmark enables it in its own world.
+
+A stock Mustang spends five trips mining in the normal procedural field.
+It returns to its home station when the hold fills or a pirate demands cargo
+in chat, then sells, repairs, and refuels. The ship, field, wallet, and
+station stock carry over between trips.
+
+```sh
+npm run benchmark:npc:mining -- --output benchmarking/_local/mining.jsonl
+npm run benchmark:npc:mining -- --watch
+npm run benchmark:npc:mining -- --capture benchmarking/_local/miner-flight --video
+```
+
+Open the capture's `index.html` to step through frames, see target and route
+markers, or jump to the next impact. Use the tick in the caption to find the
+same frame's detailed telemetry in the linked `frames.jsonl`. The live viewer
+defaults to gameplay speed with `--watch` and 2× with capture alone.
+`--speed` accepts values from 0.25 to 4.
+
+The shift must earn **over 100 net unicredits per gameplay minute** with
+**zero repairs**. Net earnings subtract repair and refuel charges from sale
+proceeds. A missed target produces a nonzero exit code. The world uses
+`WORLD_SEED` or defaults to seed 25. Use `--seed N` to override the seed,
+`--seconds N` to change the 3,600-gameplay-second timeout, and
+`--stop-on-repair` to stop at the first charged repair and save the results.
+
+### Collection trips
+
 Run the complete collection comparison with one command:
 
 ```sh
@@ -133,8 +190,8 @@ npm run benchmark:npc:collection -- --watch
 
 It builds the project, prepares a fresh private world and fixture, starts the Rust
 server and frontend, then runs `collection-courser` and `collection-finch`.
-Chrome follows the active NPC with the normal camera and HUD. Without `--watch`,
-the same command runs without a browser. By default, six windows run continuously:
+Chrome follows the active NPC with the normal camera and HUD when `--watch` or
+`--capture` is set. By default, six windows run continuously in the viewer:
 three Courser cases across the top row and three Finch cases below them, tiled for a 3840×2160 screen. Each hull
 has a shared queue; its next available window immediately starts the next seed
 without waiting for other windows. Each hull gets nine runs, with
@@ -145,20 +202,19 @@ cannot take its cargo or collide with its ship. The first six cases launch toget
 views are ready. Subsequent runs start independently as soon as a window is free.
 Options such as `--seconds 30`, `--repetitions 3` and `--output PATH`
 work as in the ordinary NPC suite. Use `--concurrency 1` for serial comparisons.
-Add `--scenario all --concurrency 1` to run all seven NPC cases with the same
+Add `--scenario all --concurrency 1` to run all eight NPC cases with the same
 automatic setup; CPU-only scenes remain serial.
 
 Collection items use seeded random x/y positions around the station, avoiding
 existing hulls, asteroids, and overlapping pickups. A separate seeded stream
 chooses gold, amethyst, diamond, or opal from the asteroid mineral specs without
 changing the position draws. Each repetition uses a new
-seed; both hulls receive matching layouts, with the Finch using six of the
-Courser's eight positions to match their cargo capacities. Items remain within
+seed. The ships use the same layout prefix up to their cargo capacity. Items remain within
 roughly 1,400 units of the station. The five ordinary collector CPU scenes keep
 their existing layouts and timing.
 
-The report records each seed, mineral sequence, and station-relative positions, and the runner
-verifies that paired layouts match. Its summary
+The report records each seed, mineral sequence, and station-relative positions.
+Its summary
 includes completion rate, average fraction collected, and mean/median completion
 time with the number of completed runs. Unfinished runs stay in the success and
 pickup averages; completion times include completed runs only. Pickups after the
@@ -169,6 +225,15 @@ measurement cutoff do not count toward collection scores.
 
 ```sh
 npm run benchmark:npc:collection -- --watch --repetitions 1 --seed 7
+```
+
+To measure the production pickup planner on the Finch, Mustang, and Courser,
+run all three hulls on the same layout seed. The seed fixes the item layout and
+initial station rotation. Reports retain the simulation tick of each launch,
+pickup, and docking event for comparing gameplay time.
+
+```sh
+npm run benchmark:npc:collection -- --scenario collection-finch,collection-mustang,collection-courser --watch --repetitions 1 --seed 25
 ```
 
 The command reuses this checkout's running Vite service. It temporarily stops a
@@ -183,7 +248,7 @@ normal local world is preserved. No separate terminal setup is needed.
 The ordinary NPC runner and advanced tools can also use the manual setup below.
 
 NPC benchmarks live in `benchmarking/npc`, separate from rendering and the
-standard server CPU matrix. Run all seven cases with
+standard server CPU matrix. Run the eight standard cases with
 `npm run benchmark:npc -- --scenario all`. The default opens no browser.
 Add `--watch --browser chrome` to watch the running NPCs in a game client.
 Watch mode mirrors the benchmark's existing binary snapshot stream. A docked
@@ -197,8 +262,8 @@ empty station area, `collector-idle` observes six loose items awaiting their
 next station check, and `collector` lets a real Finch launch and collect those
 same items. `collector-crowded-idle` and `collector-crowded` use 48 items to
 measure shared airspace and inspection behavior under greater load.
-`collection-courser` and `collection-finch` exercise the shared pickup behavior
-with each stock hull: eight items for the Courser and six for the Finch. These
+`collection-courser`, `collection-finch`, and `collection-mustang` exercise
+pickup behavior with their stock hulls and cargo capacities. These
 launch after warmup so collection starts inside the measurement window. Select one case or a comma-separated list with `--scenario`.
 
 The preparation command runs `benchmarking/npc/fixture.ts`; the suite entry is
@@ -216,7 +281,7 @@ the fixture manifest and frontend before opening Chrome. The fixture watcher
 uses isolated in-memory sectors, which it discards after each run. Restart the
 normal watcher to resume the usual local world.
 
-The NPC cases supplement the unchanged normal CPU workload matrix. All seven
+The NPC cases supplement the normal CPU workload matrix. All eight
 default to 15 seconds of warmup, a 30-second measurement limit and three
 repetitions, alternating case order. The five CPU scenes keep fixed measurement
 windows; collection scenes stop on docking and record their actual elapsed time
@@ -231,6 +296,18 @@ comparing the five CPU scenes. Client health,
 snapshot traffic, observed collector motion/cargo and authoritative pickup
 events accompany the timings. Reports identify watch mode; keep watched and
 unwatched results separate when comparing host load.
+
+Compare one mining NPC with zero using the same fixture watcher and world seed.
+The cases share a docked observer and a fresh sector with no loose items at
+setup. `miner-active` enables normal miner dispatch in its fixture sector, and
+`miner-empty` keeps it disabled. The active window must include ore released
+by the miner.
+Check the recorded `serverCores` memory budget and compare serial `serverCpu`
+results.
+
+```sh
+npm run benchmark:npc -- --scenario miner-empty,miner-active --seconds 60 --cores 4
+```
 
 The ordinary collector fixture creates six gold items at fixed clear
 positions near one existing station. It primes the active station's initial item

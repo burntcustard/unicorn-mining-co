@@ -3,6 +3,7 @@ import { withAlpha } from './color';
 import * as Vec from './vector';
 import { directionOf, rotatePoint, rotatePoints } from './geometry';
 import { shapePath, strip } from './drawing';
+import { minimumAsteroidLightFacing } from '../../specs/asteroid';
 import { colors } from '../../specs/colors';
 import { renderSurface } from './composited-surface';
 import {
@@ -121,6 +122,7 @@ const spectrum = [
 
 // How much rock bends light
 const rockIndex = 1.2;
+const rays = 64;
 
 // How wide the stripes fan apart, measured against how far the rock bent the
 // light on its way through. A rock that hardly bends it hardly splits it, so
@@ -140,16 +142,6 @@ const spreading = 1.2;
 // Narrower than this and a sheet is a thread a pixel or so across, too thin to
 // read as a rainbow and not worth the seven stripes it would be cut into
 const thin = 4;
-
-// How square-on a ray has to strike a rock to get into it at all. SearchLight that
-// only grazes a face barely gets through one in the first place, and what does
-// leaves from somewhere wildly far round the far side, sweeping about as the
-// ship drifts, so it is taken as stopping at the face instead
-const minFacing = 0.3;
-
-// How many rays are fanned across the cone. Enough that the edge of the light
-// lands within a pixel or so of the edge of whatever is casting it
-const rays = 64;
 
 // How far along a ray a crossing has to be to count, so that the face a ray is
 // setting off from is not found again as the face it runs into
@@ -324,7 +316,7 @@ const rayAt = (
 
   const crossing = entry as Crossing;
   const into =
-    -Vec.dot(dir, crossing.normal) >= minFacing &&
+    -Vec.dot(dir, crossing.normal) >= minimumAsteroidLightFacing &&
     refract(dir, crossing.normal, 1 / rockIndex);
   const out = into && cross(hit, crossing.at, into);
 

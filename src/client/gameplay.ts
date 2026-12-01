@@ -668,7 +668,7 @@ const gameLoop = GameLoop({
 
     syncDockedUi({
       ship: renderedShip,
-      available: Boolean(game.uiVisible && !network.shipDestroyed),
+      available: Boolean(!observedShip && game.uiVisible && !network.shipDestroyed),
     });
 
     updateNotification(player.noteFor > 0 ? player.note : '');

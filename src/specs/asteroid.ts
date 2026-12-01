@@ -5,3 +5,5 @@ export const asteroidDebris = {
   separationSpeed: 6,
   itemClearance: 3,
 } as const;
+
+export const minimumAsteroidLightFacing = 0.3;

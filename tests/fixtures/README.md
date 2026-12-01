@@ -7,7 +7,7 @@ writing in one process. Rust tests compare those results with the server.
 
 | Scenario        | Comparison                                                                |
 | --------------- | ------------------------------------------------------------------------- |
-| `asteroids`     | Seeded geometry, contacts, damage, and fracture sequences                 |
+| `asteroids`     | Seeded geometry, contacts, fracture resources, and debris/drop motion     |
 | `broad-phase`   | Proxy lifecycle, pair/query ordering, and nested queries                  |
 | `controls`      | Exact binary client controls and server welcome/respawn bytes             |
 | `movement`      | Update tiers, local movement, and timed input edges                       |

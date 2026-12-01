@@ -17,6 +17,41 @@ const MAX_FEATURES: usize = 8192;
 const MAX_CANDIDATE_REGIONS: usize = 1024;
 const MAX_BEACON_CELLS: usize = 8192;
 
+fn asteroid_capacity(radius: f64) -> f64 {
+    round_ties_up((radius / 50.0).powi(2))
+}
+
+pub(crate) fn expected_asteroid_items(
+    radius: f64,
+    resource: i32,
+    rules: &RegionGeneration,
+    slots: usize,
+) -> f64 {
+    let capacity = asteroid_capacity(radius);
+    if capacity == 0.0 || slots == 0 {
+        return 0.0;
+    }
+    let slots = slots as f64;
+    match resource {
+        1 => capacity / (capacity + 1.0),
+        4.. => {
+            let limit = capacity.min(rules.mixed_item_limit as f64);
+            let fitting = limit.min(slots);
+            let truncated = (capacity - fitting) * fitting;
+            rules.mixed_item_chance * (fitting * (fitting + 1.0) * 0.5 + truncated) / capacity
+        }
+        _ => {
+            let fitting = capacity.min(slots);
+            (fitting * (fitting + 1.0) * 0.5 + (capacity - fitting) * fitting) / (capacity + 1.0)
+        }
+    }
+}
+
+pub(crate) fn mixed_ore_fraction(resource: i32) -> f64 {
+    let start = f64::from(3 - resource) / 4.0;
+    (start + 0.25).cbrt() - start.cbrt()
+}
+
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum FeatureKind {
     Field,
@@ -352,6 +387,16 @@ impl RegionGenerator {
         fields
     }
 
+    pub(crate) fn nearby_fields(
+        &mut self,
+        world_seed: u32,
+        from: Vector,
+        to: Vector,
+    ) -> Vec<FieldDescription> {
+        let margin = Vector::new(self.spec.field_search_margin, self.spec.field_search_margin);
+        self.generate_fields(world_seed, from - margin, to + margin)
+    }
+
     fn nearest_rich_field(
         &mut self,
         world_seed: u32,
@@ -415,7 +460,7 @@ impl RegionGenerator {
             ),
         };
         let radius = round(self.spec.asteroid_base_radius + (base + random.next_float() * range));
-        let capacity = round_ties_up((radius / 50.0).powi(2));
+        let capacity = asteroid_capacity(radius);
         let chance = if resource > 3 {
             self.spec.mixed_item_chance
         } else {
@@ -490,8 +535,7 @@ impl RegionGenerator {
                 });
             }
         });
-        let margin = Vector::new(self.spec.field_search_margin, self.spec.field_search_margin);
-        let fields = self.generate_fields(world_seed, from - margin, to + margin);
+        let fields = self.nearby_fields(world_seed, from, to);
         let mut asteroids = Vec::new();
         for field in fields {
             let seed = mix(region_seed(self.seed(world_seed), region) ^ field.id);

@@ -309,32 +309,64 @@ pub fn fragment_collision_outline(outline: &ShapeOutline) -> Vec<Point> {
 
 #[cfg(test)]
 mod tests {
+    use serde::Deserialize;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::simulation::asteroid::Asteroid;
-    use crate::simulation::asteroid_geometry::{
-        AsteroidOutlineOptions, AsteroidOutlines, AsteroidSegmentOptions, generate_outline,
-        subdivide_outline,
-    };
+    use crate::simulation::asteroid::{Asteroid, AsteroidProperties};
+    use crate::simulation::asteroid_geometry::AsteroidOutlines;
+    use crate::simulation::game_object::ObjectProperties;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Properties {
+        id: i64,
+        contents: Vec<i32>,
+        #[serde(default)]
+        point_count: usize,
+        radius_even: Option<f64>,
+        #[serde(flatten)]
+        object: ObjectProperties,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Step {
+        id: i64,
+        segment_index: usize,
+        changed: bool,
+        events: Value,
+        entities: Value,
+    }
+
+    #[derive(Deserialize)]
+    struct Sample {
+        properties: Properties,
+        steps: Vec<Step>,
+        drops: Value,
+        debris: Value,
+    }
 
     fn assert_record(actual: &Value, expected: &Value, path: &str) {
-        match actual {
-            Value::Object(fields) => {
-                for (name, field) in fields {
-                    assert_record(field, &expected[name], &format!("{path}.{name}"));
+        match (actual, expected) {
+            (Value::Object(actual), Value::Object(expected)) => {
+                assert_eq!(actual.len(), expected.len(), "{path}");
+                for (name, field) in actual {
+                    let expected = expected
+                        .get(name)
+                        .unwrap_or_else(|| panic!("{path}.{name} missing"));
+                    assert_record(field, expected, &format!("{path}.{name}"));
                 }
             }
-            Value::Array(values) => {
-                let expected = expected.as_array().expect("expected a fixture array");
-                assert_eq!(values.len(), expected.len(), "{path}");
-                for (index, (value, expected)) in values.iter().zip(expected).enumerate() {
-                    assert_record(value, expected, &format!("{path}[{index}]"));
+            (Value::Array(actual), Value::Array(expected)) => {
+                assert_eq!(actual.len(), expected.len(), "{path}");
+                for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+                    assert_record(actual, expected, &format!("{path}[{index}]"));
                 }
             }
-            Value::Number(number) if number.is_f64() => {
-                let actual = number.as_f64().expect("expected a numeric observation");
-                let expected = expected.as_f64().expect("expected a numeric fixture");
+            (Value::Number(actual), Value::Number(expected)) if actual.is_f64() => {
+                let actual = actual.as_f64().unwrap();
+                let expected = expected.as_f64().unwrap();
                 assert!(
                     (actual - expected).abs() <= 2e-8,
                     "{path}: {actual} != {expected}"
@@ -344,10 +376,10 @@ mod tests {
         }
     }
 
-    fn fragment_record(id: i64, fragment: &AsteroidFragment) -> Value {
-        let segments: Vec<_> = fragment
-            .segments
-            .as_deref()
+    fn record_fragment(asteroid: &Asteroid) -> Value {
+        let object = &asteroid.object;
+        let segments: Vec<_> = asteroid
+            .segments()
             .unwrap_or_default()
             .iter()
             .map(|segment| {
@@ -362,44 +394,22 @@ mod tests {
             .collect();
 
         json!({
-            "id": id,
-            "position": fragment.motion.position,
-            "velocity": fragment.motion.velocity,
-            "rotation": fragment.motion.rotation,
-            "spin": fragment.motion.spin,
-            "radius": fragment.radius,
-            "mass": fragment.mass,
-            "health": fragment.health,
-            "maxHealth": fragment.health,
-            "decay": fragment.decay,
-            "contents": fragment.contents,
-            "outline": fragment.outline.points,
+            "id": object.id,
+            "position": object.position,
+            "velocity": object.velocity,
+            "rotation": object.rotation,
+            "spin": object.spin,
+            "radius": object.radius,
+            "mass": object.mass,
+            "health": object.health,
+            "maxHealth": asteroid.max_health,
+            "decay": object.decay,
+            "decaying": asteroid.decaying(),
+            "angularDrag": object.angular_drag,
+            "contents": asteroid.contents,
+            "outline": asteroid.outline().points,
             "segments": segments,
         })
-    }
-
-    fn apply(
-        body: &mut AsteroidFragment,
-        id: i64,
-        damaged_segment: Option<usize>,
-        catalog: &Catalog,
-    ) -> Option<FractureEffect> {
-        fracture(
-            FractureInput {
-                id,
-                motion: body.motion,
-                mass: body.mass,
-                health: body.health,
-                decay: body.decay,
-                dead: false,
-                resource: body.resource,
-                outline: &body.outline,
-                contents: &body.contents,
-                segments: body.segments.as_deref_mut(),
-                damaged_segment,
-            },
-            catalog,
-        )
     }
 
     #[test]
@@ -407,131 +417,90 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let catalog = Catalog::load()?;
         let mut outlines = AsteroidOutlines::default();
-        let samples: Vec<Value> = serde_json::from_str(include_str!(concat!(
+        let samples: Vec<Sample> = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/fixtures/asteroids.json"
         )))?;
 
-        for (sample_index, sample) in samples.iter().enumerate() {
-            let props = &sample["properties"];
-            let initial = &sample["initial"];
-            let id = props["id"].as_i64().expect("fixture has initial ID");
-            let radius = props["radius"].as_f64().expect("fixture has radius");
-            let radius_even = props["radiusEven"].as_f64();
-            let health = radius * 2.0;
-            let mass = 0.4 * (radius * radius);
-            let contents: Vec<i32> = serde_json::from_value(props["contents"].clone())?;
-            let (outline, segments) = if props["shapeOutline"].is_null() {
-                let outline = generate_outline(
-                    AsteroidOutlineOptions {
-                        id,
-                        point_count: props["pointCount"].as_u64().unwrap_or(0) as usize,
-                        radius,
-                        radius_even,
-                    },
-                    &catalog.region_generation,
-                );
-                let mut random = SeededRandom::new((id + 1) as f64);
-                let segments = subdivide_outline(
-                    &outline,
-                    AsteroidSegmentOptions {
-                        contents: &contents,
-                        health,
-                        mass,
-                        radius_even,
-                    },
-                    || random.next_float(),
-                );
-                (outline, Some(segments))
-            } else {
-                (
-                    ShapeOutline {
-                        points: serde_json::from_value(props["shapeOutline"]["points"].clone())?,
-                        edges: None,
-                    },
-                    None,
-                )
-            };
-
-            let asteroid = AsteroidFragment {
-                motion: AsteroidMotion {
-                    position: serde_json::from_value(props["position"].clone())?,
-                    velocity: serde_json::from_value(props["velocity"].clone())?,
-                    rotation: props["rotation"].as_f64().expect("fixture has rotation"),
-                    spin: props["spin"].as_f64().expect("fixture has spin"),
+        for (sample_index, sample) in samples.into_iter().enumerate() {
+            let properties = sample.properties;
+            let mut initial_contents = properties.contents.clone();
+            initial_contents.sort_unstable();
+            let mut asteroid = Asteroid::new(
+                properties.id,
+                AsteroidProperties {
+                    object: properties.object,
+                    contents: properties.contents,
+                    point_count: properties.point_count,
+                    radius_even: properties.radius_even,
+                    ..AsteroidProperties::default()
                 },
-                radius,
-                mass,
-                health,
-                decay: 0.0,
-                outline,
-                contents,
-                resource: None,
-                segments,
-            };
-
-            assert_record(
-                &fragment_record(id, &asteroid),
-                initial,
-                &format!("sample {sample_index} initial"),
+                &catalog,
+                &mut outlines,
             );
-            let mut world = vec![(id, asteroid)];
-            let mut next_id = id + 1;
+            asteroid.lock_geometry();
+            let mut asteroids = vec![asteroid];
+            let mut next_id = properties.id + 1;
 
-            for (step_index, step) in step_array(sample, "steps").iter().enumerate() {
-                let target = step["id"].as_i64().expect("fixture has target ID");
-                let slot = world
+            for (step_index, step) in sample.steps.into_iter().enumerate() {
+                let path = format!("sample {sample_index} step {step_index}");
+                let slot = asteroids
                     .iter()
-                    .position(|(id, _)| *id == target)
-                    .expect("target exists");
-                let body = &mut world[slot].1;
-                let segment = step["segmentIndex"]
-                    .as_u64()
-                    .expect("fixture has segment index") as usize;
-                body.segments.as_mut().expect("target has segments")[segment].health = 0.0;
-                let result = apply(body, target, Some(segment), &catalog);
-                assert_eq!(
-                    result.is_some(),
-                    step["changed"].as_bool().expect("fixture marks change")
-                );
-                if let Some(FractureEffect::Split(children)) = result {
-                    world.remove(slot);
-                    let child_ids: Vec<_> = children
-                        .into_iter()
-                        .map(|fragment| {
-                            let id = next_id;
-                            next_id += 1;
-                            world.push((id, fragment));
-                            id
-                        })
-                        .collect();
-                    assert_record(
-                        &json!([{"type": "asteroidSplit", "asteroidId": target, "childIds": child_ids}]),
-                        &step["events"],
-                        &format!("sample {sample_index} step {step_index} events"),
+                    .position(|asteroid| asteroid.object.id == step.id)
+                    .unwrap_or_else(|| panic!("{path}: target {} missing", step.id));
+                let target = &mut asteroids[slot];
+                let health =
+                    target.segments().expect("target has segments")[step.segment_index].health;
+                let (_, result) = target.hit(Some(step.segment_index), health, &catalog);
+                assert_eq!(result.is_some(), step.changed, "{path}");
+
+                let mut events = Vec::new();
+                if let Some(result) = result {
+                    let FractureEffect::Split(children) = result else {
+                        panic!("{path}: segment damage should split the asteroid");
+                    };
+                    let parent = asteroids.remove(slot);
+                    let mass: f64 = children.iter().map(|child| child.mass).sum();
+                    assert!(
+                        (mass - parent.object.mass).abs() <= 2e-8,
+                        "{path}: split mass"
                     );
+                    let mut child_ids = Vec::new();
+                    for child in children {
+                        child_ids.push(next_id);
+                        asteroids.push(Asteroid::from_fragment(
+                            next_id,
+                            child,
+                            &catalog,
+                            &mut outlines,
+                        ));
+                        next_id += 1;
+                    }
+                    events.push(json!({"type": "asteroidSplit", "asteroidId": step.id, "childIds": child_ids}));
                 }
-                let records: Vec<_> = world
-                    .iter()
-                    .map(|(id, asteroid)| fragment_record(*id, asteroid))
-                    .collect();
+                let records = asteroids.iter().map(record_fragment).collect();
+                assert_record(
+                    &Value::Array(events),
+                    &step.events,
+                    &format!("{path} events"),
+                );
                 assert_record(
                     &Value::Array(records),
-                    &step["entities"],
-                    &format!("sample {sample_index} step {step_index} entities"),
+                    &step.entities,
+                    &format!("{path} entities"),
                 );
             }
 
+            let mut resources = Vec::new();
             let mut item_records = Vec::new();
             let mut debris_records = Vec::new();
-            for (id, mut asteroid) in world {
-                asteroid.health = 0.0;
-                let Some(FractureEffect::Destroyed { drops, debris }) =
-                    apply(&mut asteroid, id, None, &catalog)
-                else {
-                    panic!("an asteroid with depleted health must break apart");
+            for mut asteroid in asteroids {
+                let (_, result) = asteroid.hit(None, asteroid.object.health, &catalog);
+                let Some(FractureEffect::Destroyed { drops, debris }) = result else {
+                    panic!("sample {sample_index}: asteroid with depleted health must break apart");
                 };
                 for item in drops {
+                    resources.push(item.resource);
                     item_records.push(json!({
                         "id": next_id,
                         "position": item.motion.position,
@@ -543,39 +512,31 @@ mod tests {
                     next_id += 1;
                 }
                 for fragment in debris {
-                    let mut record = fragment_record(next_id, &fragment);
                     let debris =
                         Asteroid::from_fragment(next_id, fragment, &catalog, &mut outlines);
-                    let index = debris_records.len();
-                    let expected_drag = sample["debris"][index]["angularDrag"]
-                        .as_f64()
-                        .unwrap_or(0.0);
-                    assert_eq!(
-                        debris.object.angular_drag, expected_drag,
-                        "sample {sample_index} debris {index} angular drag"
-                    );
-                    record["mass"] = json!(debris.object.mass);
-                    debris_records.push(record);
+                    resources.extend_from_slice(&debris.contents);
+                    debris_records.push(record_fragment(&debris));
                     next_id += 1;
                 }
             }
 
+            resources.sort_unstable();
+            assert_eq!(
+                resources, initial_contents,
+                "sample {sample_index}: resources"
+            );
             assert_record(
                 &Value::Array(item_records),
-                &sample["drops"],
+                &sample.drops,
                 &format!("sample {sample_index} drops"),
             );
             assert_record(
                 &Value::Array(debris_records),
-                &sample["debris"],
+                &sample.debris,
                 &format!("sample {sample_index} debris"),
             );
         }
 
         Ok(())
-    }
-
-    fn step_array<'a>(sample: &'a Value, name: &str) -> &'a Vec<Value> {
-        sample[name].as_array().expect("expected a fixture array")
     }
 }

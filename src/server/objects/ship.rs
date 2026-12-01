@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::protocol::{Input, SimulationEvent};
 use crate::simulation::game_object::{
     GameObject, MotionContext, MovementOutcome, ObjectProperties,
 };
 use crate::simulation::geometry::move_point;
-use crate::specs::{CRAFT_FRICTION, CRAFT_HEALTH, Catalog, Flight};
+use crate::specs::{CRAFT_FRICTION, CRAFT_HEALTH, Catalog, Flight, InitialModule};
 use crate::utilities::approach;
 use crate::utilities::vector::Vector;
 
@@ -54,6 +56,91 @@ pub struct Ship {
     hull_mass: f64,
     angular_thrust: f64,
     turn_rate: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct ShipLoadout {
+    definition: String,
+    shades: Option<Vec<String>>,
+    hull_shades: Vec<Option<Vec<String>>>,
+    modules: Vec<InitialModule>,
+}
+
+impl ShipLoadout {
+    pub(crate) fn capture(ship: &Ship) -> Self {
+        let mut installed: Vec<_> = ship
+            .craft
+            .mounts
+            .iter()
+            .enumerate()
+            .filter_map(|(mount, slot)| Some((mount, slot.module.as_ref()?)))
+            .collect();
+        installed.sort_unstable_by_key(|(_, module)| module.fitted_order);
+        Self {
+            definition: ship.craft.object.definition_id.clone(),
+            shades: ship.craft.object.shades.clone(),
+            hull_shades: ship
+                .craft
+                .hulls
+                .iter()
+                .map(|hull| hull.plan.shades.clone())
+                .collect(),
+            modules: installed
+                .into_iter()
+                .map(|(mount, module)| InitialModule {
+                    mount,
+                    module: module.definition_id.clone(),
+                    shades: module.shades.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn stock(ship: &Ship, catalog: &Catalog) -> Option<Self> {
+        let mut loadout = Self::capture(ship);
+        let definition = if loadout.definition.is_empty() {
+            "mustang"
+        } else {
+            &loadout.definition
+        };
+        loadout
+            .modules
+            .clone_from(&catalog.ship_specs.get(definition)?.initial_loadout);
+        for entry in &mut loadout.modules {
+            if entry.shades.is_none() {
+                entry.shades = catalog
+                    .module_specs
+                    .get(&entry.module)?
+                    .shades
+                    .clone()
+                    .or_else(|| loadout.shades.clone());
+            }
+        }
+        Some(loadout)
+    }
+
+    pub(crate) fn build(
+        &self,
+        id: i64,
+        properties: ObjectProperties,
+        catalog: &Catalog,
+        module_id: impl FnMut() -> i64,
+    ) -> Option<Ship> {
+        let mut ship = Ship::new(id, &self.definition, properties, catalog)?;
+        ship.craft.object.shades.clone_from(&self.shades);
+        for (hull, shades) in ship.craft.hulls.iter_mut().zip(&self.hull_shades) {
+            hull.plan.shades.clone_from(shades);
+        }
+        ship.fit_loadout(&self.modules, catalog, module_id)?;
+        for entry in &self.modules {
+            ship.craft.mounts[entry.mount]
+                .module
+                .as_mut()?
+                .shades
+                .clone_from(&entry.shades);
+        }
+        Some(ship)
+    }
 }
 
 impl Ship {
@@ -140,7 +227,7 @@ impl Ship {
         definition_id: &str,
         properties: ObjectProperties,
         catalog: &Catalog,
-        mut module_id: impl FnMut() -> i64,
+        module_id: impl FnMut() -> i64,
     ) -> Option<Self> {
         let definition_id = if definition_id.is_empty() {
             "mustang"
@@ -149,18 +236,28 @@ impl Ship {
         };
         let mut ship = Self::new(id, definition_id, properties, catalog)?;
         let definition = &catalog.ship_specs[definition_id];
-        for entry in &definition.initial_loadout {
+        ship.fit_loadout(&definition.initial_loadout, catalog, module_id)?;
+        Some(ship)
+    }
+
+    fn fit_loadout(
+        &mut self,
+        loadout: &[InitialModule],
+        catalog: &Catalog,
+        mut module_id: impl FnMut() -> i64,
+    ) -> Option<()> {
+        for entry in loadout {
             let spec = catalog.module_specs.get(&entry.module)?;
-            ship.craft.mounts.get(entry.mount)?;
+            self.craft.mounts.get(entry.mount)?;
             let mut module =
                 InstalledModule::new(module_id(), entry.module.clone(), Arc::clone(spec));
             if entry.shades.is_some() {
                 module.shades.clone_from(&entry.shades);
             }
-            ship.fit(entry.mount, Some(module));
+            self.fit(entry.mount, Some(module));
         }
-        ship.stored_power = ship.power_rates().capacity;
-        Some(ship)
+        self.stored_power = self.power_rates().capacity;
+        Some(())
     }
 
     pub fn fit(

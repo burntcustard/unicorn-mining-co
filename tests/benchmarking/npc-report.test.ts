@@ -10,8 +10,8 @@ import {
   validateNPCActivity,
 } from '../../benchmarking/npc/report.ts';
 import {
-  npcDocked,
   npcObservations,
+  npcTripEvent,
 } from '../../benchmarking/npc/observations.ts';
 
 const launch = { at: 1000, kind: 'launch', itemId: 0 };
@@ -92,7 +92,8 @@ assert.throws(() =>
   }),
 );
 
-const outcome = (times: number[]) => ({
+const outcome = (times: number[], fullTripSeconds?: number) => ({
+  fullTripSeconds,
   collection: collectionProgress({
     items: 2,
     events: [
@@ -112,15 +113,13 @@ const summaries = summarizeNPCCollection({
   results: [
     {
       scenario: 'collection-courser',
-      elapsedSeconds: 10,
       endedBecause: 'docked',
-      authoritativeCollection: outcome([2, 4]),
+      authoritativeCollection: outcome([2, 4], 10),
     },
     {
       scenario: 'collection-courser',
-      elapsedSeconds: 20,
       endedBecause: 'docked',
-      authoritativeCollection: outcome([3, 8]),
+      authoritativeCollection: outcome([3, 8], 20),
     },
     { scenario: 'collection-courser', authoritativeCollection: outcome([5]) },
     { scenario: 'collection-courser', authoritativeCollection: null },
@@ -191,25 +190,21 @@ const trips = summarizeNPCCollection({
     {
       scenario: 'collection-finch',
       endedBecause: 'docked',
-      elapsedSeconds: 12,
-      authoritativeCollection: outcome([2, 5]),
+      authoritativeCollection: outcome([2, 5], 12),
     },
     {
       scenario: 'collection-finch',
       endedBecause: 'timeout',
-      elapsedSeconds: 120,
-      authoritativeCollection: outcome([3, 8]),
+      authoritativeCollection: outcome([3, 8], 20),
     },
     {
       scenario: 'collection-finch',
       endedBecause: 'docked',
-      elapsedSeconds: 4,
       authoritativeCollection: outcome([1]),
     },
     {
       scenario: 'collection-finch',
       endedBecause: 'docked',
-      elapsedSeconds: 9,
       authoritativeCollection: null,
     },
   ],
@@ -272,6 +267,45 @@ try {
   assert.equal(report.collection.complete, false);
   assert.equal(report.collection.t50Seconds, 0.5);
   assert.equal(report.collection.completionSeconds, null);
+
+  await writeFile(
+    join(directory, 'npc-2.json'),
+    JSON.stringify({
+      ...report,
+      simulationStep: 1 / 30,
+      events: [
+        {
+          At: 3000,
+          Tick: 30,
+          LaunchHeading: 1.5,
+          Kind: 'launch',
+          ShipID: 1,
+          ItemID: 0,
+        },
+        { At: 5500, Tick: 60, Kind: 'pickup', ShipID: 1, ItemID: 10 },
+        { At: 5501, Tick: 90, Kind: 'pickup', ShipID: 1, ItemID: 11 },
+        { At: 7000, Tick: 120, Kind: 'dock', ShipID: 1, ItemID: 0 },
+      ],
+    }),
+  );
+
+  const timed = await readNPCReport({
+    ...request,
+    shipId: 2,
+    trip: { id: 1, startTick: 30, endTick: 120 },
+  });
+
+  assert.deepEqual(timed.collection.pickupSeconds, [1, 2]);
+  assert.equal(timed.fullTripSeconds, 3);
+
+  const limited = await readNPCReport({
+    ...request,
+    shipId: 2,
+    trip: { id: 1, startTick: 30, endTick: 89 },
+  });
+
+  assert.equal(limited.collection.pickedUp, 1);
+  assert.equal(limited.fullTripSeconds, null);
 
   const missingLaunch = await readNPCReport({ ...request, start: 1001 });
 
@@ -397,10 +431,23 @@ const docking = {
   text: '/npc-benchmark-docked 281474976710965 2100',
 };
 
-assert.deepEqual(npcDocked(docking), { id: 281474976710965, tick: 2100 });
-assert.equal(npcDocked({ ...docking, sender: 'Another player' }), undefined);
+assert.deepEqual(
+  npcTripEvent({
+    ...docking,
+    text: '/npc-benchmark-launched 281474976710965 1200',
+  }),
+  { kind: 'launched', id: 281474976710965, tick: 1200 },
+);
+
+assert.deepEqual(npcTripEvent(docking), {
+  kind: 'docked',
+  id: 281474976710965,
+  tick: 2100,
+});
+
+assert.equal(npcTripEvent({ ...docking, sender: 'Another player' }), undefined);
 assert.equal(
-  npcDocked({ ...docking, text: '/npc-benchmark-docked 0 12' }),
+  npcTripEvent({ ...docking, text: '/npc-benchmark-docked 0 12' }),
   undefined,
 );
 

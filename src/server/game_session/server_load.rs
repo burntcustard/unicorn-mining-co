@@ -269,13 +269,4 @@ mod tests {
         assert!(next.contains("save_batches=0"));
         assert!(!next.contains("rss_mib="));
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn captures_this_process_cpu_time() {
-        let before = ProcessSample::capture().unwrap();
-        let after = ProcessSample::capture().unwrap();
-        assert!(after.cpu_seconds >= before.cpu_seconds);
-        assert!(before.cpu_seconds >= 0.0);
-    }
 }

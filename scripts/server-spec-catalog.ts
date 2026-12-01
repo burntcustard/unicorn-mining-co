@@ -25,6 +25,7 @@ import {
 import { colors, paintColors } from '../src/specs/colors';
 import { pirateDialog } from '../src/specs/dialog/pirate';
 import { marauderSpec } from '../src/specs/npcs/marauder';
+import { minerSpec } from '../src/specs/npcs/miner';
 import { pirateSpec } from '../src/specs/npcs/pirate';
 import { collectorSpec } from '../src/specs/npcs/collector';
 import { collectorDialog } from '../src/specs/dialog/collector';
@@ -60,7 +61,10 @@ import {
 import { motion } from '../src/specs/local-movement';
 import { flight } from '../src/specs/control-ship';
 import { simulationStep } from '../src/specs/simulation';
-import { asteroidDebris } from '../src/specs/asteroid';
+import {
+  asteroidDebris,
+  minimumAsteroidLightFacing,
+} from '../src/specs/asteroid';
 import { startingCredits } from '../src/specs/player';
 import { updateTiers } from '../src/specs/update-tier';
 import { maxCatchUpTicks } from '../src/specs/game-session';
@@ -82,6 +86,7 @@ import {
 
 const simulation = {
   asteroidDebris,
+  minimumAsteroidLightFacing,
   physics,
   linearSlop,
   contactSpeedThreshold,
@@ -103,6 +108,7 @@ const simulation = {
 const catalog = {
   npcMovement,
   marauderSpec,
+  minerSpec,
   pirateSpec,
   collectorSpec,
   collectorDialog,

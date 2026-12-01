@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::npc::flight::{AttackOptions, AttackWeapon, Pilot};
-use crate::npc::perception::ObstacleSnapshot;
-use crate::npc::world_host::{AttackContextOptions, attack_context, attack_weapon};
+use crate::npc::sector::flight_context::{AttackContextOptions, attack_context};
+use crate::npc::shared::combat_flight::attack_weapon;
+use crate::npc::shared::combat_flight::{AttackOptions, AttackWeapon};
+use crate::npc::shared::perception::ObstacleSnapshot;
+use crate::npc::shared::pilot::Pilot;
 use crate::objects::craft::{CargoObject, InstalledModule};
 use crate::objects::item::Item;
 use crate::objects::ship::Ship;

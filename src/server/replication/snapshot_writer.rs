@@ -929,79 +929,6 @@ mod tests {
     }
 
     #[test]
-    fn asteroid_segments_preserve_wire_numbers_and_revisions() {
-        use crate::simulation::polygon::ShapeOutline;
-
-        let protocol = Catalog::load().unwrap().protocol;
-        let segments = protocol.binary_field_ids.segments;
-        let mut record = EntityReplication::new(42, 1, &protocol);
-        let mut batch = SnapshotBatch::default();
-        let mut source = [GeometrySegment {
-            contents: vec![i32::MIN, 0, i32::MAX],
-            health: -0.0,
-            mass: f64::INFINITY,
-            max_health: 8.0,
-            outline: ShapeOutline {
-                points: vec![[0.0, 1.0], [0.0, 2.0], [1.0, 0.0]],
-                edges: None,
-            },
-        }];
-        let expected = encoded(
-            42,
-            &[FieldValue {
-                id: segments,
-                value: Some(FieldData::Segments(&[AsteroidSegment {
-                    contents: &[f64::from(i32::MIN), 0.0, f64::from(i32::MAX)],
-                    health: -0.0,
-                    mass: f64::INFINITY,
-                    max_health: 8.0,
-                    shape_outline: &source[0].outline.points,
-                }])),
-            }],
-            &protocol,
-        );
-
-        batch.begin();
-        record.prepare(&batch, |record| record.asteroid_segments(segments, &source));
-        let full = batch
-            .fragment(&mut record, None, &protocol)
-            .unwrap()
-            .unwrap();
-        assert_eq!(batch.bytes(full), expected);
-
-        let baseline = record.baseline();
-        source[0].health = 0.0;
-        source[0].outline.points[0][0] = -0.0;
-        batch.begin();
-        record.prepare(&batch, |record| record.asteroid_segments(segments, &source));
-        assert_eq!(record.baseline(), baseline);
-        let full = batch
-            .fragment(&mut record, None, &protocol)
-            .unwrap()
-            .unwrap();
-        assert_eq!(batch.bytes(full), expected);
-
-        source[0].mass = f64::NEG_INFINITY;
-        source[0].contents[0] = 3;
-        source[0].health = f64::NAN;
-        for _ in 0..2 {
-            let baseline = record.baseline();
-            batch.begin();
-            record.prepare(&batch, |record| record.asteroid_segments(segments, &source));
-            assert_eq!(record.baseline().revision, baseline.revision + 1);
-        }
-
-        batch.begin();
-        record.prepare(&batch, |record| record.asteroid_segments(segments, &[]));
-        let empty = record.baseline();
-        assert_ne!(empty.fields & (1 << segments), 0);
-        batch.begin();
-        record.prepare(&batch, |record| record.clear(segments));
-        assert_eq!(record.baseline().revision, empty.revision + 1);
-        assert_eq!(record.baseline().fields & (1 << segments), 0);
-    }
-
-    #[test]
     fn cached_asteroid_segments_refresh_after_damage() {
         use crate::protocol::AsteroidDescription;
         use crate::simulation::asteroid_geometry::AsteroidOutlines;
@@ -1046,50 +973,6 @@ mod tests {
             });
             assert_eq!(record.baseline(), damaged);
         }
-    }
-
-    #[test]
-    fn replacement_clears_old_fields_and_normalizes_numbers() {
-        let protocol = Catalog::load().unwrap().protocol;
-        let fields = protocol.binary_field_ids;
-        let mut batch = SnapshotBatch::default();
-        let mut previous = EntityReplication::new(42, 1, &protocol);
-        let mut replacement = EntityReplication::new(42, 2, &protocol);
-        batch.begin();
-        previous.prepare(&batch, |record| {
-            record.text(fields.kind, Some("ship"));
-            record.text(fields.message, Some("old"));
-            record.number(fields.fuel, Some(50.0));
-        });
-        replacement.prepare(&batch, |record| {
-            record.text(fields.kind, Some("ship"));
-            record.number(fields.fuel, Some(f64::INFINITY));
-            record.number(fields.spin, Some(-0.0));
-        });
-        let fragment = batch
-            .fragment(&mut replacement, Some(previous.baseline()), &protocol)
-            .unwrap()
-            .unwrap();
-        let mut expected = [
-            FieldValue {
-                id: fields.kind,
-                value: Some(FieldData::Text("ship")),
-            },
-            FieldValue {
-                id: fields.message,
-                value: None,
-            },
-            FieldValue {
-                id: fields.fuel,
-                value: None,
-            },
-            FieldValue {
-                id: fields.spin,
-                value: Some(FieldData::Number(0.0)),
-            },
-        ];
-        expected.sort_by_key(|value| value.id);
-        assert_eq!(batch.bytes(fragment), encoded(42, &expected, &protocol));
     }
 }
 

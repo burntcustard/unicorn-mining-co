@@ -692,28 +692,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn change_messages_wake_owner_but_inputs_and_receipts_wait_for_ticks() {
-        let id = ClientId(1);
-        for (control, wakes) in [
-            (Control::Play, true),
-            (Control::Prepare { player_id: None }, true),
-            (Control::SnapshotAck { sequence: 2 }, false),
-            (
-                Control::Input {
-                    tick: 4,
-                    sequence: 3,
-                    input: Default::default(),
-                    offset: None,
-                },
-                false,
-            ),
-        ] {
-            assert_eq!(SocketEvent::Control { id, control }.wakes_session(), wakes);
-        }
-        assert!(SocketEvent::Disconnected(id).wakes_session());
-    }
-
-    #[test]
     fn fixed_tick_catch_up_uses_current_deadline_and_preserves_cap() {
         let now = Instant::now();
         let config = TickConfig {

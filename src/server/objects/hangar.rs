@@ -58,18 +58,22 @@ impl Ship {
         Ok(())
     }
 
-    pub fn repair_in_hangar(
-        &mut self,
-        credits: &mut f64,
-        catalog: &Catalog,
-    ) -> Result<(), &'static str> {
+    pub fn total_repair_cost(&self) -> f64 {
         let mut total = self.repair_cost(None);
         for (index, mount) in self.craft.mounts.iter().enumerate() {
             if self.craft.hulls[mount.hull].present {
                 total += self.repair_cost(Some(index));
             }
         }
-        if *credits < total {
+        total
+    }
+
+    pub fn repair_in_hangar(
+        &mut self,
+        credits: &mut f64,
+        catalog: &Catalog,
+    ) -> Result<(), &'static str> {
+        if *credits < self.total_repair_cost() {
             return Err("Insufficient funds.");
         }
 
