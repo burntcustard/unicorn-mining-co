@@ -306,3 +306,237 @@ pub fn fragment_collision_outline(outline: &ShapeOutline) -> Vec<Point> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::simulation::asteroid::{Asteroid, AsteroidProperties};
+    use crate::simulation::asteroid_geometry::AsteroidOutlines;
+    use crate::simulation::game_object::ObjectProperties;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Properties {
+        id: i64,
+        contents: Vec<i32>,
+        #[serde(default)]
+        point_count: usize,
+        radius_even: Option<f64>,
+        #[serde(flatten)]
+        object: ObjectProperties,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Step {
+        id: i64,
+        segment_index: usize,
+        changed: bool,
+        events: Value,
+        entities: Value,
+    }
+
+    #[derive(Deserialize)]
+    struct Sample {
+        properties: Properties,
+        steps: Vec<Step>,
+        drops: Value,
+        debris: Value,
+    }
+
+    fn assert_record(actual: &Value, expected: &Value, path: &str) {
+        match (actual, expected) {
+            (Value::Object(actual), Value::Object(expected)) => {
+                assert_eq!(actual.len(), expected.len(), "{path}");
+                for (name, field) in actual {
+                    let expected = expected
+                        .get(name)
+                        .unwrap_or_else(|| panic!("{path}.{name} missing"));
+                    assert_record(field, expected, &format!("{path}.{name}"));
+                }
+            }
+            (Value::Array(actual), Value::Array(expected)) => {
+                assert_eq!(actual.len(), expected.len(), "{path}");
+                for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+                    assert_record(actual, expected, &format!("{path}[{index}]"));
+                }
+            }
+            (Value::Number(actual), Value::Number(expected)) if actual.is_f64() => {
+                let actual = actual.as_f64().unwrap();
+                let expected = expected.as_f64().unwrap();
+                assert!(
+                    (actual - expected).abs() <= 2e-8,
+                    "{path}: {actual} != {expected}"
+                );
+            }
+            _ => assert_eq!(actual, expected, "{path}"),
+        }
+    }
+
+    fn record_fragment(asteroid: &Asteroid) -> Value {
+        let object = &asteroid.object;
+        let segments: Vec<_> = asteroid
+            .segments()
+            .unwrap_or_default()
+            .iter()
+            .map(|segment| {
+                json!({
+                    "contents": segment.contents,
+                    "mass": segment.mass,
+                    "health": segment.health,
+                    "maxHealth": segment.max_health,
+                    "shapeOutline": segment.outline.points,
+                })
+            })
+            .collect();
+
+        json!({
+            "id": object.id,
+            "position": object.position,
+            "velocity": object.velocity,
+            "rotation": object.rotation,
+            "spin": object.spin,
+            "radius": object.radius,
+            "mass": object.mass,
+            "health": object.health,
+            "maxHealth": asteroid.max_health,
+            "decay": object.decay,
+            "decaying": asteroid.decaying(),
+            "angularDrag": object.angular_drag,
+            "contents": asteroid.contents,
+            "outline": asteroid.outline().points,
+            "segments": segments,
+        })
+    }
+
+    #[test]
+    fn split_and_destroy_match_recorded_asteroid_fragments()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let catalog = Catalog::load()?;
+        let mut outlines = AsteroidOutlines::default();
+        let samples: Vec<Sample> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/asteroids.json"
+        )))?;
+
+        for (sample_index, sample) in samples.into_iter().enumerate() {
+            let properties = sample.properties;
+            let mut initial_contents = properties.contents.clone();
+            initial_contents.sort_unstable();
+            let mut asteroid = Asteroid::new(
+                properties.id,
+                AsteroidProperties {
+                    object: properties.object,
+                    contents: properties.contents,
+                    point_count: properties.point_count,
+                    radius_even: properties.radius_even,
+                    ..AsteroidProperties::default()
+                },
+                &catalog,
+                &mut outlines,
+            );
+            asteroid.lock_geometry();
+            let mut asteroids = vec![asteroid];
+            let mut next_id = properties.id + 1;
+
+            for (step_index, step) in sample.steps.into_iter().enumerate() {
+                let path = format!("sample {sample_index} step {step_index}");
+                let slot = asteroids
+                    .iter()
+                    .position(|asteroid| asteroid.object.id == step.id)
+                    .unwrap_or_else(|| panic!("{path}: target {} missing", step.id));
+                let target = &mut asteroids[slot];
+                let health =
+                    target.segments().expect("target has segments")[step.segment_index].health;
+                let (_, result) = target.hit(Some(step.segment_index), health, &catalog);
+                assert_eq!(result.is_some(), step.changed, "{path}");
+
+                let mut events = Vec::new();
+                if let Some(result) = result {
+                    let FractureEffect::Split(children) = result else {
+                        panic!("{path}: segment damage should split the asteroid");
+                    };
+                    let parent = asteroids.remove(slot);
+                    let mass: f64 = children.iter().map(|child| child.mass).sum();
+                    assert!(
+                        (mass - parent.object.mass).abs() <= 2e-8,
+                        "{path}: split mass"
+                    );
+                    let mut child_ids = Vec::new();
+                    for child in children {
+                        child_ids.push(next_id);
+                        asteroids.push(Asteroid::from_fragment(
+                            next_id,
+                            child,
+                            &catalog,
+                            &mut outlines,
+                        ));
+                        next_id += 1;
+                    }
+                    events.push(json!({"type": "asteroidSplit", "asteroidId": step.id, "childIds": child_ids}));
+                }
+                let records = asteroids.iter().map(record_fragment).collect();
+                assert_record(
+                    &Value::Array(events),
+                    &step.events,
+                    &format!("{path} events"),
+                );
+                assert_record(
+                    &Value::Array(records),
+                    &step.entities,
+                    &format!("{path} entities"),
+                );
+            }
+
+            let mut resources = Vec::new();
+            let mut item_records = Vec::new();
+            let mut debris_records = Vec::new();
+            for mut asteroid in asteroids {
+                let (_, result) = asteroid.hit(None, asteroid.object.health, &catalog);
+                let Some(FractureEffect::Destroyed { drops, debris }) = result else {
+                    panic!("sample {sample_index}: asteroid with depleted health must break apart");
+                };
+                for item in drops {
+                    resources.push(item.resource);
+                    item_records.push(json!({
+                        "id": next_id,
+                        "position": item.motion.position,
+                        "velocity": item.motion.velocity,
+                        "rotation": item.motion.rotation,
+                        "spin": item.motion.spin,
+                        "resource": item.resource,
+                    }));
+                    next_id += 1;
+                }
+                for fragment in debris {
+                    let debris =
+                        Asteroid::from_fragment(next_id, fragment, &catalog, &mut outlines);
+                    resources.extend_from_slice(&debris.contents);
+                    debris_records.push(record_fragment(&debris));
+                    next_id += 1;
+                }
+            }
+
+            resources.sort_unstable();
+            assert_eq!(
+                resources, initial_contents,
+                "sample {sample_index}: resources"
+            );
+            assert_record(
+                &Value::Array(item_records),
+                &sample.drops,
+                &format!("sample {sample_index} drops"),
+            );
+            assert_record(
+                &Value::Array(debris_records),
+                &sample.debris,
+                &format!("sample {sample_index} debris"),
+            );
+        }
+
+        Ok(())
+    }
+}
