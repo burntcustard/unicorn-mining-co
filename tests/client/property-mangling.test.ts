@@ -11,7 +11,10 @@ import {
   viteBackground,
 } from '../../plugins/build-plugins.ts';
 import { replacePreTerser } from '../../plugins/replace-pre-terser.ts';
-import { testBuildPlugin } from '../support/build-plugin.ts';
+import {
+  runProductionScenario,
+  testBuildPlugin,
+} from '../support/build-plugin.ts';
 
 const pathSource = `import '../shape-distance'; export * from "../../distance-shape"; export function distance() {} const value = Vec.distance(a, b); const state = { distance: 1 }; state.distance = -distance;`;
 
@@ -189,6 +192,41 @@ export async function run() {
 } finally {
   await rm(directory, { recursive: true, force: true });
 }
+
+await runProductionScenario({
+  name: 'prediction-fuel-key',
+  source: `
+    import assert from 'node:assert/strict';
+    import { createPlayerShip } from './client/objects/create-ship';
+    import { PredictionManager } from './client/prediction/prediction';
+    import { emptyPlayerInput } from './client/protocol/input';
+    import { EntityState } from './client/simulation/entity-state';
+    import { addEntity, addPlayer, createWorld } from './client/simulation/world';
+    import { cloneEntity } from './client/simulation/world-state';
+
+    const world = createWorld();
+    const ship = addEntity(world, createPlayerShip(world, { playerNumber: 1 }));
+    addPlayer(world, { playerNumber: 1, shipId: ship.id });
+    const prediction = new PredictionManager({ world });
+    prediction.setLocalPlayer({ playerNumber: 1 });
+
+    const checkpoint = new EntityState(ship);
+    assert.equal(checkpoint.fuel, ship.fuel, 'the production checkpoint reads captured fuel');
+
+    const server = cloneEntity({ entity: ship });
+    prediction.step({ input: emptyPlayerInput(), send() {} });
+    const predictedX = ship.position.x;
+
+    // A position difference inside the tolerance reveals an unwanted replay.
+    server.position.x += 0.125;
+    prediction.reconcile({ tick: 0, entities: [server] });
+    assert.equal(ship.position.x, predictedX, 'matching fuel preserves local prediction');
+
+    server.fuel -= 1;
+    prediction.reconcile({ tick: 0, entities: [server] });
+    assert.equal(ship.fuel, server.fuel, 'different fuel triggers reconciliation');
+  `,
+});
 
 const htmlPlugin = buildHtmlPlugin();
 
