@@ -155,7 +155,7 @@ const catalog = {
     controlMessageIds,
     dockActionIds,
     entityKindIds,
-    modulePalettes: Object.values(colors),
+    palettes: Object.values(colors),
   },
   simulation,
   regionGeneration,

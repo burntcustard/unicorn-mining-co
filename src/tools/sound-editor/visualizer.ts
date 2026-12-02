@@ -194,7 +194,7 @@ export const createSoundVisualizer = ({
       });
 
       if (layers.length > 3) {
-        ctx.fillStyle = '#ccd';
+        ctx.fillStyle = '#bbc';
         ctx.textAlign = 'right';
         ctx.fillText(`+${layers.length - 3}`, width - 4, 14);
         ctx.textAlign = 'left';

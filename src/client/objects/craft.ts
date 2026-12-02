@@ -36,7 +36,7 @@ import {
   rotatePoint,
 } from '../utilities/geometry';
 import { GameObject, type RenderOptions } from './game-object';
-import { colors, shadesOf } from '../../specs/colors';
+import { colors } from '../../specs/colors';
 import { applyForce } from '../physics/apply-force';
 import { outerEdges } from '../utilities/polygon';
 import { type Contact, type Collider } from '../collision/types';
@@ -1047,7 +1047,7 @@ export class Craft extends GameObject {
         ? aimRotation
         : approach(0, aimRotation, module.aimLimit ?? 0);
 
-      module.shades = state.shades ? shadesOf(state.shades) : undefined;
+      module.shades = state.shades;
 
       if (state.mount >= 0) {
         const mount = mounts[state.mount];

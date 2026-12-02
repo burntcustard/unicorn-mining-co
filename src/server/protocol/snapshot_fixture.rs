@@ -43,7 +43,9 @@ pub(super) fn full_snapshot(catalog: &Catalog) -> Result<String, ProtocolError> 
     let item = sorted_record(25, &mut item_fields);
     let cargo = [CargoEntry::ModuleIndex(2.0), CargoEntry::Entity(item)];
 
-    let shades = ["#fff".into(), "#000".into()];
+    let palette = ids
+        .palette_index(&catalog.colors["black"])
+        .ok_or(ProtocolError::Snapshot)?;
     let modules = [ModuleState {
         r#type: 12.0,
         mount: 2.0,
@@ -87,7 +89,7 @@ pub(super) fn full_snapshot(catalog: &Catalog) -> Result<String, ProtocolError> 
         field(f.stored_power, Number(12.5)),
         field(f.transit_time, Number(-1.25)),
         field(f.transit_gate, Number(987.0)),
-        field(f.shades, Strings(&shades)),
+        field(f.shades, Palette(palette)),
         field(f.hull_health, Numbers(&[8.0, 20.0, 40.0])),
         field(f.modules, Modules(&modules)),
         field(f.cargo_contents, Cargo(&cargo)),
