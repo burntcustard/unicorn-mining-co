@@ -181,6 +181,34 @@ try {
     'a turret without an offset ejects from the mount center',
   );
 
+  // Snapshots report the cooldown at the end of the display frame.
+  const observe = (age: number, dt: number) => {
+    clearAutogunShells();
+    const observed = new AutogunTurret();
+
+    craft.fit(observed, turretMount);
+    observed.fireCooldown = observed.fireInterval - age / 1000;
+
+    observed.updateVisual({
+      dt: dt / 1000,
+      craft,
+      segments: craft.segmentsAtMount(turretMount),
+    });
+
+    updateAutogunShells({ dt, objects: [], poses });
+    return draw(upperLayer);
+  };
+
+  observe(0, 0);
+  updateAutogunShells({ dt: 50, objects: [], poses });
+  const onTime = draw(upperLayer);
+
+  assert.equal(onTime.length, 1);
+  assert(Vec.distance(observe(50, 16)[0], onTime[0]) < 1e-9);
+  assert.equal(observe(25, 16).length, 0);
+  updateAutogunShells({ dt: 11, objects: [], poses });
+  assert.equal(draw(upperLayer).length, 1);
+
   const upperTrajectory = (objects: GameObject[]) => {
     clearAutogunShells();
 

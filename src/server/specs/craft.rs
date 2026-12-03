@@ -16,6 +16,7 @@ pub struct ModelPart {
     pub radius: f64,
     pub covers: bool,
     pub turret_base: bool,
+    pub exposed_from_x: Option<f64>,
     pub deployment: Option<Box<Deployment>>,
 }
 

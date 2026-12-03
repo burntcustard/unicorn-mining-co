@@ -131,10 +131,29 @@ pub(super) struct CraftColliderCache {
 }
 
 impl ModelColliderPlan {
-    fn update(&mut self, key: ModelKey, module: &Module, part: &ModelPart, index: usize) {
-        if self.key == Some(key) {
-            return;
+    fn clip_to_opening(&mut self, x: f64, aim: f64) {
+        let (sin, cos) = aim.sin_cos();
+        let distance = |p: Point| (p[0] + self.middle.x) * cos + (p[1] + self.middle.y) * sin - x;
+        let mut previous = *self.outline.last().unwrap();
+        let mut before = distance(previous);
+        for point in std::mem::take(&mut self.outline) {
+            let d = distance(point);
+            if before * d < 0.0 {
+                let t = before / (before - d);
+                self.outline.push([
+                    previous[0] + (point[0] - previous[0]) * t,
+                    previous[1] + (point[1] - previous[1]) * t,
+                ]);
+            }
+            if d >= 0.0 {
+                self.outline.push(point);
+            }
+            previous = point;
+            before = d;
         }
+    }
+
+    fn update(&mut self, key: ModelKey, module: &Module, part: &ModelPart, index: usize) {
         let previous = self.key.replace(key);
         self.outline.clear();
         self.middle = Vector::ZERO;
@@ -443,7 +462,14 @@ impl Craft {
                     aim_rotation: module.aim_rotation,
                     retraction,
                 };
-                plan.update(key, spec, model, index);
+                if plan.key != Some(key) {
+                    plan.update(key, spec, model, index);
+                    if let Some(x) = model.exposed_from_x
+                        && !plan.outline.is_empty()
+                    {
+                        plan.clip_to_opening(x, key.aim_rotation);
+                    }
+                }
             }
         }
 
@@ -551,7 +577,12 @@ impl Craft {
                 } else {
                     0.0
                 };
-                if plan.radius != 0.0 && !plan.radius.is_nan() {
+                if plan.radius != 0.0
+                    && !plan.radius.is_nan()
+                    && !(model.exposed_from_x.is_some()
+                        && !model.points.is_empty()
+                        && plan.outline.len() < 3)
+                {
                     add_collider(
                         (z_index, 1, module.fitted_order, model_part * 2),
                         model.covers,
@@ -1010,6 +1041,83 @@ mod tests {
             let [x, y] = plan.outline[0];
             assert!((x - expected[0]).abs() < 1e-9 && (y - expected[1]).abs() < 1e-9);
             assert_eq!(plan.radius, radius);
+        }
+    }
+
+    #[test]
+    fn plasma_receiver_clips_live_colliders_and_preserves_wreckage() {
+        let catalog = Catalog::load().unwrap();
+        let mut next = 0;
+        let mut ship =
+            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
+                next -= 1;
+                next
+            })
+            .unwrap();
+        let id = "plasmaAcceleratorTurret";
+        let mount = ship
+            .craft
+            .mounts
+            .iter()
+            .position(|mount| mount.accepts(id))
+            .unwrap();
+        let spec = &catalog.module_specs[id];
+        ship.fit(
+            mount,
+            Some(super::super::craft::InstalledModule::new(
+                -100,
+                id.into(),
+                spec.clone(),
+            )),
+        );
+        ship.craft.set_module_active(id, true);
+        ship.craft
+            .update_modules(spec.activation_duration * 0.1, 1.0, None);
+        let backing = spec
+            .model
+            .iter()
+            .position(|m| m.exposed_from_x.is_some())
+            .unwrap();
+        for aim in [0.0_f64, 0.7, -std::f64::consts::FRAC_PI_2] {
+            ship.craft.mounts[mount]
+                .module
+                .as_mut()
+                .unwrap()
+                .aim_rotation = aim;
+            let along = |p: &Point| p[0] * aim.cos() + p[1] * aim.sin();
+            ship.with_colliders(|colliders| {
+                let mut exposed = Vec::new();
+                for collider in colliders {
+                    if let ColliderPart::Module {
+                        mount: index,
+                        model_part,
+                    } = collider.user_data.part
+                        && index == mount
+                        && let Some(x) = spec.model[model_part].exposed_from_x
+                    {
+                        let points = collider.outline.unwrap();
+                        assert!(points.iter().all(|p| along(p) >= x - 1e-9));
+                        if model_part == backing {
+                            assert!(
+                                (points.iter().map(along).fold(f64::INFINITY, f64::min) - x).abs()
+                                    < 1e-9
+                            );
+                        }
+                        exposed.push(model_part);
+                    }
+                }
+                assert!(exposed.contains(&backing));
+                assert!(
+                    exposed.len()
+                        < spec
+                            .model
+                            .iter()
+                            .filter(|m| m.exposed_from_x.is_some())
+                            .count()
+                );
+            });
+            let (_, _, full) = ship.craft.module_wreckage_shape(mount, backing).unwrap();
+            assert!((full.iter().map(along).fold(f64::INFINITY, f64::min) + 14.25).abs() < 1e-9);
         }
     }
 

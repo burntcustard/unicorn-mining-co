@@ -35,6 +35,7 @@ export class Weapon extends Module {
   chargeCooldown = this.chargeDuration ?? 0;
 
   updateVisual({
+    dt,
     craft,
     segments,
     effects = true,
@@ -49,6 +50,8 @@ export class Weapon extends Module {
     this.presentShot({
       craft,
       segments,
+      // The shell update advances this frame's dt after observing its end-of-frame cooldown.
+      age: (this.fireInterval - this.fireCooldown - dt) * 1000,
       ready:
         Math.max(this.fireCooldown, this.chargeCooldown) <= 1e-9 &&
         segments.some(
@@ -64,11 +67,13 @@ export class Weapon extends Module {
   presentShot({
     craft,
     deadline,
+    age = 0,
     ready = false,
     segments,
   }: {
     craft: Craft;
     deadline?: number;
+    age?: number;
     ready?: boolean;
     segments?: Segment[];
   }) {
@@ -156,6 +161,7 @@ export class Weapon extends Module {
           rotation: this.aimRotation,
           side,
           turret: this.turret,
+          age: this.turret ? age : 0,
         });
       } else if (plasma) {
         playSound('plasma-accelerator-fire', { id: this.id });

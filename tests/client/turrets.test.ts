@@ -72,13 +72,37 @@ for (const Type of [Autogun, Laser, PlasmaAccelerator, AutogunTurret, LaserTurre
   };
   check([]);
   ship.setModuleActive({ module: Type, active: true });
-  ship.updateModules(simulationStep);
+  ship.updateModules(gun.activationDuration);
   check(parts);
   ship.setModuleActive({ module: Type, active: false });
   ship.updateModules(10);
   check([]);
   mount.retractionDistance = 0;
   check(gun.turret ? [] : parts);
+}
+
+// The receiver clips mounted hitboxes, while detached parts retain their whole posed outline.
+for (const aim of [0, 0.7, -Math.PI / 2]) {
+  const { ship, gun, mount } = fixture(PlasmaAcceleratorTurret);
+  ship.setModuleActive({ module: PlasmaAcceleratorTurret, active: true });
+  ship.updateModules(gun.activationDuration * 0.1);
+  gun.aimRotation = aim;
+  const barrel = ship.segmentsAtMount(mount).filter(part => part.exposedFromX !== undefined);
+  const backing = barrel[0];
+  const along = ([x, y]) => x * Math.cos(aim) + y * Math.sin(aim);
+  const colliders = ship.hitbox().filter(c => barrel.includes(c.segment));
+  const visible = colliders.find(c => c.segment === backing).shapeOutline;
+  close(Math.min(...visible.map(along)), backing.exposedFromX);
+  close(Math.max(...visible.map(along)), Math.max(...backing.points(backing).map(along)));
+  assert(colliders.every(c => c.shapeOutline.every(p => along(p) >= backing.exposedFromX - 1e-9)));
+  assert(colliders.length < barrel.length, 'fully concealed parts have no collider');
+  const full = backing.points(backing);
+  close(Math.min(...full.map(along)), -14.25);
+  ship.detach(mount);
+  const fragment = [...ship.world.entities.values()].find(entity => entity.wreckage);
+  assert(fragment.wreckage.some(part => part.shapeOutline?.length === full.length &&
+    part.shapeOutline.every(([x, y], i) => x === full[i][0] && y === full[i][1])),
+    'detached backing retains its concealed vertices');
 }
 
 // A shot crossing the bounds of a collapsed barrel still reaches a target behind it.

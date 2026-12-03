@@ -74,12 +74,14 @@ export const ejectAutogunShell = ({
   rotation,
   side,
   turret = false,
+  age = 0,
 }: {
   craft: Craft;
   position: Vec.Value;
   rotation: number;
   side: number;
   turret?: boolean;
+  age?: number;
 }) => {
   const shell: Shell = spareShells.pop() ?? {
     position: Vec.create(),
@@ -110,7 +112,7 @@ export const ejectAutogunShell = ({
   );
   shell.rotation = turret ? rotation : rotation + (Math.random() - 0.5) * 0.5;
   shell.spin = side * (4 + Math.random() * 6);
-  shell.age = turret ? -turretEjectionDelay : 0;
+  shell.age = age - (turret ? turretEjectionDelay : 0);
   shell.duration = 500 + Math.random() * 500;
   shells.push(shell);
 };

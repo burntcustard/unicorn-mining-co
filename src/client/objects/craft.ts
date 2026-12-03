@@ -38,7 +38,7 @@ import {
 import { GameObject, type RenderOptions } from './game-object';
 import { colors } from '../../specs/colors';
 import { applyForce } from '../physics/apply-force';
-import { outerEdges } from '../utilities/polygon';
+import { clipToOpening, outerEdges } from '../utilities/polygon';
 import { type Contact, type Collider } from '../collision/types';
 import { cargoContactAllowed } from './modules/cargo-hatch';
 import { hullColliders } from '../collision/hull-colliders';
@@ -716,10 +716,21 @@ export class Craft extends GameObject {
       if (collidingOnly && !collides) continue;
 
       const { bounciness, friction, collisionMargin } = segment.module;
-      const points =
+      let points =
         typeof segment.points === 'function'
           ? segment.points(segment)
           : segment.points;
+
+      if (points?.length && segment.exposedFromX !== undefined) {
+        points = clipToOpening(
+          points,
+          segment.exposedFromX,
+          segment.module.aimRotation,
+        );
+
+        if (points.length < 3) continue;
+      }
+
       const middle = segment.middle;
       const middleX = middle ? middle[0] : 0;
       const middleY = middle ? middle[1] : 0;

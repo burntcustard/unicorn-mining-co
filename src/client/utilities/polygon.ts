@@ -37,6 +37,38 @@ export const createPolygon = ({
     return [Math.cos(angle) * reach, Math.sin(angle) * reach];
   });
 
+// Keep the part of a posed outline in front of the receiver opening.
+export function clipToOpening(
+  points: ShapeOutline,
+  x: number,
+  aim: number,
+): ShapeOutline {
+  const cos = Math.cos(aim);
+  const sin = Math.sin(aim);
+  const clipped: ShapeOutline = [];
+  let previous = points.at(-1)!;
+  let before = previous[0] * cos + previous[1] * sin - x;
+
+  for (const point of points) {
+    const distance = point[0] * cos + point[1] * sin - x;
+
+    if (before * distance < 0) {
+      const t = before / (before - distance);
+
+      clipped.push([
+        previous[0] + (point[0] - previous[0]) * t,
+        previous[1] + (point[1] - previous[1]) * t,
+      ]);
+    }
+
+    if (distance >= 0) clipped.push(point);
+    previous = point;
+    before = distance;
+  }
+
+  return clipped;
+}
+
 export const radiusOf = (points: number[][], center: Point = [0, 0]) =>
   Math.max(...points.map(([x, y]) => Math.hypot(x - center[0], y - center[1])));
 
