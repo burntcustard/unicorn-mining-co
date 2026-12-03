@@ -16,6 +16,21 @@ pub struct ModelPart {
     pub radius: f64,
     pub covers: bool,
     pub turret_base: bool,
+    pub deployment: Option<Box<Deployment>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Deployment {
+    pub radius: f64,
+    pub pivot: Vector,
+    pub frames: Vec<DeploymentFrame>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DeploymentFrame {
+    pub at: f64,
+    pub angle: f64,
+    pub points: Vec<Point>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]

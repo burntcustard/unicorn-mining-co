@@ -15,6 +15,25 @@ type ModuleModelPart = {
   radius?: number;
   // Circular support below the barrels, fixed in place during deployment.
   turretBase?: boolean;
+  // Draw this fitting in the paint of the hull segment carrying its mount.
+  hullPaint?: boolean;
+  // The receiver conceals everything behind this plane in weapon coordinates.
+  exposedFromX?: number;
+  // A case ejection cover tips away from the viewer around this local X.
+  ejectionHingeX?: number;
+  deployment?: {
+    // Offset and scale from deployed coordinates to the parked position.
+    offsetX?: number;
+    offsetY?: number;
+    scaleX?: number;
+    // Unfold about the mount center before the slide starts.
+    fold?: { axis: 'length' | 'width'; scale: number };
+    // Fraction of the deployment cycle during which this part slides.
+    start?: number;
+    end?: number;
+    // Fixed pivot in weapon coordinates and angle from deployed to parked.
+    hinge?: { x: number; y: number; angle: number };
+  };
   lines?: number[][][];
   // Width of this part's lines in game units; defaults to the outline width.
   lineWidth?: number;
@@ -202,6 +221,8 @@ export type ModuleSpec = ModuleValues &
       }
     | {
         behavior: 'weapon';
+        // Fore/aft casing origin on a fully extended turret, measured from its pivot.
+        ejectionOffsetX?: number;
         damage: number;
         fireInterval: number;
         projectile: NonNullable<ModuleValues['projectile']>;

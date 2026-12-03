@@ -94,7 +94,7 @@ class LaserModule extends Module {
     }
   }
 
-  render(options: ModuleRenderOptions) {
+  protected drawModel(options: ModuleRenderOptions) {
     const { segment, pose } = options;
     const craft = options.craft as Ship;
 
@@ -120,7 +120,7 @@ class LaserModule extends Module {
         draw: () => {
           game.ctx.save();
           game.ctx.rotate(-this.aimRotation);
-          super.render(options);
+          super.drawModel(options);
           game.ctx.restore();
         },
       });
@@ -130,7 +130,7 @@ class LaserModule extends Module {
       return;
     }
 
-    super.render(options);
+    super.drawModel(options);
   }
 }
 

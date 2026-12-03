@@ -52,7 +52,7 @@ import { simulationStep } from '${root}/src/specs/simulation.ts';
 import { flight } from '${root}/src/specs/control-ship.ts';
 import { mustang } from '${root}/src/specs/ships/mustang.ts';
 import { Ship } from '${root}/src/client/objects/ship.ts';
-import { moduleSpecForSimulation } from '${root}/src/client/utilities/module-spec.ts';
+import { moduleSpecForSimulation } from '${root}/src/specs/modules/simulation.ts';
 import * as Vec from '${root}/src/client/utilities/vector.ts';
 globalThis.Path2D = class {
   moveTo() {}

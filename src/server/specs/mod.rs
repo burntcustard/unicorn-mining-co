@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::utilities::vector::Vector;
 pub use craft::{
-    Booster, CargoGeometry, CargoStock, DrillTip, HullSegment, InitialModule, ModelPart, Module,
-    MountPoint, Projectile, ProjectileExplosion, Ship, ShipOffer, Station,
+    Booster, CargoGeometry, CargoStock, Deployment, DrillTip, HullSegment, InitialModule,
+    ModelPart, Module, MountPoint, Projectile, ProjectileExplosion, Ship, ShipOffer, Station,
 };
 pub use npc::{Collector, CollectorDialog, Marauder, Miner, NpcMovement, Pirate, PirateDialog};
 pub use objects::{Item, JumpGate, JumpGateDialog, NavBeacon, Portal, Wormhole};

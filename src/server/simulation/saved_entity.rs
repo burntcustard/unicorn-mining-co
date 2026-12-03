@@ -421,10 +421,7 @@ impl SavedCraft {
             mount.health_activated = saved.health_activated;
             if let Some(module) = &mut mount.module {
                 module.fitted_order = order;
-                for (part, [active, progress]) in module.parts.iter_mut().zip(saved.active) {
-                    part.active = active;
-                    part.activation_progress = progress;
-                }
+                module.restore_activation(&saved.active);
             }
             craft.fitted_order = craft.fitted_order.max(order);
         }
@@ -508,6 +505,51 @@ mod tests {
         let state: SavedModel = ciborium::from_reader(bytes.as_slice())?;
         let mut outlines = AsteroidOutlines::default();
         state.restore(catalog, &mut outlines).map_err(Into::into)
+    }
+
+    #[test]
+    fn older_turret_saves_restore_deployment_on_new_model_parts()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::objects::ship::Ship;
+
+        let catalog = Catalog::load()?;
+        let empty_ship = || Ship::new(1, "mustang", ObjectProperties::default(), &catalog).unwrap();
+        for (id, old_count) in [
+            ("autogunTurret", 5),
+            ("laserTurret", 5),
+            ("plasmaAcceleratorTurret", 6),
+        ] {
+            let mut ship = empty_ship();
+            let mount = ship
+                .craft
+                .mounts
+                .iter()
+                .position(|m| m.accepts(id))
+                .unwrap();
+            let module = InstalledModule::new(2, id.into(), Arc::clone(&catalog.module_specs[id]));
+            ship.fit(mount, Some(module));
+            for pose in [[1.0, 0.4], [0.0, 0.7]] {
+                let mut saved = SavedShip::capture(&ship, &catalog);
+                saved.modules[0].active = vec![pose; old_count];
+                let player_ship = saved.restore(1, &catalog)?;
+
+                let mut world_save = SavedCraft::capture(&ship.craft, false, false);
+                world_save.modules[0].active = vec![pose; old_count];
+                let mut world_ship = empty_ship();
+                world_save.restore(&mut world_ship.craft, &catalog)?;
+
+                for restored in [&player_ship, &world_ship] {
+                    let parts = &restored.craft.mounts[mount].module.as_ref().unwrap().parts;
+                    assert!(parts.len() > old_count);
+                    assert!(
+                        parts
+                            .iter()
+                            .all(|p| [p.active, p.activation_progress] == pose)
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]

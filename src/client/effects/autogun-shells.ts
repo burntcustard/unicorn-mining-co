@@ -1,5 +1,10 @@
 import { colors } from '../../specs/colors';
 import { linearSlop } from '../../specs/physics';
+import {
+  renderingLayers,
+  type RenderingLayer,
+} from '../../specs/rendering-layers';
+import { turretEjectionDelay } from '../../specs/effects/autogun-ejection';
 import { AABB } from '../collision/axis-aligned-bounds';
 import { Manifold, WorldManifold } from '../collision/contact-manifold';
 import { collideCircles } from '../collision/shape/circle-circle-contact';
@@ -24,6 +29,7 @@ const muzzleClearance = 70;
 type Shell = Pose & {
   parent?: Craft;
   ownerId: number;
+  turret: boolean;
   velocity: Vec.Value;
   spin: number;
   age: number;
@@ -64,11 +70,13 @@ export const ejectAutogunShell = ({
   position,
   rotation,
   side,
+  turret = false,
 }: {
   craft: Craft;
   position: Vec.Value;
   rotation: number;
   side: number;
+  turret?: boolean;
 }) => {
   const shell: Shell = spareShells.pop() ?? {
     position: Vec.create(),
@@ -78,22 +86,28 @@ export const ejectAutogunShell = ({
     age: 0,
     duration: 0,
     ownerId: 0,
+    turret,
   };
 
-  const direction = rotation + side * (1.7 + Math.random() * 0.35);
+  const direction =
+    rotation +
+    (turret
+      ? Math.PI + (Math.random() - 0.5) * 0.45
+      : side * (1.7 + Math.random() * 0.35));
   const speed = 95 + Math.random() * 40;
 
   shell.parent = craft;
   shell.ownerId = craft.id;
+  shell.turret = turret;
   Vec.set(shell.position, position);
   Vec.setXY(
     shell.velocity,
     Math.cos(direction) * speed,
     Math.sin(direction) * speed,
   );
-  shell.rotation = rotation + (Math.random() - 0.5) * 0.5;
+  shell.rotation = turret ? rotation : rotation + (Math.random() - 0.5) * 0.5;
   shell.spin = side * (4 + Math.random() * 6);
-  shell.age = 0;
+  shell.age = turret ? -turretEjectionDelay : 0;
   shell.duration = 500 + Math.random() * 500;
   shells.push(shell);
 };
@@ -194,7 +208,11 @@ const moveShell = (shell: Shell, dt: number) => {
   nearby.length = 0;
 
   grid.query(box, ({ userData: body }) => {
-    if (shell.age < muzzleClearance && body.object.id === shell.ownerId) {
+    // Turret casings travel above their source hull. A fixed gun only needs muzzle clearance.
+    if (
+      body.object.id === shell.ownerId &&
+      (shell.turret || shell.age < muzzleClearance)
+    ) {
       return true;
     }
 
@@ -286,31 +304,28 @@ export const clearAutogunShells = () => {
   }
 };
 
-export const renderAutogunShells = ({
-  ctx,
+export const updateAutogunShells = ({
   dt,
   objects,
   poses,
-  view,
 }: {
-  ctx: CanvasRenderingContext2D;
   dt: number;
   objects: readonly GameObject[];
   poses?: ReadonlyMap<number, Pose>;
-  view: { position: Vec.Value; width: number; height: number };
 }) => {
   if (!shells.length) return;
   syncBodies(objects, poses);
-
-  ctx.save();
-  ctx.fillStyle = colors.yellow[2];
-  const opacity = ctx.globalAlpha;
 
   for (let index = shells.length; index--;) {
     const shell = shells[index];
     const { parent, position } = shell;
 
     if (parent) {
+      // Hold the case on the moving mount until the top cover clears it.
+      shell.age = Math.min(0, shell.age + dt);
+
+      if (shell.age < 0) continue;
+
       const pose = poses?.get(parent.id) || parent;
       const velocity =
         bodies.get(parent.id)?.userData.object.velocity ?? parent.velocity;
@@ -329,10 +344,41 @@ export const renderAutogunShells = ({
       shells[index] = shells.at(-1)!;
       shells.pop();
       spareShells.push(shell);
-      continue;
     }
+  }
+
+  if (!shells.length) clearAutogunShells();
+};
+
+export const renderAutogunShells = ({
+  ctx,
+  view,
+  zIndex,
+}: {
+  ctx: CanvasRenderingContext2D;
+  view: { position: Vec.Value; width: number; height: number };
+  zIndex: RenderingLayer;
+}) => {
+  const aboveHull = zIndex === renderingLayers.modulesAboveShipHull;
+
+  if (
+    !shells.length ||
+    (!aboveHull && zIndex !== renderingLayers.modulesInsideShipHull)
+  ) {
+    return;
+  }
+
+  ctx.save();
+  ctx.fillStyle = colors.yellow[2];
+  const opacity = ctx.globalAlpha;
+
+  for (let index = shells.length; index--;) {
+    const shell = shells[index];
+    const { position } = shell;
 
     if (
+      shell.parent ||
+      shell.turret !== aboveHull ||
       position.x + length < view.position.x ||
       position.x - length > view.position.x + view.width ||
       position.y + length < view.position.y ||
@@ -349,6 +395,7 @@ export const renderAutogunShells = ({
     ctx.save();
     ctx.translate(position.x, position.y);
     ctx.rotate(shell.rotation);
+
     ctx.globalAlpha =
       opacity * Math.min(1, (shell.duration - shell.age) / fadeDuration);
     ctx.fill(path);
@@ -356,6 +403,4 @@ export const renderAutogunShells = ({
   }
 
   ctx.restore();
-
-  if (!shells.length) clearAutogunShells();
 };

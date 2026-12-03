@@ -61,7 +61,7 @@
 [ ] Wreck pieces explode in weird way sometimes
 [ ] Wreck should break if rear large piece of ship destroyed
 [x] Make cursor not highlight if the thing went under and un-moving cursor
-[ ] Asteroid chunks with Items in should have mass of the item plus the asteroid
+[x] Asteroid chunks with Items in should have mass of the item plus the asteroid
 [ ] Sell animations
 [x] Projectile ammo should be slightly more expensive
 [x] Fuzzy items inside asteroids

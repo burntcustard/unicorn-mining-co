@@ -1,7 +1,8 @@
-import { moduleSpecForSimulation } from '../../utilities/module-spec';
+import { moduleSpecForSimulation } from '../../../specs/modules/simulation';
 import { withAlpha } from '../../utilities/color';
 import { game } from '../../game';
-import { circlePath, shapePath, linesPath } from '../../utilities/drawing';
+import { drawSegment } from '../../utilities/drawing';
+import { createPath } from '../../utilities/drawing-path';
 import { GameObject } from '../game-object';
 import {
   moduleSpecList,
@@ -89,67 +90,73 @@ export class Module extends GameObject {
     return shade < 0 ? color : shades[shade];
   }
 
-  render({ segment, points, draw, markingsRotation }: ModuleRenderOptions) {
+  render(options: ModuleRenderOptions) {
     super.render({
       draw: () => {
+        const { segment, draw } = options;
+        const { exposedFromX } = segment;
+
+        if (exposedFromX !== undefined) {
+          const { ctx } = game;
+          const extent =
+            segment.radius(segment) +
+            (this.reach ?? 0) +
+            Math.abs(exposedFromX) +
+            ctx.lineWidth;
+          const opening = createPath();
+
+          opening.rect(exposedFromX, -extent, extent * 2, extent * 2);
+          ctx.rotate(this.aimRotation);
+          ctx.clip(opening);
+          ctx.rotate(-this.aimRotation);
+        }
+
         if (draw) {
           draw();
-          return;
-        }
-
-        const { ctx } = game;
-        const shapeOutline =
-          points ??
-          (typeof segment.points === 'function'
-            ? segment.points(segment)
-            : segment.points);
-        const shape = shapeOutline?.length
-          ? shapePath(shapeOutline, segment.unclosed)
-          : segment.radius
-            ? circlePath(segment.radius(segment))
-            : undefined;
-
-        if (!shape) return;
-
-        if (segment.lineJoin) ctx.lineJoin = segment.lineJoin;
-
-        if (segment.lineWidth !== undefined) {
-          ctx.lineWidth = segment.lineWidth;
-        }
-
-        const shades = this.shades || segment.shades;
-        const color =
-          segment.fillShade === undefined
-            ? segment.color
-            : shades[segment.fillShade];
-
-        // Modules default to their darkest shade, a step below the hull's.
-        ctx.fillStyle =
-          segment.fillAlpha !== undefined
-            ? withAlpha({
-                color: color ?? shades[2],
-                alpha: segment.fillAlpha,
-              })
-            : (color ?? shades[0]);
-
-        ctx.strokeStyle = shades[2];
-        ctx.fill(shape);
-        ctx.stroke(
-          segment.shapeOutline ? linesPath(segment.shapeOutline) : shape,
-        );
-
-        const lineRotation = segment.turretBase
-          ? this.aimRotation
-          : markingsRotation;
-
-        if (lineRotation !== undefined && segment.lines) {
-          ctx.save();
-          ctx.rotate(lineRotation);
-          ctx.lineWidth = segment.lineWidth ?? ctx.lineWidth;
-          ctx.stroke(linesPath(segment.lines));
-          ctx.restore();
+        } else {
+          this.drawModel(options);
         }
       },
+    });
+  }
+
+  protected drawModel({
+    segment,
+    points,
+    markingsRotation,
+  }: ModuleRenderOptions) {
+    const { ctx } = game;
+
+    if (segment.lineWidth !== undefined) {
+      ctx.lineWidth = segment.lineWidth;
+    }
+
+    const hull = segment.hullPaint && segment.mount?.hull;
+    const shades = hull?.shades || this.shades || segment.shades;
+    const color = hull
+      ? shades[1]
+      : segment.fillShade === undefined
+        ? segment.color
+        : shades[segment.fillShade];
+
+    // Modules default to their darkest shade, a step below the hull's.
+    ctx.fillStyle =
+      segment.fillAlpha !== undefined
+        ? withAlpha({
+            color: color ?? shades[2],
+            alpha: segment.fillAlpha,
+          })
+        : (color ?? shades[0]);
+
+    ctx.strokeStyle = shades[2];
+
+    drawSegment({
+      ctx,
+      segment,
+      points,
+      markingsRotation: segment.turretBase
+        ? this.aimRotation
+        : (markingsRotation ?? null),
     });
   }
 }

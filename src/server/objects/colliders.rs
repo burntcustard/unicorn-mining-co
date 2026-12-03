@@ -11,11 +11,11 @@ use crate::gameplay::collision_world::{ColliderPart, CollisionEntity, GateMotion
 use crate::gameplay::game_collisions::{ColliderGeometry, ColliderMaterial, GatePanelMotion, Pose};
 use crate::protocol::SimulationEvent;
 use crate::simulation::game_object::GameObject;
-use crate::simulation::geometry::shape_outline_extent;
+use crate::simulation::geometry::{rotate_point, shape_outline_extent};
 use crate::simulation::polygon::radius_of;
 use crate::specs::{
-    CargoGeometry, GAME_OBJECT_FRICTION, HULL_BOUNCINESS, HULL_Z_INDEX, HullSegment, ModelPart,
-    Module, Point,
+    CargoGeometry, Deployment, GAME_OBJECT_FRICTION, HULL_BOUNCINESS, HULL_Z_INDEX, HullSegment,
+    ModelPart, Module, Point,
 };
 use crate::utilities::approach::approach;
 use crate::utilities::vector::Vector;
@@ -139,6 +139,17 @@ impl ModelColliderPlan {
         self.outline.clear();
         self.middle = Vector::ZERO;
         if weapon_barrel(module, part) {
+            let progress = if !key.active && module.discharge_duration > 0.0 {
+                (key.progress * (1.0 + module.discharge_duration / module.activation_duration))
+                    .min(1.0)
+            } else {
+                key.progress
+            };
+            if let Some(deployment) = &part.deployment {
+                self.radius = deployment.radius;
+                deployment.outline(progress, key.aim_rotation, &mut self.outline);
+                return;
+            }
             if previous.is_none_or(|previous| {
                 previous.definition != key.definition
                     || previous.module != key.module
@@ -151,13 +162,6 @@ impl ModelColliderPlan {
                         .max(radius_of(&part.points, [key.retraction, 0.0]));
                 }
             }
-
-            let progress = if !key.active && module.discharge_duration > 0.0 {
-                (key.progress * (1.0 + module.discharge_duration / module.activation_duration))
-                    .min(1.0)
-            } else {
-                key.progress
-            };
             let distance = key.retraction * (1.0 - progress);
             let side = if !module.turret && key.mount_side < 0.0 {
                 -1.0
@@ -218,6 +222,28 @@ impl ModelColliderPlan {
                 point[1] -= self.middle.y;
             }
         }
+    }
+}
+
+impl Deployment {
+    fn outline(&self, progress: f64, aim: f64, outline: &mut SmallVec<[Point; 16]>) {
+        let next = self
+            .frames
+            .partition_point(|frame| frame.at < progress)
+            .clamp(1, self.frames.len() - 1);
+        let from = &self.frames[next - 1];
+        let to = &self.frames[next];
+        let t = ((progress - from.at) / (to.at - from.at)).clamp(0.0, 1.0);
+        let blend = t * t * (3.0 - 2.0 * t);
+        let interpolate = |a: f64, b: f64| a + (b - a) * blend;
+        let (sin, cos) = (interpolate(from.angle, to.angle) + aim).sin_cos();
+        let pivot = rotate_point(self.pivot, aim);
+
+        outline.extend(from.points.iter().zip(&to.points).map(|(a, b)| {
+            let x = interpolate(a[0], b[0]);
+            let y = interpolate(a[1], b[1]);
+            [pivot.x + (x * cos - y * sin), pivot.y + (x * sin + y * cos)]
+        }));
     }
 }
 
@@ -927,6 +953,64 @@ mod tests {
     use crate::specs::Catalog;
 
     use super::*;
+
+    #[test]
+    fn turret_collision_interpolates_deployment_frames_before_aim() {
+        let radius = 2.0f64.hypot(1.0) + 10.0f64.hypot(4.0);
+        let part: ModelPart = serde_json::from_value(serde_json::json!({
+            "deployment": {
+                "radius": radius,
+                "pivot": {"x": 2, "y": 1},
+                "frames": [
+                    {"at": 0.0, "angle": 0.0, "points": [[-4, -4], [0, -4], [0, 2], [-4, 2]]},
+                    {"at": 0.4, "angle": 0.0, "points": [[-6, -4], [2, -4], [2, 2], [-6, 2]]},
+                    {"at": 1.0, "angle": std::f64::consts::FRAC_PI_2, "points": [[-10, -4], [-2, -4], [-2, 2], [-10, 2]]}
+                ]
+            }
+        }))
+        .unwrap();
+        let module = Module {
+            behavior: "weapon".into(),
+            turret: true,
+            activation_duration: 0.5,
+            discharge_duration: 1.0,
+            ..Module::default()
+        };
+        let mut plan = ModelColliderPlan::default();
+        let half_swing = [
+            2.0 - 4.0 * std::f64::consts::FRAC_1_SQRT_2,
+            1.0 - 12.0 * std::f64::consts::FRAC_1_SQRT_2,
+        ];
+        for (progress, active, aim, expected) in [
+            (0.0, true, 0.0, [-2.0, -3.0]),
+            (0.1, true, 0.0, [-2.3125, -3.0]),
+            (0.2, true, 0.0, [-3.0, -3.0]),
+            (0.4, true, 0.0, [-4.0, -3.0]),
+            (0.7, true, 0.0, half_swing),
+            (1.0, true, std::f64::consts::FRAC_PI_2, [9.0, 6.0]),
+            (0.7 / 3.0, false, 0.0, half_swing),
+            (0.0, false, 0.0, [-2.0, -3.0]),
+        ] {
+            plan.update(
+                ModelKey {
+                    module: 1,
+                    definition: 1,
+                    mirror: false,
+                    mount_side: 0.0,
+                    progress,
+                    active,
+                    aim_rotation: aim,
+                    retraction: 15.0,
+                },
+                &module,
+                &part,
+                0,
+            );
+            let [x, y] = plan.outline[0];
+            assert!((x - expected[0]).abs() < 1e-9 && (y - expected[1]).abs() < 1e-9);
+            assert_eq!(plan.radius, radius);
+        }
+    }
 
     #[test]
     fn collision_cache_tracks_hatches_and_shield_expansion() {

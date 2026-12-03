@@ -14,6 +14,7 @@ import { makeAsteroid } from '../../client/simulation/region-generation';
 import { createRandom } from '../../client/utilities/seeded-random';
 import * as Vec from '../../client/utilities/vector';
 import { type GameObject } from '../../client/objects/game-object';
+import { turretExamples } from './turret-examples';
 
 const specs = import.meta.glob<Record<string, unknown>>(
   [
@@ -133,7 +134,12 @@ export const previewMounts = (craft: Craft) =>
   craft.mounts.flatMap((mount, index) => {
     const options = [...moduleTypesById]
       .filter(([, Type]) => mount.fits.includes(Type))
-      .map(([type, Type]) => ({ type, Type, name: Type.name }));
+      .map(([type, Type]) => ({
+        type,
+        Type,
+        name: Type.name,
+        create: () => new Type(),
+      }));
 
     if (!options.length) return [];
     const defaultOption = options.find(({ Type }) => Type === mount.fits[0])!;
@@ -143,7 +149,10 @@ export const previewMounts = (craft: Craft) =>
     return [
       {
         mount,
-        options,
+        options: [
+          ...options,
+          ...turretExamples.filter(({ Type }) => mount.fits.includes(Type)),
+        ],
         defaultOption,
         key: `${defaultOption.type}:${hull}:${slot}`,
         label: `Mount ${index + 1}`,

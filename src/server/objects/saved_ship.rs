@@ -275,10 +275,7 @@ impl SavedShip {
                 mount.health_activated = saved.activated_health;
             }
             if let Some(module) = &mut mount.module {
-                for (part, &[active, progress]) in module.parts.iter_mut().zip(&saved.active) {
-                    part.active = active;
-                    part.activation_progress = progress;
-                }
+                module.restore_activation(&saved.active);
             }
         }
         for saved in &self.cargo {

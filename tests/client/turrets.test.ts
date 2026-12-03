@@ -28,7 +28,7 @@ import { effects } from '${root}/src/client/effects/effect.ts';
 import { game } from '${root}/src/client/game.ts';
 import { colors } from '${root}/src/specs/colors.ts';
 import { renderingLayers } from '${root}/src/specs/rendering-layers.ts';
-import { moduleSpecForSimulation } from '${root}/src/client/utilities/module-spec.ts';
+import { moduleSpecForSimulation } from '${root}/src/specs/modules/simulation.ts';
 import { rotatePoint } from '${root}/src/client/utilities/geometry.ts';
 import * as Vec from '${root}/src/client/utilities/vector.ts';
 

@@ -4,6 +4,23 @@ import { autogunExplosion } from '../../effects/autogun-explosion';
 import { autogunMuzzleFlash } from '../../effects/autogun-muzzle-flash';
 import { autogunAmmo } from '../../items';
 import type { ModuleSpec } from '../types';
+import { autogun } from './autogun';
+
+const barrelShortening = 6;
+const receiverX = -5.75;
+const receiverSlide = { offsetX: -receiverX, start: 0.4 };
+
+const hatchSlide = {
+  ...receiverSlide,
+  fold: { axis: 'length', scale: 0 },
+} as const;
+
+const hatch = [
+  [receiverX - 2, -1.25],
+  [receiverX + 2, -1.25],
+  [receiverX + 2, 1.25],
+  [receiverX - 2, 1.25],
+];
 
 export const autogunTurret = {
   icon: './autogun.svg',
@@ -42,62 +59,47 @@ export const autogunTurret = {
     },
   },
   ammo: autogunAmmo,
-  barrelLength: 22,
+  barrelLength: autogun.barrelLength - barrelShortening,
+  ejectionOffsetX: receiverX,
   model: [
     {
-      outline: true,
       turretBase: true,
-      radius: 6.5,
-      lines: [
-        [
-          [0, -6.5],
-          [0, 6.5],
-        ],
-        [
-          [-6.5, 0],
-          [6.5, 0],
-        ],
+      radius: 8.4,
+      color: colors.violet[1],
+    },
+    ...autogun.model.slice(0, 3).map((part) => ({
+      ...part,
+      deployment: { scaleX: 0, start: receiverSlide.start },
+      points: part.points.map(([x, y]) => [
+        x > 0 ? x - barrelShortening : x,
+        y,
+      ]),
+    })),
+    {
+      color: colors.violet[1],
+      deployment: {
+        ...receiverSlide,
+        fold: { axis: 'length', scale: 5.25 / 9.5 },
+      },
+      points: [
+        [receiverX - 4.75, -3.75],
+        [receiverX + 4.75, -3.75],
+        [receiverX + 4.75, 3.75],
+        [receiverX - 4.75, 3.75],
       ],
     },
     {
+      color: colors.violet[0],
       outline: false,
-      color: colors.violet[2],
-      points: [
-        [0, -0.5],
-        [22, -0.5],
-        [22, -3],
-        [0, -3],
-      ],
+      deployment: hatchSlide,
+      points: hatch,
     },
     {
-      outline: false,
       color: colors.violet[2],
-      points: [
-        [0, 0.5],
-        [22, 0.5],
-        [22, 3],
-        [0, 3],
-      ],
-    },
-    {
       outline: false,
-      color: colors.violet[2],
-      points: [
-        [17, -4],
-        [21, -4],
-        [21, 4],
-        [17, 4],
-      ],
-    },
-    {
-      outline: false,
-      color: colors.violet[2],
-      points: [
-        [0, -4],
-        [4, -4],
-        [4, 4],
-        [0, 4],
-      ],
+      deployment: hatchSlide,
+      ejectionHingeX: receiverX + 2,
+      points: hatch,
     },
   ],
 } satisfies ModuleSpec;
