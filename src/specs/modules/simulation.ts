@@ -1,5 +1,5 @@
 import type { ModuleSpec } from './types';
-import { prepareDeployment } from './deployment';
+import { prepareDeployment } from './prepare-deployment';
 
 /**
  * Convert authored millisecond durations to the simulation's seconds without

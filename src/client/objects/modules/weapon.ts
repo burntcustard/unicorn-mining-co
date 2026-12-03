@@ -12,7 +12,7 @@ import { addEffect } from '../../effects/effect';
 import { ejectAutogunShell } from '../../effects/autogun-shells';
 import { type Craft } from '../craft';
 import { radiusOf } from '../../utilities/polygon';
-import { prepareDeployment } from '../../../specs/modules/deployment';
+import { prepareDeployment } from '../../../specs/modules/prepare-deployment';
 import { type WeaponId } from '../../../specs/modules';
 import { type ModuleSpec } from '../../../specs/modules/types';
 import { simulationStep } from '../../../specs/simulation';
