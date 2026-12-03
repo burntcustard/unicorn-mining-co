@@ -350,6 +350,27 @@ fn beams_damage_nearest_target_once_per_tick_at_rotated_poses() {
             body(2, position(250.0), 5.0, 1.0, &catalog),
             body(1, position(150.0), 5.0, 1.0, &catalog),
         ]);
+        let mut folded = body(4, position(80.0), 50.0, 1.0, &catalog);
+        folded.object.rotation = angle;
+        folded.colliders.push(Collider {
+            part: ColliderPart::Module {
+                mount: 0,
+                model_part: 0,
+            },
+            physical: true,
+            pickup: false,
+            outline: vec![[0.0, -2.0], [0.0, -2.0], [0.0, 2.0], [0.0, 2.0]],
+        });
+        folded.colliders.push(Collider {
+            part: ColliderPart::Module {
+                mount: 0,
+                model_part: 1,
+            },
+            physical: true,
+            pickup: false,
+            outline: vec![[0.0, 40.0], [0.1, 40.0], [0.1, 45.0], [0.0, 45.0]],
+        });
+        world.0.push(folded);
         let mut geometry = WeaponGeometry::default();
         let mut events = Vec::new();
         let beam = LaserBeam {

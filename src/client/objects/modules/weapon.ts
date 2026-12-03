@@ -1,15 +1,22 @@
 import { playSound } from '../../audio/sound-loader';
 import { withAlpha } from '../../utilities/color';
 import { game } from '../../game';
-import { rotatePoint, shapeOutlineExtent } from '../../utilities/geometry';
+import {
+  pointBetween,
+  rotatePoint,
+  rotatePoints,
+  shapeOutlineExtent,
+} from '../../utilities/geometry';
 import * as Vec from '../../utilities/vector';
 import { addEffect } from '../../effects/effect';
 import { ejectAutogunShell } from '../../effects/autogun-shells';
 import { type Craft } from '../craft';
 import { radiusOf } from '../../utilities/polygon';
+import { prepareDeployment } from '../../../specs/modules/prepare-deployment';
 import { type WeaponId } from '../../../specs/modules';
 import { type ModuleSpec } from '../../../specs/modules/types';
 import { simulationStep } from '../../../specs/simulation';
+import { ejectionCoverScale } from '../../../specs/effects/autogun-ejection';
 import { Module, type ModuleRenderOptions } from './module';
 import { type Segment, type ShapeOutline } from '../../types';
 
@@ -28,6 +35,7 @@ export class Weapon extends Module {
   chargeCooldown = this.chargeDuration ?? 0;
 
   updateVisual({
+    dt,
     craft,
     segments,
     effects = true,
@@ -42,6 +50,8 @@ export class Weapon extends Module {
     this.presentShot({
       craft,
       segments,
+      // The shell update advances this frame's dt after observing its end-of-frame cooldown.
+      age: (this.fireInterval - this.fireCooldown - dt) * 1000,
       ready:
         Math.max(this.fireCooldown, this.chargeCooldown) <= 1e-9 &&
         segments.some(
@@ -57,11 +67,13 @@ export class Weapon extends Module {
   presentShot({
     craft,
     deadline,
+    age = 0,
     ready = false,
     segments,
   }: {
     craft: Craft;
     deadline?: number;
+    age?: number;
     ready?: boolean;
     segments?: Segment[];
   }) {
@@ -135,10 +147,12 @@ export class Weapon extends Module {
       ) {
         playSound('autogun-fire', { id: this.id });
         const side = this.mount.localPosition.y < 0 ? -1 : 1;
+        const port = this.turret
+          ? Vec.create(this.ejectionOffsetX ?? 0, 0)
+          : Vec.create(4, side * 5);
         const position = Vec.add(
           this.mount.localPosition,
-          // The ejection port is alongside the front edge of the rear collar.
-          rotatePoint(Vec.create(4, side * 5), this.aimRotation),
+          rotatePoint(port, this.aimRotation),
         );
 
         ejectAutogunShell({
@@ -146,6 +160,8 @@ export class Weapon extends Module {
           position,
           rotation: this.aimRotation,
           side,
+          turret: this.turret,
+          age: this.turret ? age : 0,
         });
       } else if (plasma) {
         playSound('plasma-accelerator-fire', { id: this.id });
@@ -170,8 +186,53 @@ export class Weapon extends Module {
   static createModel(
     spec: Extract<ModuleSpec, { behavior: 'weapon' | 'beam' }>,
   ) {
+    const shutdown = spec.dischargeDuration
+      ? 1 + spec.dischargeDuration / spec.activationDuration
+      : 1;
+    const progressOf = (segment: Segment) =>
+      Math.min(
+        1,
+        segment.activationProgress * (segment.active === 1 ? 1 : shutdown),
+      );
+
     return super.createModel(spec).map((part) => {
       if (part.turretBase) return { ...part, radius: () => part.radius };
+
+      if (part.deployment) {
+        const { frames, pivot, radius } = prepareDeployment(
+          part.points,
+          part.deployment,
+        );
+
+        return {
+          ...part,
+          radius: () => radius,
+          points: (segment: Segment) => {
+            const progress = progressOf(segment);
+            let next = 1;
+
+            while (next < frames.length - 1 && progress > frames[next].at) {
+              next++;
+            }
+
+            const from = frames[next - 1];
+            const to = frames[next];
+            const t = Math.max(
+              0,
+              Math.min(1, (progress - from.at) / (to.at - from.at)),
+            );
+            const blend = t * t * (3 - 2 * t);
+            const aim = segment.module?.aimRotation ?? 0;
+            const angle = from.angle + (to.angle - from.angle) * blend;
+
+            return rotatePoints(
+              from.points.map((p, i) => pointBetween(p, to.points[i], blend)),
+              aim + angle,
+              rotatePoint(pivot, aim),
+            );
+          },
+        };
+      }
 
       const radius = radiusOf(part.points);
       const defaultRadius = Math.max(
@@ -195,15 +256,8 @@ export class Weapon extends Module {
                   radiusOf(part.points, [retractionDistance(segment), 0]),
                 ),
         points: (segment: Segment) => {
-          const progress = Math.min(
-            1,
-            segment.activationProgress *
-              (segment.active !== 1 && spec.dischargeDuration
-                ? 1 + spec.dischargeDuration / spec.activationDuration
-                : 1),
-          );
-
-          const distance = retractionDistance(segment) * (1 - progress);
+          const distance =
+            retractionDistance(segment) * (1 - progressOf(segment));
           const rotation = segment.module?.aimRotation ?? 0;
           const sin = rotation && Math.sin(rotation);
           const cos = rotation ? Math.cos(rotation) : 1;
@@ -355,6 +409,28 @@ class AutogunModule extends KineticWeapon {
   render(options: ModuleRenderOptions) {
     const { segment } = options;
 
+    const hinge = segment.ejectionHingeX;
+
+    if (
+      hinge !== undefined &&
+      this.fireCooldown > 0 &&
+      typeof segment.points === 'function'
+    ) {
+      const elapsed = (this.fireInterval - this.fireCooldown) * 1000;
+      const scale = ejectionCoverScale(elapsed);
+      const cover = rotatePoints(segment.points(segment), -this.aimRotation);
+
+      super.render({
+        ...options,
+        points: rotatePoints(
+          cover.map(([x, y]) => [hinge + (x - hinge) * scale, y]),
+          this.aimRotation,
+        ),
+      });
+
+      return;
+    }
+
     // Keep the authored barrel shapes for collision and detached wreckage.
     // Draw the rear pair first and the front pair second, before the collars.
     const barrels = this.model.filter((part) => !part.turretBase);
@@ -370,13 +446,7 @@ class AutogunModule extends KineticWeapon {
       return;
     }
 
-    const points = (barrels[0].points(segment) as ShapeOutline).map(
-      ([x, y]) => {
-        const point = rotatePoint(Vec.create(x, y), -this.aimRotation);
-
-        return [point.x, point.y];
-      },
-    );
+    const points = rotatePoints(barrels[0].points(segment), -this.aimRotation);
 
     const { middle } = shapeOutlineExtent(points);
     const radius = Math.abs(middle[1]) * Math.SQRT2;
@@ -398,14 +468,10 @@ class AutogunModule extends KineticWeapon {
           ...segment,
           fillShade: depth > 0 ? 2 : 0,
         },
-        points: points.map(([x, y]) => {
-          const point = rotatePoint(
-            Vec.create(x, y - middle[1] + offset),
-            this.aimRotation,
-          );
-
-          return [point.x, point.y];
-        }),
+        points: rotatePoints(
+          points.map(([x, y]) => [x, y - middle[1] + offset]),
+          this.aimRotation,
+        ),
       });
     });
   }

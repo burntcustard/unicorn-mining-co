@@ -31,6 +31,7 @@ import { plasmaExplosion } from '../../specs/effects/plasma-explosion';
 import {
   clearAutogunShells,
   renderAutogunShells,
+  updateAutogunShells,
 } from '../../client/effects/autogun-shells';
 import { autogunExplosion } from '../../specs/effects/autogun-explosion';
 
@@ -127,7 +128,7 @@ const createMountControls = ({
     attachments[key] === ''
       ? undefined
       : options.find(({ type }) => type === attachments[key]) || defaultOption;
-  const module = attached ? new attached.Type() : 0;
+  const module = attached ? attached.create() : 0;
   const booster =
     !!module && module.behavior === 'thrustBooster' && craft instanceof Ship;
 
@@ -410,21 +411,17 @@ const render = (now: number) => {
   ctx.restore();
 
   if (previewObject instanceof Craft || previewObject instanceof Portal) {
-    for (const zIndex of Object.values(renderingLayers)) {
-      if (zIndex === renderingLayers.shipHull) {
-        renderAutogunShells({
-          ctx,
-          dt: dt * 1000,
-          objects: [previewObject],
-          view: {
-            position: Vec.create(-game.width / 2, -game.height / 2),
-            width: game.width,
-            height: game.height,
-          },
-        });
-      }
+    updateAutogunShells({ dt: dt * 1000, objects: [previewObject] });
 
+    const view = {
+      position: Vec.create(-game.width / 2, -game.height / 2),
+      width: game.width,
+      height: game.height,
+    };
+
+    for (const zIndex of Object.values(renderingLayers)) {
       previewObject.render({ zIndex });
+      renderAutogunShells({ ctx, zIndex, view });
     }
   } else {
     previewObject?.render();

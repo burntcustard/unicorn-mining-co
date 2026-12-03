@@ -47,6 +47,7 @@ import { renderSparks, sparks, updateSparks } from './effects/shrapnel';
 import {
   clearAutogunShells,
   renderAutogunShells,
+  updateAutogunShells,
 } from './effects/autogun-shells';
 import { effects, renderEffects, updateEffects } from './effects/effect';
 import { presentEvents } from './effects/present-events';
@@ -607,6 +608,18 @@ const gameLoop = GameLoop({
         : object;
     });
 
+    updateAutogunShells({
+      dt: dt * 1000,
+      objects: lightObjects,
+      poses: remotePoses,
+    });
+
+    const shellView = {
+      position: camera,
+      width: game.width,
+      height: game.height,
+    };
+
     // Craft layers are global: a station floor can sit under every ship while
     // its hull and roof sit over them. Thruster glows sit above flares, below hulls.
     for (const zIndex of Object.values(renderingLayers)) {
@@ -646,16 +659,6 @@ const gameLoop = GameLoop({
         );
       }
 
-      if (zIndex === renderingLayers.shipHull) {
-        renderAutogunShells({
-          ctx,
-          dt: dt * 1000,
-          objects: lightObjects,
-          poses: remotePoses,
-          view: { position: camera, width: game.width, height: game.height },
-        });
-      }
-
       renderedCrafts.forEach((craft) => {
         craft.render({
           scenery: lightObjects,
@@ -664,6 +667,8 @@ const gameLoop = GameLoop({
           pose: remotePoses.get(craft.id),
         });
       });
+
+      renderAutogunShells({ ctx, zIndex, view: shellView });
 
       if (zIndex === renderingLayers.stationFloor) endSpectra(ctx);
     }
@@ -700,7 +705,9 @@ const gameLoop = GameLoop({
 
     syncDockedUi({
       ship: renderedShip,
-      available: Boolean(!observedShip && game.uiVisible && !network.shipDestroyed),
+      available: Boolean(
+        !observedShip && game.uiVisible && !network.shipDestroyed,
+      ),
     });
 
     if (!ui.current) {

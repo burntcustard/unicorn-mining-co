@@ -37,8 +37,16 @@ impl PolygonShape {
             }
         }
         let points = &points[..point_count];
+        // Keep the original hull if welding collapses a thin deploying polygon.
+        let fallback = || {
+            if point_count < vertices.len() && linear_slop > f64::EPSILON {
+                Self::new(vertices, Some(radius), f64::EPSILON)
+            } else {
+                Self::as_box(100.0, 100.0, radius)
+            }
+        };
         if points.len() < 3 {
-            return Self::as_box(100.0, 100.0, radius);
+            return fallback();
         }
         let mut first = 0;
         for (index, point) in points.iter().enumerate().skip(1) {
@@ -82,11 +90,11 @@ impl PolygonShape {
                 break;
             }
             if count == point_count {
-                return Self::as_box(100.0, 100.0, radius);
+                return fallback();
             }
         }
         if count < 3 {
-            return Self::as_box(100.0, 100.0, radius);
+            return fallback();
         }
         let mut data = Vec::with_capacity(count * 2);
         data.extend(hull[..count].iter().map(|&index| points[index]));

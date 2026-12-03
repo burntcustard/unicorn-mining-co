@@ -113,17 +113,19 @@ export const linesPath = (lines: number[][][]) => {
 export const drawSegment = ({
   ctx,
   segment,
+  points = typeof segment.points === 'function'
+    ? segment.points(segment)
+    : segment.points,
+  markingsRotation = 0,
 }: {
   ctx: CanvasRenderingContext2D;
   segment: Segment;
+  points?: number[][];
+  markingsRotation?: number | null;
 }) => {
   const lineJoin = ctx.lineJoin;
 
   if (segment.lineJoin) ctx.lineJoin = segment.lineJoin;
-  const points =
-    typeof segment.points === 'function'
-      ? segment.points(segment)
-      : segment.points;
   const path = points?.length
     ? shapePath(points, segment.unclosed)
     : segment.radius
@@ -135,8 +137,10 @@ export const drawSegment = ({
     ctx.stroke(segment.shapeOutline ? linesPath(segment.shapeOutline) : path);
   }
 
-  if (segment.lines) {
+  if (segment.lines && markingsRotation !== null) {
     ctx.save();
+
+    if (markingsRotation) ctx.rotate(markingsRotation);
 
     if (segment.lines.call) ctx.clip(path);
     ctx.stroke(

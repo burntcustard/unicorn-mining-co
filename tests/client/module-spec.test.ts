@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { rolldown } from 'rolldown';
-import { moduleSpecForSimulation } from '../../src/client/utilities/module-spec';
+import { moduleSpecForSimulation } from '../../src/specs/modules/simulation';
 import type { ModuleSpec } from '../../src/specs/modules/types';
 import type { ModuleId } from '../../src/specs/modules';
 import {

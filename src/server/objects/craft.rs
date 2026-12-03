@@ -110,6 +110,18 @@ impl InstalledModule {
             .split_at(self.spec.model.len().min(self.parts.len()));
         beam.iter().chain(housing)
     }
+
+    pub(crate) fn restore_activation(&mut self, saved: &[[f64; 2]]) {
+        // All turret pieces deploy together. Older saves may predate pieces in the current model.
+        let turret_pose = saved.first().filter(|_| self.spec.turret);
+        for (index, part) in self.parts.iter_mut().enumerate() {
+            let Some(&[active, progress]) = saved.get(index).or(turret_pose) else {
+                break;
+            };
+            part.active = active;
+            part.activation_progress = progress;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -2,7 +2,7 @@ import type { Ship } from '../ship';
 import type { Collider } from '../../collision/types';
 import * as Vec from '../../utilities/vector';
 import { CircleShape } from '../../collision/shape/circle-shape';
-import { PolygonShape } from '../../collision/shape/polygon-shape';
+import { colliderShape } from '../../collision/contact-between';
 import { Sweep } from '../../physics/motion-sweep';
 import { findTimeOfImpact } from '../../collision/time-of-impact';
 
@@ -54,12 +54,9 @@ export const traceLaser = ({
         continue;
       }
 
-      const shape = collider.shapeOutline?.length
-        ? new PolygonShape(
-            collider.shapeOutline.map(([x, y]) => Vec.create(x, y)),
-            collider.collisionMargin,
-          )
-        : new CircleShape(Vec.create(), collider.radius);
+      const shape = colliderShape(collider);
+
+      if (!shape) continue;
       const sweepB = new Sweep();
 
       Vec.set(sweepB.c, collider.position);

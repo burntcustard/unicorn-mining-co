@@ -7,7 +7,7 @@ import { type Body } from '../physics/body';
 import { type Fixture } from '../physics/fixture';
 import { type Contact as PhysicsContact } from '../physics/contact';
 import { CircleShape } from './shape/circle-shape';
-import { PolygonShape } from './shape/polygon-shape';
+import { hasCollisionArea, PolygonShape } from './shape/polygon-shape';
 import './shape/circle-circle-contact';
 import './shape/polygon-polygon-contact';
 import './shape/circle-polygon-contact';
@@ -752,15 +752,7 @@ export class GameCollisions {
 
     const colliders = hitbox.filter(
       ({ shapeOutline, collides }) =>
-        collides !== false &&
-        (!shapeOutline ||
-          Math.abs(
-            shapeOutline.reduce((area, [x, y], index) => {
-              const next = shapeOutline[(index + 1) % shapeOutline.length];
-
-              return area + x * next[1] - next[0] * y;
-            }, 0),
-          ) > 0.1),
+        collides !== false && (!shapeOutline || hasCollisionArea(shapeOutline)),
     );
 
     let cursor = 2;

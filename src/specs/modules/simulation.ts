@@ -1,4 +1,5 @@
-import type { ModuleSpec } from '../../specs/modules/types';
+import type { ModuleSpec } from './types';
+import { prepareDeployment } from './prepare-deployment';
 
 /**
  * Convert authored millisecond durations to the simulation's seconds without
@@ -44,3 +45,23 @@ export const moduleSpecForSimulation = (spec: ModuleSpec): ModuleSpec => {
 
   return value;
 };
+
+/**
+ * Export the runtime geometry and numeric ammunition IDs used by Rust.
+ */
+export function moduleSpecForServer(spec: ModuleSpec) {
+  const module = moduleSpecForSimulation(spec);
+
+  return {
+    ...module,
+    ammo: module.ammo?.resource,
+    model: module.model.map((part) =>
+      part.deployment
+        ? {
+            ...part,
+            deployment: prepareDeployment(part.points, part.deployment),
+          }
+        : part,
+    ),
+  };
+}

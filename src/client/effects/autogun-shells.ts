@@ -1,11 +1,19 @@
 import { colors } from '../../specs/colors';
 import { linearSlop } from '../../specs/physics';
+import {
+  renderingLayers,
+  type RenderingLayer,
+} from '../../specs/rendering-layers';
+import { turretEjectionDelay } from '../../specs/effects/autogun-ejection';
 import { AABB } from '../collision/axis-aligned-bounds';
 import { Manifold, WorldManifold } from '../collision/contact-manifold';
 import { collideCircles } from '../collision/shape/circle-circle-contact';
 import { collidePolygonCircle } from '../collision/shape/circle-polygon-contact';
 import { CircleShape } from '../collision/shape/circle-shape';
-import { PolygonShape } from '../collision/shape/polygon-shape';
+import {
+  hasCollisionArea,
+  PolygonShape,
+} from '../collision/shape/polygon-shape';
 import { SpatialGrid, type SpatialProxy } from '../collision/spatial-grid';
 import type { Craft } from '../objects/craft';
 import type { GameObject } from '../objects/game-object';
@@ -24,6 +32,7 @@ const muzzleClearance = 70;
 type Shell = Pose & {
   parent?: Craft;
   ownerId: number;
+  turret: boolean;
   velocity: Vec.Value;
   spin: number;
   age: number;
@@ -64,11 +73,15 @@ export const ejectAutogunShell = ({
   position,
   rotation,
   side,
+  turret = false,
+  age = 0,
 }: {
   craft: Craft;
   position: Vec.Value;
   rotation: number;
   side: number;
+  turret?: boolean;
+  age?: number;
 }) => {
   const shell: Shell = spareShells.pop() ?? {
     position: Vec.create(),
@@ -78,22 +91,28 @@ export const ejectAutogunShell = ({
     age: 0,
     duration: 0,
     ownerId: 0,
+    turret,
   };
 
-  const direction = rotation + side * (1.7 + Math.random() * 0.35);
+  const direction =
+    rotation +
+    (turret
+      ? Math.PI + (Math.random() - 0.5) * 0.45
+      : side * (1.7 + Math.random() * 0.35));
   const speed = 95 + Math.random() * 40;
 
   shell.parent = craft;
   shell.ownerId = craft.id;
+  shell.turret = turret;
   Vec.set(shell.position, position);
   Vec.setXY(
     shell.velocity,
     Math.cos(direction) * speed,
     Math.sin(direction) * speed,
   );
-  shell.rotation = rotation + (Math.random() - 0.5) * 0.5;
+  shell.rotation = turret ? rotation : rotation + (Math.random() - 0.5) * 0.5;
   shell.spin = side * (4 + Math.random() * 6);
-  shell.age = 0;
+  shell.age = age - (turret ? turretEjectionDelay : 0);
   shell.duration = 500 + Math.random() * 500;
   shells.push(shell);
 };
@@ -150,10 +169,12 @@ const surfacesOf = (body: Body) => {
       collider;
     let shape: Surface['shape'];
 
-    if (outline?.length) {
+    if (outline) {
       shape = polygons.get(outline)!;
 
       if (!shape || shape.m_radius !== collisionMargin) {
+        if (!hasCollisionArea(outline)) continue;
+
         shape = new PolygonShape(
           outline.map(([x, y]) => Vec.create(x, y)),
           collisionMargin,
@@ -194,7 +215,11 @@ const moveShell = (shell: Shell, dt: number) => {
   nearby.length = 0;
 
   grid.query(box, ({ userData: body }) => {
-    if (shell.age < muzzleClearance && body.object.id === shell.ownerId) {
+    // Turret casings travel above their source hull. A fixed gun only needs muzzle clearance.
+    if (
+      body.object.id === shell.ownerId &&
+      (shell.turret || shell.age < muzzleClearance)
+    ) {
       return true;
     }
 
@@ -286,21 +311,73 @@ export const clearAutogunShells = () => {
   }
 };
 
-export const renderAutogunShells = ({
-  ctx,
+export const updateAutogunShells = ({
   dt,
   objects,
   poses,
-  view,
 }: {
-  ctx: CanvasRenderingContext2D;
   dt: number;
   objects: readonly GameObject[];
   poses?: ReadonlyMap<number, Pose>;
-  view: { position: Vec.Value; width: number; height: number };
 }) => {
   if (!shells.length) return;
   syncBodies(objects, poses);
+
+  for (let index = shells.length; index--;) {
+    const shell = shells[index];
+    const { parent, position } = shell;
+
+    shell.age += dt;
+
+    if (shell.age < 0) continue;
+    const elapsed = (parent ? shell.age : dt) / 1000;
+
+    if (parent) {
+      const pose = poses?.get(parent.id) || parent;
+      const source = bodies.get(parent.id)?.userData.object ?? parent;
+      // The display pose is at the end of the frame. Release at the earlier port pose.
+      const angle = pose.rotation - source.spin * elapsed;
+
+      Vec.add(pose.position, rotatePoint(position, angle), position);
+      Vec.addScaled(position, source.velocity, -elapsed, position);
+      Vec.add(
+        source.velocity,
+        rotatePoint(shell.velocity, angle),
+        shell.velocity,
+      );
+      shell.rotation += angle;
+      shell.parent = undefined;
+    }
+
+    if (shell.age < shell.duration) {
+      if (elapsed > 0) moveShell(shell, elapsed);
+    } else {
+      shells[index] = shells.at(-1)!;
+      shells.pop();
+      spareShells.push(shell);
+    }
+  }
+
+  if (!shells.length) clearAutogunShells();
+};
+
+export const renderAutogunShells = ({
+  ctx,
+  view,
+  zIndex,
+}: {
+  ctx: CanvasRenderingContext2D;
+  view: { position: Vec.Value; width: number; height: number };
+  zIndex: RenderingLayer;
+}) => {
+  const aboveHull = zIndex === renderingLayers.modulesAboveShipHull;
+
+  if (
+    !shells.length ||
+    (!aboveHull && zIndex !== renderingLayers.modulesInsideShipHull)
+  ) {
+    return;
+  }
 
   ctx.save();
   ctx.fillStyle = colors.yellow[2];
@@ -308,31 +385,11 @@ export const renderAutogunShells = ({
 
   for (let index = shells.length; index--;) {
     const shell = shells[index];
-    const { parent, position } = shell;
-
-    if (parent) {
-      const pose = poses?.get(parent.id) || parent;
-      const velocity =
-        bodies.get(parent.id)?.userData.object.velocity ?? parent.velocity;
-
-      Vec.add(pose.position, rotatePoint(position, pose.rotation), position);
-      Vec.add(
-        velocity,
-        rotatePoint(shell.velocity, pose.rotation),
-        shell.velocity,
-      );
-      shell.rotation += pose.rotation;
-      shell.parent = undefined;
-    } else if ((shell.age += dt) < shell.duration) {
-      moveShell(shell, dt / 1000);
-    } else {
-      shells[index] = shells.at(-1)!;
-      shells.pop();
-      spareShells.push(shell);
-      continue;
-    }
+    const { position } = shell;
 
     if (
+      shell.parent ||
+      shell.turret !== aboveHull ||
       position.x + length < view.position.x ||
       position.x - length > view.position.x + view.width ||
       position.y + length < view.position.y ||
@@ -349,6 +406,7 @@ export const renderAutogunShells = ({
     ctx.save();
     ctx.translate(position.x, position.y);
     ctx.rotate(shell.rotation);
+
     ctx.globalAlpha =
       opacity * Math.min(1, (shell.duration - shell.age) / fadeDuration);
     ctx.fill(path);
@@ -356,6 +414,4 @@ export const renderAutogunShells = ({
   }
 
   ctx.restore();
-
-  if (!shells.length) clearAutogunShells();
 };

@@ -42,7 +42,7 @@ impl<T> ColliderGeometry<'_, T> {
             | (usize::from(self.catches) << 3)
     }
 
-    fn retains_area(&self) -> bool {
+    pub(crate) fn retains_area(&self) -> bool {
         self.outline.is_none_or(|outline| {
             let mut area = 0.0;
             for (index, &point) in outline.iter().enumerate() {

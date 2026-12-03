@@ -4,6 +4,15 @@ import { TransformValue } from '../../utilities/vector-math';
 import { linearSlop } from '../../../specs/physics';
 import { Shape } from './base';
 
+export const hasCollisionArea = (points: number[][]) =>
+  Math.abs(
+    points.reduce((area, [x, y], index) => {
+      const next = points[(index + 1) % points.length];
+
+      return area + x * next[1] - next[0] * y;
+    }, 0),
+  ) > 0.1;
+
 const temp = Vec.create();
 
 /**
@@ -24,7 +33,7 @@ export class PolygonShape extends Shape {
    * Collinear points are reduced to the farthest endpoint, allowing for
    * floating-point error in rotated model geometry.
    */
-  _set(vertices: Vec.Value[]): void {
+  _set(vertices: Vec.Value[], slop = linearSlop): void {
     if (vertices.length < 3) {
       this._setAsBox(100, 100);
       return;
@@ -41,7 +50,7 @@ export class PolygonShape extends Shape {
       let unique = true;
 
       for (let j = 0; j < ps.length; ++j) {
-        if (Vec.distanceSquared(v, ps[j]) < 0.25 * (linearSlop * linearSlop)) {
+        if (Vec.distanceSquared(v, ps[j]) < 0.25 * (slop * slop)) {
           unique = false;
           break;
         }
@@ -52,11 +61,21 @@ export class PolygonShape extends Shape {
       }
     }
 
+    // Folding polygons can be thinner than the weld distance. Keep their real
+    // hull when welding alone would turn them into a degenerate polygon.
+    const fallback = () => {
+      if (ps.length < vertices.length && slop > Number.EPSILON) {
+        this._set(vertices, Number.EPSILON);
+      } else {
+        this._setAsBox(100, 100);
+      }
+    };
+
     n = ps.length;
 
     if (n < 3) {
       // Polygon is degenerate.
-      this._setAsBox(100, 100);
+      fallback();
       return;
     }
 
@@ -120,14 +139,14 @@ export class PolygonShape extends Shape {
       }
 
       if (m === n) {
-        this._setAsBox(100, 100);
+        fallback();
         return;
       }
     }
 
     if (m < 3) {
       // Polygon is degenerate.
-      this._setAsBox(100, 100);
+      fallback();
       return;
     }
 

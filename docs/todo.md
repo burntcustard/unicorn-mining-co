@@ -61,7 +61,7 @@
 [ ] Wreck pieces explode in weird way sometimes
 [ ] Wreck should break if rear large piece of ship destroyed
 [x] Make cursor not highlight if the thing went under and un-moving cursor
-[ ] Asteroid chunks with Items in should have mass of the item plus the asteroid
+[x] Asteroid chunks with Items in should have mass of the item plus the asteroid
 [ ] Sell animations
 [x] Projectile ammo should be slightly more expensive
 [x] Fuzzy items inside asteroids
@@ -69,7 +69,7 @@
 [x] Prevent ESC from turning ship modules off
 [ ] Improve player-name already taken message
 [x] Test increasing the post-stall limit from 2 toward the normal cap of 9[...]
-[ ] New turret models & consider making turret shells draw above not under ship
+[x] New turret models & consider making turret shells draw above not under ship
 
 ## MVP
 
@@ -114,7 +114,7 @@
 [ ] Add missions to stations
 [ ] Add wormhole-scanning sensor
 [ ] Add missile/torpedo module
-[-] Add turret modules
+[x] Add turret modules
 [x] Add holding cargo hatch key to drop all cargo
 [x] In outfitting, have current ammo listed somewhere
 [ ] Figure out dual/split thrusters
@@ -143,6 +143,7 @@
 [ ] New sound: Asteroid split
 [ ] New sound: Asteroid segment destroyed (empty)
 [ ] New sound: Asteroid segment destroyed (with item)
+[ ] Add sound: turret (and other weapons?) deploy/retract
 [ ] Sound volume slider in settings
 [x] Fix ships in stations rendering on map
 [x] Zoom in and zoom out buttons in big map

@@ -7,7 +7,7 @@ import {
   sectorGeneration,
   startingSectorId,
 } from '../src/specs/sectors';
-import { moduleSpecForSimulation } from '../src/client/utilities/module-spec';
+import { moduleSpecForServer } from '../src/specs/modules/simulation';
 import { renderingLayers } from '../src/specs/rendering-layers';
 import {
   defaultMass,
@@ -133,10 +133,7 @@ const catalog = {
   moduleSpecs: Object.fromEntries(
     Object.entries(moduleSpecs).map(([id, spec]) => [
       id,
-      {
-        ...moduleSpecForSimulation(spec as ModuleSpec),
-        ammo: (spec as ModuleSpec).ammo?.resource,
-      },
+      moduleSpecForServer(spec as ModuleSpec),
     ]),
   ),
   shipSpecs,

@@ -6,7 +6,7 @@ import {
   type ModuleId,
 } from '../../src/specs/modules';
 import { moduleTypesById } from '../../src/client/objects/modules';
-import { moduleSpecForSimulation } from '../../src/client/utilities/module-spec';
+import { moduleSpecForSimulation } from '../../src/specs/modules/simulation';
 import { exampleModuleEntries } from './example-module-specs';
 
 /**

@@ -11,11 +11,11 @@ use crate::gameplay::collision_world::{ColliderPart, CollisionEntity, GateMotion
 use crate::gameplay::game_collisions::{ColliderGeometry, ColliderMaterial, GatePanelMotion, Pose};
 use crate::protocol::SimulationEvent;
 use crate::simulation::game_object::GameObject;
-use crate::simulation::geometry::shape_outline_extent;
+use crate::simulation::geometry::{rotate_point, shape_outline_extent};
 use crate::simulation::polygon::radius_of;
 use crate::specs::{
-    CargoGeometry, GAME_OBJECT_FRICTION, HULL_BOUNCINESS, HULL_Z_INDEX, HullSegment, ModelPart,
-    Module, Point,
+    CargoGeometry, Deployment, GAME_OBJECT_FRICTION, HULL_BOUNCINESS, HULL_Z_INDEX, HullSegment,
+    ModelPart, Module, Point,
 };
 use crate::utilities::approach::approach;
 use crate::utilities::vector::Vector;
@@ -131,14 +131,44 @@ pub(super) struct CraftColliderCache {
 }
 
 impl ModelColliderPlan {
-    fn update(&mut self, key: ModelKey, module: &Module, part: &ModelPart, index: usize) {
-        if self.key == Some(key) {
-            return;
+    fn clip_to_opening(&mut self, x: f64, aim: f64) {
+        let (sin, cos) = aim.sin_cos();
+        let distance = |p: Point| (p[0] + self.middle.x) * cos + (p[1] + self.middle.y) * sin - x;
+        let mut previous = *self.outline.last().unwrap();
+        let mut before = distance(previous);
+        for point in std::mem::take(&mut self.outline) {
+            let d = distance(point);
+            if before * d < 0.0 {
+                let t = before / (before - d);
+                self.outline.push([
+                    previous[0] + (point[0] - previous[0]) * t,
+                    previous[1] + (point[1] - previous[1]) * t,
+                ]);
+            }
+            if d >= 0.0 {
+                self.outline.push(point);
+            }
+            previous = point;
+            before = d;
         }
+    }
+
+    fn update(&mut self, key: ModelKey, module: &Module, part: &ModelPart, index: usize) {
         let previous = self.key.replace(key);
         self.outline.clear();
         self.middle = Vector::ZERO;
         if weapon_barrel(module, part) {
+            let progress = if !key.active && module.discharge_duration > 0.0 {
+                (key.progress * (1.0 + module.discharge_duration / module.activation_duration))
+                    .min(1.0)
+            } else {
+                key.progress
+            };
+            if let Some(deployment) = &part.deployment {
+                self.radius = deployment.radius;
+                deployment.outline(progress, key.aim_rotation, &mut self.outline);
+                return;
+            }
             if previous.is_none_or(|previous| {
                 previous.definition != key.definition
                     || previous.module != key.module
@@ -151,13 +181,6 @@ impl ModelColliderPlan {
                         .max(radius_of(&part.points, [key.retraction, 0.0]));
                 }
             }
-
-            let progress = if !key.active && module.discharge_duration > 0.0 {
-                (key.progress * (1.0 + module.discharge_duration / module.activation_duration))
-                    .min(1.0)
-            } else {
-                key.progress
-            };
             let distance = key.retraction * (1.0 - progress);
             let side = if !module.turret && key.mount_side < 0.0 {
                 -1.0
@@ -218,6 +241,28 @@ impl ModelColliderPlan {
                 point[1] -= self.middle.y;
             }
         }
+    }
+}
+
+impl Deployment {
+    fn outline(&self, progress: f64, aim: f64, outline: &mut SmallVec<[Point; 16]>) {
+        let next = self
+            .frames
+            .partition_point(|frame| frame.at < progress)
+            .clamp(1, self.frames.len() - 1);
+        let from = &self.frames[next - 1];
+        let to = &self.frames[next];
+        let t = ((progress - from.at) / (to.at - from.at)).clamp(0.0, 1.0);
+        let blend = t * t * (3.0 - 2.0 * t);
+        let interpolate = |a: f64, b: f64| a + (b - a) * blend;
+        let (sin, cos) = (interpolate(from.angle, to.angle) + aim).sin_cos();
+        let pivot = rotate_point(self.pivot, aim);
+
+        outline.extend(from.points.iter().zip(&to.points).map(|(a, b)| {
+            let x = interpolate(a[0], b[0]);
+            let y = interpolate(a[1], b[1]);
+            [pivot.x + (x * cos - y * sin), pivot.y + (x * sin + y * cos)]
+        }));
     }
 }
 
@@ -417,7 +462,14 @@ impl Craft {
                     aim_rotation: module.aim_rotation,
                     retraction,
                 };
-                plan.update(key, spec, model, index);
+                if plan.key != Some(key) {
+                    plan.update(key, spec, model, index);
+                    if let Some(x) = model.exposed_from_x
+                        && !plan.outline.is_empty()
+                    {
+                        plan.clip_to_opening(x, key.aim_rotation);
+                    }
+                }
             }
         }
 
@@ -485,10 +537,11 @@ impl Craft {
             let spec = &module.spec;
             let z_index = spec.z_index.unwrap_or(HULL_Z_INDEX);
             let retracts = (spec.behavior == "weapon" || spec.behavior == "beam")
-                && self
-                    .weapon_retraction_distance
-                    .unwrap_or(spec.retraction_distance)
-                    > 0.0;
+                && (spec.turret
+                    || self
+                        .weapon_retraction_distance
+                        .unwrap_or(spec.retraction_distance)
+                        > 0.0);
             let hatch = spec.behavior == "cargoHatch";
             let drill = spec.behavior == "hornDrill";
             for (model_part, ((part, model), plan)) in module
@@ -524,7 +577,12 @@ impl Craft {
                 } else {
                     0.0
                 };
-                if plan.radius != 0.0 && !plan.radius.is_nan() {
+                if plan.radius != 0.0
+                    && !plan.radius.is_nan()
+                    && !(model.exposed_from_x.is_some()
+                        && !model.points.is_empty()
+                        && plan.outline.len() < 3)
+                {
                     add_collider(
                         (z_index, 1, module.fitted_order, model_part * 2),
                         model.covers,
@@ -927,6 +985,184 @@ mod tests {
     use crate::specs::Catalog;
 
     use super::*;
+
+    #[test]
+    fn turret_collision_interpolates_deployment_frames_before_aim() {
+        let radius = 2.0f64.hypot(1.0) + 10.0f64.hypot(4.0);
+        let part: ModelPart = serde_json::from_value(serde_json::json!({
+            "deployment": {
+                "radius": radius,
+                "pivot": {"x": 2, "y": 1},
+                "frames": [
+                    {"at": 0.0, "angle": 0.0, "points": [[-4, -4], [0, -4], [0, 2], [-4, 2]]},
+                    {"at": 0.4, "angle": 0.0, "points": [[-6, -4], [2, -4], [2, 2], [-6, 2]]},
+                    {"at": 1.0, "angle": std::f64::consts::FRAC_PI_2, "points": [[-10, -4], [-2, -4], [-2, 2], [-10, 2]]}
+                ]
+            }
+        }))
+        .unwrap();
+        let module = Module {
+            behavior: "weapon".into(),
+            turret: true,
+            activation_duration: 0.5,
+            discharge_duration: 1.0,
+            ..Module::default()
+        };
+        let mut plan = ModelColliderPlan::default();
+        let half_swing = [
+            2.0 - 4.0 * std::f64::consts::FRAC_1_SQRT_2,
+            1.0 - 12.0 * std::f64::consts::FRAC_1_SQRT_2,
+        ];
+        for (progress, active, aim, expected) in [
+            (0.0, true, 0.0, [-2.0, -3.0]),
+            (0.1, true, 0.0, [-2.3125, -3.0]),
+            (0.2, true, 0.0, [-3.0, -3.0]),
+            (0.4, true, 0.0, [-4.0, -3.0]),
+            (0.7, true, 0.0, half_swing),
+            (1.0, true, std::f64::consts::FRAC_PI_2, [9.0, 6.0]),
+            (0.7 / 3.0, false, 0.0, half_swing),
+            (0.0, false, 0.0, [-2.0, -3.0]),
+        ] {
+            plan.update(
+                ModelKey {
+                    module: 1,
+                    definition: 1,
+                    mirror: false,
+                    mount_side: 0.0,
+                    progress,
+                    active,
+                    aim_rotation: aim,
+                    retraction: 15.0,
+                },
+                &module,
+                &part,
+                0,
+            );
+            let [x, y] = plan.outline[0];
+            assert!((x - expected[0]).abs() < 1e-9 && (y - expected[1]).abs() < 1e-9);
+            assert_eq!(plan.radius, radius);
+        }
+    }
+
+    #[test]
+    fn plasma_receiver_clips_live_colliders_and_preserves_wreckage() {
+        let catalog = Catalog::load().unwrap();
+        let mut next = 0;
+        let mut ship =
+            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
+                next -= 1;
+                next
+            })
+            .unwrap();
+        let id = "plasmaAcceleratorTurret";
+        let mount = ship
+            .craft
+            .mounts
+            .iter()
+            .position(|mount| mount.accepts(id))
+            .unwrap();
+        let spec = &catalog.module_specs[id];
+        ship.fit(
+            mount,
+            Some(super::super::craft::InstalledModule::new(
+                -100,
+                id.into(),
+                spec.clone(),
+            )),
+        );
+        ship.craft.set_module_active(id, true);
+        ship.craft
+            .update_modules(spec.activation_duration * 0.1, 1.0, None);
+        let backing = spec
+            .model
+            .iter()
+            .position(|m| m.exposed_from_x.is_some())
+            .unwrap();
+        for aim in [0.0_f64, 0.7, -std::f64::consts::FRAC_PI_2] {
+            ship.craft.mounts[mount]
+                .module
+                .as_mut()
+                .unwrap()
+                .aim_rotation = aim;
+            let along = |p: &Point| p[0] * aim.cos() + p[1] * aim.sin();
+            ship.with_colliders(|colliders| {
+                let mut exposed = Vec::new();
+                for collider in colliders {
+                    if let ColliderPart::Module {
+                        mount: index,
+                        model_part,
+                    } = collider.user_data.part
+                        && index == mount
+                        && let Some(x) = spec.model[model_part].exposed_from_x
+                    {
+                        let points = collider.outline.unwrap();
+                        assert!(points.iter().all(|p| along(p) >= x - 1e-9));
+                        if model_part == backing {
+                            assert!(
+                                (points.iter().map(along).fold(f64::INFINITY, f64::min) - x).abs()
+                                    < 1e-9
+                            );
+                        }
+                        exposed.push(model_part);
+                    }
+                }
+                assert!(exposed.contains(&backing));
+                assert!(
+                    exposed.len()
+                        < spec
+                            .model
+                            .iter()
+                            .filter(|m| m.exposed_from_x.is_some())
+                            .count()
+                );
+            });
+            let (_, _, full) = ship.craft.module_wreckage_shape(mount, backing).unwrap();
+            assert!((full.iter().map(along).fold(f64::INFINITY, f64::min) + 14.25).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn fully_retracted_weapons_have_no_colliders() {
+        let catalog = Catalog::load().unwrap();
+        let mut next = 0;
+        let mut ship =
+            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
+                next -= 1;
+                next
+            })
+            .unwrap();
+        for id in [
+            "autogun",
+            "laser",
+            "plasmaAccelerator",
+            "autogunTurret",
+            "laserTurret",
+            "plasmaAcceleratorTurret",
+        ] {
+            let index = ship
+                .craft
+                .mounts
+                .iter()
+                .position(|mount| mount.accepts(id))
+                .unwrap();
+            let spec = &catalog.module_specs[id];
+            ship.fit(
+                index,
+                Some(super::super::craft::InstalledModule::new(
+                    -100,
+                    id.into(),
+                    spec.clone(),
+                )),
+            );
+            ship.with_colliders(|colliders| {
+                assert!(
+                    !colliders.iter().any(|c| matches!(c.user_data.part,
+                    ColliderPart::Module { mount, .. } if mount == index)),
+                    "{id}"
+                );
+            });
+        }
+    }
 
     #[test]
     fn collision_cache_tracks_hatches_and_shield_expansion() {
