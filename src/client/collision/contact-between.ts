@@ -1,7 +1,7 @@
 import * as Vec from '../utilities/vector';
 import { Manifold } from './contact-manifold';
 import { CircleShape } from './shape/circle-shape';
-import { PolygonShape } from './shape/polygon-shape';
+import { hasCollisionArea, PolygonShape } from './shape/polygon-shape';
 import { collideCircles } from './shape/circle-circle-contact';
 import { collidePolygons } from './shape/polygon-polygon-contact';
 import { collidePolygonCircle } from './shape/circle-polygon-contact';
@@ -13,21 +13,30 @@ type ShapeData = Partial<Collider> & {
   radius: number;
 };
 
-const shapeOf = (collider: ShapeData) =>
-  collider.shapeOutline
-    ? new PolygonShape(
-        collider.shapeOutline.map(([x, y]) => Vec.create(x, y)),
-        collider.collisionMargin,
-      )
-    : new CircleShape(Vec.create(), collider.radius);
+export const colliderShape = ({
+  shapeOutline,
+  collisionMargin,
+  radius,
+}: ShapeData) => {
+  if (!shapeOutline) return new CircleShape(Vec.create(), radius);
+
+  if (!hasCollisionArea(shapeOutline)) return;
+
+  return new PolygonShape(
+    shapeOutline.map(([x, y]) => Vec.create(x, y)),
+    collisionMargin,
+  );
+};
 
 /*
  * Read-only overlap query using the same narrow phase as the dynamics solver.
  * Contact skin is included: resting bodies need not geometrically penetrate.
  */
 export const contactBetween = (a: ShapeData, b: ShapeData) => {
-  const sa = shapeOf(a);
-  const sb = shapeOf(b);
+  const sa = colliderShape(a);
+  const sb = colliderShape(b);
+
+  if (!sa || !sb) return;
   const xa = transform(a.position.x, a.position.y, a.rotation || 0);
   const xb = transform(b.position.x, b.position.y, b.rotation || 0);
   const manifold = new Manifold();

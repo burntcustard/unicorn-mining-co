@@ -511,10 +511,11 @@ impl Craft {
             let spec = &module.spec;
             let z_index = spec.z_index.unwrap_or(HULL_Z_INDEX);
             let retracts = (spec.behavior == "weapon" || spec.behavior == "beam")
-                && self
-                    .weapon_retraction_distance
-                    .unwrap_or(spec.retraction_distance)
-                    > 0.0;
+                && (spec.turret
+                    || self
+                        .weapon_retraction_distance
+                        .unwrap_or(spec.retraction_distance)
+                        > 0.0);
             let hatch = spec.behavior == "cargoHatch";
             let drill = spec.behavior == "hornDrill";
             for (model_part, ((part, model), plan)) in module
@@ -524,11 +525,7 @@ impl Craft {
                 .zip(outlines)
                 .enumerate()
             {
-                if retracts
-                    && part.activation_progress == 0.0
-                    && model.deployment.is_none()
-                    && !model.turret_base
-                {
+                if retracts && part.activation_progress == 0.0 {
                     continue;
                 }
                 let (active, progress) = if hatch {
@@ -1017,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn parked_weapon_parts_match_authored_deployment() {
+    fn fully_retracted_weapons_have_no_colliders() {
         let catalog = Catalog::load().unwrap();
         let mut next = 0;
         let mut ship =
@@ -1050,23 +1047,11 @@ mod tests {
                 )),
             );
             ship.with_colliders(|colliders| {
-                let exposed: Vec<_> = colliders
-                    .iter()
-                    .filter_map(|c| match c.user_data.part {
-                        ColliderPart::Module { mount, model_part } if mount == index => {
-                            Some(model_part)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let expected: Vec<_> = spec
-                    .model
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, part)| part.turret_base || part.deployment.is_some())
-                    .map(|(index, _)| index)
-                    .collect();
-                assert_eq!(exposed, expected, "{id}");
+                assert!(
+                    !colliders.iter().any(|c| matches!(c.user_data.part,
+                    ColliderPart::Module { mount, .. } if mount == index)),
+                    "{id}"
+                );
             });
         }
     }

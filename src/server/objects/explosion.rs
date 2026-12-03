@@ -130,9 +130,12 @@ fn damage_nearby<W: WeaponWorld>(
                 if !collider.physical || collider.pickup_point {
                     continue;
                 }
-                let shape = context
+                let Some(shape) = context
                     .geometry
-                    .shape(collider, incarnation, index, linear_slop);
+                    .shape(collider, incarnation, index, linear_slop)
+                else {
+                    continue;
+                };
                 if let Some(contact) = contact_shapes(
                     &explosion,
                     shape,

@@ -678,12 +678,11 @@ export class Craft extends GameObject {
 
       if (
         segment.activationProgress === 0 &&
-        !segment.deployment &&
-        !segment.turretBase &&
         (segment.module.behavior === 'weapon' ||
           segment.module.behavior === 'beam') &&
-        (segment.mount?.retractionDistance ??
-          segment.module.retractionDistance) > 0
+        (segment.module.turret ||
+          (segment.mount?.retractionDistance ??
+            segment.module.retractionDistance) > 0)
       ) {
         continue;
       }

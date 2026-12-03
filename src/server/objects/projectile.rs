@@ -79,7 +79,7 @@ struct CachedShape {
     radius: f64,
     margin: Option<f64>,
     linear_slop: f64,
-    outline: Vec<Point>,
+    outline: Option<Vec<Point>>,
 }
 
 impl WeaponGeometry {
@@ -101,7 +101,7 @@ impl WeaponGeometry {
         incarnation: u64,
         index: usize,
         linear_slop: f64,
-    ) -> &Shape {
+    ) -> Option<&Shape> {
         let entity = self.entities.entry(collider.user_data.owner).or_default();
         if entity.incarnation != incarnation {
             *entity = CachedWeaponEntity {
@@ -114,35 +114,40 @@ impl WeaponGeometry {
             colliders.resize_with(index + 1, || None);
         }
 
-        let outline = collider.outline.unwrap_or_default();
+        let outline = collider.outline;
         let cached = &mut colliders[index];
         if cached.as_ref().is_some_and(|cached| {
             cached.radius == collider.radius
                 && cached.margin == collider.collision_margin
-                && cached.outline == outline
+                && cached.outline.as_deref() == outline
                 && cached.linear_slop == linear_slop
         }) {
-            return &cached.as_ref().unwrap().shape;
+            return Some(&cached.as_ref().unwrap().shape);
         }
 
-        let shape = if outline.is_empty() {
-            Shape::circle(Vector::ZERO, collider.radius)
-        } else {
+        let shape = if let Some(outline) = outline {
+            if !collider.retains_area() {
+                return None;
+            }
             let vertices = outline
                 .iter()
                 .map(|&[x, y]| Vector::new(x, y))
                 .collect::<SmallVec<[Vector; 16]>>();
             Shape::polygon(&vertices, collider.collision_margin, linear_slop)
+        } else {
+            Shape::circle(Vector::ZERO, collider.radius)
         };
-        &cached
-            .insert(CachedShape {
-                shape,
-                radius: collider.radius,
-                margin: collider.collision_margin,
-                linear_slop,
-                outline: outline.to_vec(),
-            })
-            .shape
+        Some(
+            &cached
+                .insert(CachedShape {
+                    shape,
+                    radius: collider.radius,
+                    margin: collider.collision_margin,
+                    linear_slop,
+                    outline: outline.map(<[Point]>::to_vec),
+                })
+                .shape,
+        )
     }
 }
 
@@ -298,9 +303,9 @@ fn trace_impact<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
                 return;
             }
 
-            let proxy = geometry
-                .shape(collider, incarnation, index, linear_slop)
-                .base();
+            let Some(shape) = geometry.shape(collider, incarnation, index, linear_slop) else {
+                return;
+            };
             let mut sweep_b = Sweep::default();
             sweep_b.c = collider.pose.position;
             sweep_b.c0 = shot.target_motion_dt.map_or(collider.pose.position, |dt| {
@@ -312,7 +317,7 @@ fn trace_impact<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
             });
             if let Some(time) = swept_weapon_contact(
                 shot.shape,
-                proxy,
+                shape.base(),
                 &mut sweep_a,
                 &mut sweep_b,
                 fraction,

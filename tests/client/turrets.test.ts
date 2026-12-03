@@ -12,6 +12,7 @@ import { Ship } from '${root}/src/client/objects/ship.ts';
 import { Weapon } from '${root}/src/client/objects/modules/weapon.ts';
 import { GameObject } from '${root}/src/client/objects/game-object.ts';
 import { Asteroid } from '${root}/src/client/objects/asteroid.ts';
+import { traceLaser } from '${root}/src/client/objects/modules/trace-laser.ts';
 import { Projectile } from '${root}/src/client/objects/projectile.ts';
 import { Item } from '${root}/src/client/objects/item.ts';
 import { autogunAmmo } from '${root}/src/specs/items/index.ts';
@@ -59,26 +60,47 @@ const activate = (ship, gun) => {
 const projectiles = world => [...world.entities.values()].filter(entity => entity instanceof Projectile);
 const exampleAimLimit = Math.PI / 24;
 
-// Authored parked shapes and turret bearings remain exposed. Sliding weapons retract.
+// Fully retracted weapons leave only the ship hull exposed.
 for (const Type of [Autogun, Laser, PlasmaAccelerator, AutogunTurret, LaserTurret, PlasmaAcceleratorTurret]) {
   const { ship, gun, mount } = fixture(Type);
   const parts = ship.segmentsAtMount(mount);
-  const parked = parts.filter(part => part.deployment || part.turretBase);
   const check = expected => {
     for (const only of [false, true]) {
       const exposed = ship.hitbox(only).filter(c => c.segment?.module === gun);
       assert.deepEqual(exposed.map(c => parts.indexOf(c.segment)), expected.map(part => parts.indexOf(part)));
     }
   };
-  check(parked);
+  check([]);
   ship.setModuleActive({ module: Type, active: true });
   ship.updateModules(simulationStep);
   check(parts);
   ship.setModuleActive({ module: Type, active: false });
   ship.updateModules(10);
-  check(parked);
+  check([]);
   mount.retractionDistance = 0;
-  check(parts);
+  check(gun.turret ? [] : parts);
+}
+
+// A shot crossing the bounds of a collapsed barrel still reaches a target behind it.
+{
+  const { world, ship, gun, mount } = fixture(AutogunTurret);
+  ship.setModuleActive({ module: AutogunTurret, active: true });
+  ship.updateModules(simulationStep);
+  const start = Vec.add(mount.localPosition, Vec.create(-80, 50));
+  const end = Vec.add(start, Vec.create(160, 0));
+  const target = addEntity(world, new GameObject({ world, radius: 5, health: 100,
+    position: Vec.add(start, Vec.create(145, 0)) }));
+  const shooter = new Ship({ world });
+  for (const progress of [0.1, 0.41, 0.43, 0.45, 1]) {
+    for (const part of ship.segmentsAtMount(mount)) part.activationProgress = progress;
+    assert.equal(traceLaser({ craft: shooter, start, end }).first?.owner, target);
+    const shot = new Projectile('autogun', { world, position: Vec.clone(start) });
+    Vec.set(shot.position, end);
+    let hit;
+    shot.resolveHits([], world, simulationStep, ({ collider }) => { hit = collider.owner; });
+    assert.equal(hit, target);
+    assert(ship.hitbox().some(c => c.segment?.module === gun && c.segment.turretBase));
+  }
 }
 
 // Assisted weapons steer within their configured arc when their pilot changes targets.
