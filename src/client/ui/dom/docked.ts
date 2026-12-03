@@ -1033,7 +1033,8 @@ const createDocked = () => {
 
     query(root, '[data-module-power]').hidden =
       !module || trading || Boolean(module.forwardThrust);
-    const dps = module ? moduleWeaponDps(module) : '';
+    const dps =
+      module && module.behavior !== 'beam' ? moduleWeaponDps(module) : '';
     const projectedMass = module?.forwardThrust
       ? ship.mounts.reduce(
           (mass, mount) =>

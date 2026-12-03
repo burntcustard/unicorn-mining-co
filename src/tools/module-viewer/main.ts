@@ -182,7 +182,7 @@ const rebuild = () => {
       power.hidden = Boolean(Type.forwardThrust);
       panel.querySelector<HTMLElement>('[data-thruster-stats]')!.innerHTML =
         moduleThrusterMarkup(Type);
-      const dps = moduleWeaponDps(Type);
+      const dps = Type.behavior === 'beam' ? '' : moduleWeaponDps(Type);
 
       panel.querySelector<HTMLElement>('[data-weapon-dps]')!.hidden = !dps;
       panel.querySelector('[data-dps]')!.textContent = dps;

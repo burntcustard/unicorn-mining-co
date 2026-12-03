@@ -3660,20 +3660,18 @@ checkUi: try {
       const columns = [...stats.firstElementChild.children];
       const power = document.querySelector('[data-module-power]');
       const dps = document.querySelector('[data-weapon-dps]');
-      const health = document.querySelector('[data-health-panel]');
       const boxes = columns.map(column => column.getBoundingClientRect());
       return !stats.hidden && columns.length === 2
-        && columns[0].firstElementChild.textContent === 'Damage'
+        && columns[0].firstElementChild.textContent === 'DPS'
+        && Number(columns[0].lastElementChild.textContent) > 0
         && columns[1].textContent.trim() === 'ROF∞'
         && columns.every(column => column.querySelector('.text-lg'))
         && Math.abs(boxes[0].y - boxes[1].y) < 1 && boxes[0].right <= boxes[1].left
-        && stats.getBoundingClientRect().bottom <= dps.getBoundingClientRect().top
-        && !dps.hidden && dps.className === health.className
-        && dps.querySelector('[data-dps]').textContent.trim().length > 0
-        && dps.getBoundingClientRect().bottom <= power.getBoundingClientRect().top
+        && dps.hidden
+        && stats.getBoundingClientRect().bottom <= power.getBoundingClientRect().top
         && document.fonts.check('16px Gemetric', '∞');
     })()`),
-    'laser details show large damage and rate above compact DPS and power rows',
+    'laser details show large DPS and rate above the power rows',
   );
 
   if (process.env.UI_CAPTURE_DIR) await capture('docked-laser-stats');

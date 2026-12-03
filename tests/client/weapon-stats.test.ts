@@ -30,7 +30,8 @@ assert.equal(displayed(details, 'AOE'), '18 m');
 const beam = new Laser({ damage: 0.15 });
 const beamDetails = moduleWeaponMarkup(beam);
 
-assert.equal(displayed(beamDetails, 'Damage'), '0.15');
+assert.equal(displayed(beamDetails, 'Damage'), undefined);
+assert.equal(displayed(beamDetails, 'DPS'), '4.5');
 assert.equal(displayed(beamDetails, 'ROF'), '∞');
 assert.equal(displayed(beamDetails, 'AOE'), undefined);
 assert.equal(moduleWeaponDps(beam), '4.5');

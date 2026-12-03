@@ -18,8 +18,15 @@ export const moduleWeaponMarkup = (module: Module | typeof Module) => {
   const aoe = module.projectile?.explosion?.radius || 0;
   const stat = (label: string, value: string, title: string) =>
     `<div title="${title}"><span class="block text-muted text-sm uppercase">${label}</span><span class="text-color text-lg">${value}</span></div>`;
+  const primaryStat = beam
+    ? stat(
+        'DPS',
+        moduleWeaponDps(module),
+        'Direct-hit damage per second while firing continuously',
+      )
+    : stat('Damage', weaponNumber(module.damage), 'Direct-hit damage per shot');
 
-  return `<div class="flex items-center gap-12">${stat('Damage', weaponNumber(module.damage), beam ? 'Damage per 1/30 second of continuous beam' : 'Direct-hit damage per shot')}${stat('ROF', beam ? '∞' : `${weaponNumber(rate)}/s`, 'Fully powered rate of fire')}${aoe > 0 ? stat('AOE', `${aoe} m`, 'Explosion radius') : ''}</div>`;
+  return `<div class="flex items-center gap-12">${primaryStat}${stat('ROF', beam ? '∞' : `${weaponNumber(rate)}/s`, 'Fully powered rate of fire')}${aoe > 0 ? stat('AOE', `${aoe} m`, 'Explosion radius') : ''}</div>`;
 };
 
 export const modulePowerMarkup = (module: Module | typeof Module) => {
