@@ -62,7 +62,7 @@ pub enum FieldData<'a> {
     Flag(bool),
     Point(Vector),
     Text(&'a str),
-    Strings(&'a [String]),
+    Palette(u8),
     Outline(&'a [Point]),
     Modules(&'a [ModuleState<'a>]),
     Wreckage(&'a [WreckageSegment<'a>]),
@@ -163,13 +163,6 @@ impl Writer<'_> {
         }
     }
 
-    fn strings(&mut self, values: &[String]) {
-        self.unsigned(values.len() as u64);
-        for value in values {
-            self.string(value);
-        }
-    }
-
     fn outline(&mut self, values: &[Point]) {
         self.unsigned(values.len() as u64);
         for &[x, y] in values {
@@ -182,7 +175,7 @@ impl Writer<'_> {
     fn modules(
         &mut self,
         values: &[ModuleState<'_>],
-        palettes: &[Vec<String>],
+        protocol: &Protocol,
         delta: Option<ModuleDelta<'_>>,
     ) -> Result<(), ProtocolError> {
         let delta = delta.filter(|delta| {
@@ -251,10 +244,8 @@ impl Writer<'_> {
                 self.number(health);
             }
             if let Some(shades) = value.shades.filter(|_| !retain_shades) {
-                let palette = palettes
-                    .iter()
-                    .position(|palette| palette == shades)
-                    .and_then(|index| u8::try_from(index).ok())
+                let palette = protocol
+                    .palette_index(shades)
                     .ok_or(ProtocolError::Snapshot)?;
                 self.byte(palette);
             }
@@ -394,10 +385,14 @@ impl Writer<'_> {
                 self.numbers(values);
             }
             (id, FieldData::Modules(values)) if id == fields.modules => {
-                self.modules(values, &protocol.module_palettes, delta)?;
+                self.modules(values, protocol, delta)?;
             }
             (id, FieldData::Outline(values)) if id == fields.shape_outline => self.outline(values),
-            (id, FieldData::Strings(values)) if id == fields.shades => self.strings(values),
+            (id, FieldData::Palette(index))
+                if id == fields.shades && usize::from(index) < protocol.palettes.len() =>
+            {
+                self.byte(index);
+            }
             (id, FieldData::Segments(values)) if id == fields.segments => self.segments(values),
             (id, FieldData::Point(point)) if id == fields.position || id == fields.velocity => {
                 self.vector(point);
@@ -677,7 +672,7 @@ pub(crate) fn encode_stock_entry(
         }
         StockEntry::Module(module) => {
             writer.byte(1);
-            writer.modules(&[module], &protocol.module_palettes, None)
+            writer.modules(&[module], protocol, None)
         }
     })
 }

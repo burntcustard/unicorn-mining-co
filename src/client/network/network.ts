@@ -52,7 +52,6 @@ import {
   setCraftActionDispatcher,
 } from './craft-actions';
 import { type CraftAction } from '../protocol/network';
-import { shadesOf } from '../../specs/colors';
 import { hangarState, setHangarActionDispatcher } from './hangar-actions';
 import { type HangarAction } from '../protocol/network';
 import { shipSpecsById } from '../../specs/ships';
@@ -315,13 +314,13 @@ const makeEntity = ({
                 ...common,
                 stationType: entity.definitionId as StationId,
                 world,
-                ...(entity.shades && { shades: shadesOf(entity.shades) }),
+                ...(entity.shades && { shades: entity.shades }),
               })
             : createShip(world, {
                 ...common,
                 shipType:
                   entity.definitionId as import('../../specs/ships').ShipId,
-                ...(entity.shades && { shades: shadesOf(entity.shades) }),
+                shades: entity.shades,
               }),
     common,
     {
@@ -369,9 +368,7 @@ const makeEntity = ({
     stationRecords.set(ship, entity);
   }
 
-  ship.shades = entity.shades
-    ? shadesOf(entity.shades)
-    : (ship.constructor as typeof Craft).shades;
+  ship.shades = entity.shades ?? (ship.constructor as typeof Craft).shades;
 
   ship.segments.forEach((segment) => {
     if (segment.hull) segment.shades = segment.module.shades || ship.shades;

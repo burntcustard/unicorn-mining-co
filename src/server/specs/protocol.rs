@@ -5,11 +5,20 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Protocol {
-    pub module_palettes: Vec<Vec<String>>,
+    pub palettes: Vec<Vec<String>>,
     pub binary_field_ids: BinaryFields,
     pub control_message_ids: HashMap<String, i32>,
     pub dock_action_ids: HashMap<String, i32>,
     pub entity_kind_ids: HashMap<String, i32>,
+}
+
+impl Protocol {
+    pub fn palette_index(&self, shades: &[String]) -> Option<u8> {
+        self.palettes
+            .iter()
+            .position(|palette| palette == shades)
+            .and_then(|index| u8::try_from(index).ok())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]

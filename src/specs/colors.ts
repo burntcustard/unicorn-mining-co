@@ -28,10 +28,3 @@ export const paintColors = [
   colors.white,
   colors.gray,
 ] as const;
-
-export const shadesOf = (shades: readonly string[]) =>
-  Object.values(colors).find(
-    (knownShades) =>
-      knownShades.length === shades.length &&
-      knownShades.every((color, index) => color === shades[index]),
-  ) || shades;

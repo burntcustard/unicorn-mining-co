@@ -44,7 +44,7 @@ type WireEntity = { id: number } & {
   [Key in Exclude<keyof ReplicatedEntity, 'id'>]?: ReplicatedEntity[Key] | null;
 };
 
-const modulePalettes = Object.values(colors);
+const palettes = Object.values(colors);
 const inheritedModule = {} as NonNullable<ReplicatedEntity['modules']>[number];
 const inheritedShades: readonly string[] = Object.freeze([]);
 
@@ -250,13 +250,7 @@ export function decodeBinarySnapshot(
     return outlines;
   };
 
-  const shades = () => {
-    const length = count(1);
-    const values: string[] = [];
-
-    for (let index = 0; index < length; index++) values.push(string());
-    return values;
-  };
+  const palette = () => palettes[byte()] ?? fail();
 
   const modules = (allowPartial: boolean) => {
     const header = unsigned();
@@ -292,9 +286,7 @@ export function decodeBinarySnapshot(
       let moduleShades: readonly string[] | undefined;
 
       if (mask & 4) {
-        moduleShades = modulePalettes[byte()];
-
-        if (!moduleShades) return fail();
+        moduleShades = palette();
       } else if (mask & 128) {
         moduleShades = inheritedShades;
       }
@@ -632,7 +624,7 @@ export function decodeBinarySnapshot(
           break;
 
         case BinaryField.shades:
-          entity.shades = clear ? null : shades();
+          entity.shades = clear ? null : palette();
           break;
 
         case BinaryField.playerNumber:

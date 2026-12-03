@@ -39,7 +39,7 @@ enum StoredField {
     Point(Vector),
     Text(String),
     Numbers(Vec<f64>),
-    Strings(Vec<String>),
+    Palette(u8),
     Outline(Vec<Point>),
     Segments(Vec<StoredSegment>),
     Encoded(Vec<u8>),
@@ -422,14 +422,14 @@ impl EntityReplication {
         }
     }
 
-    pub fn strings(&mut self, id: i32, value: Option<&[String]>) {
+    pub fn palette(&mut self, id: i32, value: Option<u8>) {
         let Some(value) = value else {
             self.clear(id);
             return;
         };
-        if !matches!(&self.fields[id as usize].value, StoredField::Strings(before) if before == value)
+        if !matches!(self.fields[id as usize].value, StoredField::Palette(before) if before == value)
         {
-            self.replace(id, StoredField::Strings(value.to_vec()));
+            self.replace(id, StoredField::Palette(value));
         }
     }
 
@@ -1043,7 +1043,7 @@ impl SnapshotBatch {
                 StoredField::Point(value) => Some(FieldData::Point(*value)),
                 StoredField::Text(value) => Some(FieldData::Text(value)),
                 StoredField::Numbers(value) => Some(FieldData::Numbers(value)),
-                StoredField::Strings(value) => Some(FieldData::Strings(value)),
+                StoredField::Palette(value) => Some(FieldData::Palette(*value)),
                 StoredField::Outline(value) => Some(FieldData::Outline(value)),
                 StoredField::Segments(_) => Some(FieldData::Segments(&segment_values)),
                 StoredField::Encoded(value) => Some(FieldData::Encoded(value)),

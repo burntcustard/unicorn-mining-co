@@ -284,6 +284,22 @@ fn capture_craft(
 ) -> Result<(), ProtocolError> {
     let fields = &catalog.protocol.binary_field_ids;
     let object = &craft.object;
+    let palette = object
+        .shades
+        .as_deref()
+        .filter(|shades| {
+            catalog
+                .colors
+                .get("white")
+                .is_none_or(|white| white != shades)
+        })
+        .map(|shades| {
+            catalog
+                .protocol
+                .palette_index(shades)
+                .ok_or(ProtocolError::Snapshot)
+        })
+        .transpose()?;
     if object.kind != "station" {
         let health = craft
             .hulls
@@ -322,15 +338,7 @@ fn capture_craft(
         )?;
     }
     record.number(fields.decay, (object.decay != 0.0).then_some(object.decay));
-    record.strings(
-        fields.shades,
-        object.shades.as_deref().filter(|shades| {
-            catalog
-                .colors
-                .get("white")
-                .is_none_or(|white| white != shades)
-        }),
-    );
+    record.palette(fields.shades, palette);
     Ok(())
 }
 

@@ -75,6 +75,37 @@ const start = (writer: Writer, flags: number, tick: number, nextId: number) => {
   writer.unsigned(nextId);
 };
 
+{
+  const writer = new Writer();
+
+  start(writer, 0, 0, 4);
+  writer.unsigned(3);
+  writer.record(1, [[BinaryField.shades, () => writer.byte(0)]]);
+  writer.record(2, [[BinaryField.shades, () => writer.byte(10)]]);
+  writer.record(3, [[BinaryField.shades, null]]);
+
+  const [red, black, cleared] = decodeBinarySnapshot(
+    writer.packet(),
+  ).fullEntities;
+
+  assert.equal(red.shades, colors.red);
+  assert.equal(black.shades, colors.black);
+  assert.equal(cleared.shades, null);
+}
+
+{
+  const writer = new Writer();
+
+  start(writer, 0, 0, 2);
+  writer.unsigned(1);
+  writer.record(1, [[BinaryField.shades, () => writer.byte(255)]]);
+
+  assert.throws(
+    () => decodeBinarySnapshot(writer.packet()),
+    /Invalid binary snapshot/,
+  );
+}
+
 // Construct packed motion independently, including alternating widths that
 // reuse the decoder's scratch buffer.
 {
@@ -567,7 +598,7 @@ for (const [index, palette] of Object.values(colors).entries()) {
     moduleEntry(writer, -1, index);
   });
 
-  assert.deepEqual(
+  assert.equal(
     decodeBinarySnapshot(packet).fullEntities[0].modules![0].shades,
     palette,
   );
