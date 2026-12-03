@@ -150,7 +150,7 @@
 [-] Small asteroid chunk pop animation
 [-] Make big ships turn slow
 [x] Make Items and other Game Objects block light
-[ ] Consolidate/refine/reduce number of grey text color variants
+[x] Consolidate/refine/reduce number of grey text color variants
 [ ] Review beam laser stat panel it makes no sense
 
 ## Big future things

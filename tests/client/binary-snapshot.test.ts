@@ -598,7 +598,7 @@ for (const [index, palette] of Object.values(colors).entries()) {
     moduleEntry(writer, -1, index);
   });
 
-  assert.deepEqual(
+  assert.equal(
     decodeBinarySnapshot(packet).fullEntities[0].modules![0].shades,
     palette,
   );

@@ -42,6 +42,7 @@ import { moduleSpecs } from '${root}/src/specs/modules/index.ts';
 import { exampleBeamEffect } from '${root}/src/specs/effects/example-weapon.ts';
 import { game } from '${root}/src/client/game.ts';
 import { colors, paintColors } from '${root}/src/specs/colors.ts';
+import { BinaryField, decodeBinarySnapshot } from '${root}/src/client/protocol/binary-snapshot.ts';
 import { withAlpha } from '${root}/src/client/utilities/color.ts';
 import { presentEvents } from '${root}/src/client/effects/present-events.ts';
 import { effects } from '${root}/src/client/effects/effect.ts';
@@ -1091,8 +1092,18 @@ game.scale = 1;
 
   for (const shades of [colors.red, colors.yellow, colors.cyan]) {
     assert(ship.applyDockAction({ action: 'paint', moduleId: laser.id, paint: paintColors.indexOf(shades) }, { credits: 1000 }), 'laser paint actions succeed');
-    // Replication and save restoration use the same module palette state.
-    ship.moduleStates = ship.moduleStates.map((state) => ({ ...state, shades: state.shades?.slice() }));
+    assert.equal(laser.shades, shades, 'the paint action uses the canonical palette');
+    const paletteIndex = Object.values(colors).indexOf(shades);
+    const snapshot = decodeBinarySnapshot(Uint8Array.of(
+      0x55, 0x4d, 1, 0, 0, 2, // Snapshot header.
+      1, 1, 1, BinaryField.modules * 2, // One entity with a modules field.
+      2, 4, 0, 0, paletteIndex, 0, // One module with a palette and no segments.
+    ));
+    const [paintedModule] = snapshot.fullEntities[0].modules;
+    laser.shades = undefined;
+    ship.moduleStates = ship.moduleStates.map((state) =>
+      state.id === laser.id ? { ...state, shades: paintedModule.shades } : state,
+    );
     const beforePaintFills = fills.length;
     ship.segmentsAtMount(laser.mount).forEach((segment) => laser.render({ segment, craft: ship }));
     assert.deepEqual(fills.slice(beforePaintFills).filter((color) => typeof color === 'string'), originalModelFills, 'painting and restoring a laser preserves its explicit model colors');
