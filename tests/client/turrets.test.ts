@@ -59,6 +59,28 @@ const activate = (ship, gun) => {
 const projectiles = world => [...world.entities.values()].filter(entity => entity instanceof Projectile);
 const exampleAimLimit = Math.PI / 24;
 
+// Authored parked shapes and turret bearings remain exposed. Sliding weapons retract.
+for (const Type of [Autogun, Laser, PlasmaAccelerator, AutogunTurret, LaserTurret, PlasmaAcceleratorTurret]) {
+  const { ship, gun, mount } = fixture(Type);
+  const parts = ship.segmentsAtMount(mount);
+  const parked = parts.filter(part => part.deployment || part.turretBase);
+  const check = expected => {
+    for (const only of [false, true]) {
+      const exposed = ship.hitbox(only).filter(c => c.segment?.module === gun);
+      assert.deepEqual(exposed.map(c => parts.indexOf(c.segment)), expected.map(part => parts.indexOf(part)));
+    }
+  };
+  check(parked);
+  ship.setModuleActive({ module: Type, active: true });
+  ship.updateModules(simulationStep);
+  check(parts);
+  ship.setModuleActive({ module: Type, active: false });
+  ship.updateModules(10);
+  check(parked);
+  mount.retractionDistance = 0;
+  check(parts);
+}
+
 // Assisted weapons steer within their configured arc when their pilot changes targets.
 {
   const Type = Autogun;

@@ -524,7 +524,11 @@ impl Craft {
                 .zip(outlines)
                 .enumerate()
             {
-                if retracts && part.activation_progress == 0.0 {
+                if retracts
+                    && part.activation_progress == 0.0
+                    && model.deployment.is_none()
+                    && !model.turret_base
+                {
                     continue;
                 }
                 let (active, progress) = if hatch {
@@ -1009,6 +1013,61 @@ mod tests {
             let [x, y] = plan.outline[0];
             assert!((x - expected[0]).abs() < 1e-9 && (y - expected[1]).abs() < 1e-9);
             assert_eq!(plan.radius, radius);
+        }
+    }
+
+    #[test]
+    fn parked_weapon_parts_match_authored_deployment() {
+        let catalog = Catalog::load().unwrap();
+        let mut next = 0;
+        let mut ship =
+            Ship::new_player(1, "mustang", ObjectProperties::default(), &catalog, || {
+                next -= 1;
+                next
+            })
+            .unwrap();
+        for id in [
+            "autogun",
+            "laser",
+            "plasmaAccelerator",
+            "autogunTurret",
+            "laserTurret",
+            "plasmaAcceleratorTurret",
+        ] {
+            let index = ship
+                .craft
+                .mounts
+                .iter()
+                .position(|mount| mount.accepts(id))
+                .unwrap();
+            let spec = &catalog.module_specs[id];
+            ship.fit(
+                index,
+                Some(super::super::craft::InstalledModule::new(
+                    -100,
+                    id.into(),
+                    spec.clone(),
+                )),
+            );
+            ship.with_colliders(|colliders| {
+                let exposed: Vec<_> = colliders
+                    .iter()
+                    .filter_map(|c| match c.user_data.part {
+                        ColliderPart::Module { mount, model_part } if mount == index => {
+                            Some(model_part)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let expected: Vec<_> = spec
+                    .model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, part)| part.turret_base || part.deployment.is_some())
+                    .map(|(index, _)| index)
+                    .collect();
+                assert_eq!(exposed, expected, "{id}");
+            });
         }
     }
 

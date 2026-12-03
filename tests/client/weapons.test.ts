@@ -983,6 +983,7 @@ for (const id of ['autogun', 'plasmaAccelerator']) {
   const gun = new PlasmaAccelerator();
   craft.fit(gun);
   craft.setModuleActive({ module: PlasmaAccelerator, active: true });
+  craft.updateModules(gun.activationDuration);
   const events = [];
   explode({ object: source, radius: 24, impulse: 0, damage: 3, events });
   assert.equal(

@@ -4,6 +4,15 @@ import { TransformValue } from '../../utilities/vector-math';
 import { linearSlop } from '../../../specs/physics';
 import { Shape } from './base';
 
+export const hasCollisionArea = (points: number[][]) =>
+  Math.abs(
+    points.reduce((area, [x, y], index) => {
+      const next = points[(index + 1) % points.length];
+
+      return area + x * next[1] - next[0] * y;
+    }, 0),
+  ) > 0.1;
+
 const temp = Vec.create();
 
 /**

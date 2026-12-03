@@ -10,7 +10,10 @@ import { Manifold, WorldManifold } from '../collision/contact-manifold';
 import { collideCircles } from '../collision/shape/circle-circle-contact';
 import { collidePolygonCircle } from '../collision/shape/circle-polygon-contact';
 import { CircleShape } from '../collision/shape/circle-shape';
-import { PolygonShape } from '../collision/shape/polygon-shape';
+import {
+  hasCollisionArea,
+  PolygonShape,
+} from '../collision/shape/polygon-shape';
 import { SpatialGrid, type SpatialProxy } from '../collision/spatial-grid';
 import type { Craft } from '../objects/craft';
 import type { GameObject } from '../objects/game-object';
@@ -164,10 +167,12 @@ const surfacesOf = (body: Body) => {
       collider;
     let shape: Surface['shape'];
 
-    if (outline?.length) {
+    if (outline) {
       shape = polygons.get(outline)!;
 
       if (!shape || shape.m_radius !== collisionMargin) {
+        if (!hasCollisionArea(outline)) continue;
+
         shape = new PolygonShape(
           outline.map(([x, y]) => Vec.create(x, y)),
           collisionMargin,
@@ -320,26 +325,30 @@ export const updateAutogunShells = ({
     const shell = shells[index];
     const { parent, position } = shell;
 
+    shell.age += dt;
+
+    if (shell.age < 0) continue;
+    const elapsed = (parent ? shell.age : dt) / 1000;
+
     if (parent) {
-      // Hold the case on the moving mount until the top cover clears it.
-      shell.age = Math.min(0, shell.age + dt);
-
-      if (shell.age < 0) continue;
-
       const pose = poses?.get(parent.id) || parent;
-      const velocity =
-        bodies.get(parent.id)?.userData.object.velocity ?? parent.velocity;
+      const source = bodies.get(parent.id)?.userData.object ?? parent;
+      // The display pose is at the end of the frame. Release at the earlier port pose.
+      const angle = pose.rotation - source.spin * elapsed;
 
-      Vec.add(pose.position, rotatePoint(position, pose.rotation), position);
+      Vec.add(pose.position, rotatePoint(position, angle), position);
+      Vec.addScaled(position, source.velocity, -elapsed, position);
       Vec.add(
-        velocity,
-        rotatePoint(shell.velocity, pose.rotation),
+        source.velocity,
+        rotatePoint(shell.velocity, angle),
         shell.velocity,
       );
-      shell.rotation += pose.rotation;
+      shell.rotation += angle;
       shell.parent = undefined;
-    } else if ((shell.age += dt) < shell.duration) {
-      moveShell(shell, dt / 1000);
+    }
+
+    if (shell.age < shell.duration) {
+      if (elapsed > 0) moveShell(shell, elapsed);
     } else {
       shells[index] = shells.at(-1)!;
       shells.pop();

@@ -675,6 +675,19 @@ export class Craft extends GameObject {
       const segment = segments[index];
 
       if (!segment.radius || (segment.mount || segment).health < 1) continue;
+
+      if (
+        segment.activationProgress === 0 &&
+        !segment.deployment &&
+        !segment.turretBase &&
+        (segment.module.behavior === 'weapon' ||
+          segment.module.behavior === 'beam') &&
+        (segment.mount?.retractionDistance ??
+          segment.module.retractionDistance) > 0
+      ) {
+        continue;
+      }
+
       const physics =
         this.physics &&
         !segment.module.disablePhysics &&

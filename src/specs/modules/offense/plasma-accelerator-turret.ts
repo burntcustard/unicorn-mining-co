@@ -15,9 +15,9 @@ const barrel = [
     // The fixed casing's angled shoulder closes the window at the muzzle end.
     points: [
       [0, -1.75],
-      [10.5, -1.75],
-      [12, 0],
-      [10.5, 1.75],
+      [11, -1.75],
+      [12.5, 0],
+      [11, 1.75],
       [0, 1.75],
     ],
   },
@@ -89,7 +89,7 @@ export const plasmaAcceleratorTurret = {
   model: [
     {
       turretBase: true,
-      radius: 8.4,
+      radius: 8,
       hullPaint: true,
     },
     {

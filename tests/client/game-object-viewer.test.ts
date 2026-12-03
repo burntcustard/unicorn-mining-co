@@ -365,12 +365,17 @@ assert(lengthwise.insetArea < widthwise.insetArea, 'lengthwise folding leaves a 
 assert.deepEqual(lengthwise.deployed, widthwise.deployed, 'both Drum Cassettes reach the same deployed pose');
 const { base } = widthwise;
 
-const assertBearing = foundation => {
-  assert.equal(foundation.radius(foundation), base.radius(base), 'the selected turrets fit the same diameter bearing');
+const assertBearing = (foundation, reference) => {
+  assert.equal(foundation.radius(foundation), reference.radius(reference), 'the bearing matches its reference diameter');
   assert.notEqual(foundation.outline, false, 'the bearing uses the native outline');
-  assert.equal(foundation.lineWidth ?? objectLineWidth, base.lineWidth ?? objectLineWidth, 'the bearing has the same rim width as the drum');
+  assert.equal(foundation.lineWidth ?? objectLineWidth, reference.lineWidth ?? objectLineWidth, 'the bearing matches its reference rim width');
 };
-assertBearing(bearing);
+assertBearing(base, fitTurretExample('autogunTurret').parts.find(part => part.turretBase));
+assert.equal(base.radius(base), 8);
+assertBearing(bearing, base);
+assert(base.hullPaint && bearing.hullPaint);
+const plasmaBearing = fitTurretExample('plasmaAcceleratorTurret').parts.find(part => part.turretBase);
+assertBearing(plasmaBearing, base);
 const chargeCells = ({ parts, module }) => parts.filter(part => part.rechargeDelay > 0 && part.rechargeDelay < module.fireInterval);
 const stockCells = chargeCells(fitTurretExample('plasmaAccelerator'));
 assert.equal(stockCells.length, 3);
@@ -378,7 +383,7 @@ const plasmaOptions = rows().flatMap(row => row.children[1].children).filter(opt
 assert(plasmaOptions.some(option => option.value === 'plasma-coil-carriage'), 'the original Pocket Doors mount is selectable');
 for (const { value: id } of plasmaOptions) {
   const plasma = fitTurretExample(id);
-  assertBearing(plasma.parts.find(part => part.turretBase));
+  assertBearing(plasma.parts.find(part => part.turretBase), plasmaBearing);
   const cells = chargeCells(plasma);
   assert.deepEqual(cells.map(part => part.rechargeDelay), stockCells.map(part => part.rechargeDelay),
     id + ' uses the three charge stages of the fixed accelerator');

@@ -207,6 +207,67 @@ try {
     'turret casings can cross the source hull',
   );
 
+  const collapsedBarrel = new GameObject({
+    radius: 30,
+    shapeOutline: [
+      [0, -2],
+      [0, -2],
+      [0, 2],
+      [0, 2],
+    ],
+  });
+
+  assert.deepEqual(
+    upperTrajectory([collapsedBarrel]),
+    upperTrajectory([]),
+    'a collapsed barrel on another body does not deflect a casing',
+  );
+
+  const releasedAt = (steps: number[]) => {
+    clearAutogunShells();
+
+    ejectAutogunShell({
+      craft,
+      position: Vec.create(-4, 0),
+      rotation: 0,
+      side: 1,
+      turret: true,
+    });
+
+    let time = 0;
+
+    for (const dt of steps) {
+      time += dt / 1000;
+
+      const pose = {
+        position: Vec.scale(craft.velocity, time),
+        rotation: craft.spin * time,
+      };
+
+      updateAutogunShells({
+        dt,
+        objects: [craft],
+        poses: new Map([[craft.id, pose]]),
+      });
+    }
+
+    return draw(upperLayer);
+  };
+
+  Vec.setXY(craft.velocity, 30, -10);
+  craft.spin = 2;
+  const split = releasedAt([turretEjectionDelay, 100 - turretEjectionDelay]);
+
+  assert(Vec.distance(split[0], releasedAt([100])[0]) < 1e-9);
+  assert(Vec.distance(split[0], releasedAt([10, 90])[0]) < 1e-9);
+  assert.deepEqual(
+    releasedAt([1100]),
+    [],
+    'a casing can expire on its release frame',
+  );
+  Vec.setXY(craft.velocity, 0, 0);
+  craft.spin = 0;
+
   const eject = () => {
     clearAutogunShells();
     ejectAutogunShell({ craft, position: Vec.create(), rotation: 0, side: 1 });

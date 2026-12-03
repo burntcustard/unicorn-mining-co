@@ -40,7 +40,7 @@ export const laserTurret = {
   model: [
     {
       turretBase: true,
-      radius: 8.4,
+      radius: 8,
       hullPaint: true,
     },
     // The moving housing covers the optic up to its front edge.

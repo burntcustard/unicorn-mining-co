@@ -45,6 +45,7 @@ export const autogunTurret = {
   damage: 3,
   fireInterval: 200,
   muzzleFlash: autogunMuzzleFlash,
+  recoil: 12,
   projectile: {
     effect: autogunExplosion,
     speed: 1000,
@@ -64,8 +65,8 @@ export const autogunTurret = {
   model: [
     {
       turretBase: true,
-      radius: 8.4,
-      color: colors.violet[1],
+      radius: 8,
+      hullPaint: true,
     },
     ...autogun.model.slice(0, 3).map((part) => ({
       ...part,

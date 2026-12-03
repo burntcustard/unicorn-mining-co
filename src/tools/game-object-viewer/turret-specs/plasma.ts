@@ -8,7 +8,7 @@ import type { TurretExamplePart, TurretExampleSpec } from './types';
 
 type Deployment = NonNullable<TurretExamplePart['deployment']>;
 
-const bearing = { turretBase: true, radius: 8.4, hullPaint: true } as const;
+const bearing = plasmaAcceleratorTurret.model[0];
 const [backing, casing] = plasmaAccelerator.model;
 
 const [, ...stationaryChargeBank] = plasmaTurretBarrel({
@@ -254,7 +254,7 @@ export const plasmaExamples: { id: string; spec: TurretExampleSpec }[] = [
       description:
         'Two short doors swing a quarter turn on fixed pins, leaving a transverse saddle behind the deployed barrel.',
       model: [
-        { turretBase: true, radius: 8.4, color: colors.violet[1] },
+        { turretBase: true, radius: 8, color: colors.violet[1] },
         {
           outline: false,
           color: colors.violet[0],
