@@ -2,7 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readdirSync, watch, type FSWatcher } from 'node:fs';
 
 const fixtures = process.env.SERVER_BENCHMARK_FIXTURES === '1';
-const executable = fixtures ? './bin/benchmark/server' : './bin/server';
+const executable = fixtures
+  ? './bin/benchmark/server'
+  : './bin/local-dev/server';
 
 let server: ChildProcess;
 let command: ChildProcess;
@@ -53,7 +55,7 @@ const rebuild = async () => {
   try {
     await run(process.execPath, [
       'scripts/build-server.ts',
-      ...(fixtures ? ['--benchmark-fixtures'] : []),
+      fixtures ? '--benchmark-fixtures' : '--fast',
     ]);
 
     if (stopping) return;

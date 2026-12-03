@@ -28,7 +28,7 @@ contain gems and messages with coordinates for nearby rich fields.
 
 1. Clone the repository with `git clone git@github.com:burntcustard/unicorn-mining-co.git`.
 2. Install Node 26, stable Rust with Cargo, and a C compiler. Run `npm install`.
-3. Start the authoritative Rust server with `npm run dev:server` (port 3001).
+3. Start the Rust watcher with `npm run dev:server` (port 3001). It uses incremental builds.
 4. In another terminal, run `npm run dev` and open [localhost:3000](http://localhost:3000/).
    Vite proxies game requests and WebSockets to the server.
 

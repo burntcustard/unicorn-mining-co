@@ -18,6 +18,13 @@ required-features = ["server-bin"]
 lto = "thin"
 codegen-units = 1
 
+[profile.local-dev]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 16
+incremental = true
+
 [features]
 default = ["server-bin"]
 server-bin = []

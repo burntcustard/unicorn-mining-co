@@ -1,8 +1,8 @@
 # Benchmarking
 
 Start each extensive local server benchmarking session with a fresh world. Stop
-the local server watcher, run `npm run reset-world:local`, and restart the normal
-watcher. Reset once before the full matrix.
+the local server, run `npm run reset-world:local`, and start the release server
+with `npm run start:server`. Reset once before the full matrix.
 
 Preserve live world data during benchmarking. Reset the live world only when
 the user explicitly requests it.

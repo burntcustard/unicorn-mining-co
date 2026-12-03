@@ -683,7 +683,7 @@ for (const id of ['autogun', 'plasmaAccelerator']) {
   explode({ object: source, radius: 20, impulse: 8 });
   assert.equal(
     neighbour.velocity.x,
-    4,
+    8,
     'ordinary game objects can use the shared explosion',
   );
   assert.equal(
@@ -757,6 +757,27 @@ for (const id of ['autogun', 'plasmaAccelerator']) {
       0,
       'distant, buried and dead objects do not spin',
     );
+  }
+}
+
+// The test catalog gives this projectile the example weapon's explosion.
+{
+  const world = createWorld();
+  const shot = addEntity(world, new Projectile('plasmaAccelerator', { id: 1 }));
+  const { impulse, maxSpeed, radius } = moduleSpecs.plasmaAccelerator.projectile.explosion;
+  const cases = [[0.25, 1], [0.5, 1], [0.625, 0.75], [0.75, 0.5], [1, 0], [1.25, 0]];
+  const targets = cases.map(([distance], index) => addEntity(world, new GameObject({
+    id: index + 2,
+    position: Vec.create(2 + radius * distance, 0),
+    radius: 2,
+    mass: 1,
+  })));
+
+  shot.onDeath([]);
+  for (const [index, [distance, fraction]] of cases.entries()) {
+    const expected = Vec.create(Math.min(impulse, maxSpeed) * fraction, 0);
+    assert(Vec.distance(targets[index].velocity, expected) < 1e-10,
+      'blast push at ' + distance + ' radii from the target edge');
   }
 }
 

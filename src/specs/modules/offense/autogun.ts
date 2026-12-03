@@ -29,6 +29,7 @@ export const autogun = {
   damage: 3,
   fireInterval: 160,
   muzzleFlash: autogunMuzzleFlash,
+  recoil: 12,
   projectile: {
     effect: autogunExplosion,
     speed: 1100,

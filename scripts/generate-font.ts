@@ -2,8 +2,14 @@ import { Buffer } from 'node:buffer';
 import { compactTrueType } from './compact-font.ts';
 import { ligatureTable } from './font-ligatures.ts';
 import { weightVariationTables, type WeightDeltas } from './variable-font.ts';
-import { randomUUID } from 'node:crypto';
-import { renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import ClipperLib from 'clipper-lib';
 import { Font, woff2, type TTF } from 'fonteditor-core';
 import { glyphPaths } from '../font/glyph-paths.ts';
@@ -391,9 +397,43 @@ export async function generateFont({ preview = false } = {}) {
   );
 }
 
-export async function writeFont() {
-  const buffer = await generateFont();
+export async function writeFont({ cache = false } = {}) {
   const output = new URL('../font/gemetric.woff2', import.meta.url);
+  const cacheDirectory = new URL('../.tmp/', import.meta.url);
+  const cacheFile = new URL('gemetric-font.sha256', cacheDirectory);
+  const inputs = cache
+    ? createHash('sha256').update(process.version)
+    : undefined;
+
+  if (inputs) {
+    for (const file of [
+      'scripts/generate-font.ts',
+      'scripts/compact-font.ts',
+      'scripts/font-ligatures.ts',
+      'scripts/variable-font.ts',
+      'font/glyph-paths.ts',
+      'package-lock.json',
+    ]) {
+      inputs
+        .update(file)
+        .update(readFileSync(new URL(`../${file}`, import.meta.url)));
+    }
+
+    try {
+      const buffer = readFileSync(output);
+
+      if (
+        readFileSync(cacheFile, 'utf8') ===
+        inputs.copy().update(buffer).digest('hex')
+      ) {
+        return buffer;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
+  const buffer = await generateFont();
   const temporary = new URL(`./.gemetric-${randomUUID()}.tmp`, output);
 
   try {
@@ -401,6 +441,11 @@ export async function writeFont() {
     renameSync(temporary, output);
   } finally {
     rmSync(temporary, { force: true });
+  }
+
+  if (inputs) {
+    mkdirSync(cacheDirectory, { recursive: true });
+    writeFileSync(cacheFile, inputs.update(buffer).digest('hex'));
   }
 
   return buffer;

@@ -2,9 +2,10 @@
 
 Run one suite at a time. The NPC collection command builds and starts its own
 services. NPC mining runs an in-memory Rust session. Other suites require
-`npm run build` first. Networked local benchmarks use the normal frontend and
-Rust server on ports 3000/3001. Captures are saved in
-`benchmarking/_local/`, including partial results when a run fails.
+`npm run build` first. For networked local benchmarks, run `npm run dev` on port
+3000 and `npm run start:server` on port 3001. If a suite calls for
+`SERVER_BENCHMARK_FIXTURES=1 npm run dev:server`, use that release watcher
+instead. Captures, including partial results, are saved in `benchmarking/_local/`.
 
 | Suite                | Command                                       |
 | -------------------- | --------------------------------------------- |
@@ -419,9 +420,9 @@ npm run benchmark:server:local -- --cores 2 --players 16 --workload spread
 npm run benchmark:server:live -- --players 8 --workload weapon
 ```
 
-Start extensive local testing with `npm run reset-world:local` while the server
-watcher is stopped, then restart it before the matrix. Live benchmarks use the
-existing world.
+For extensive local testing, stop the server, run `npm run reset-world:local`
+once, then run `npm run start:server` before the matrix. Live benchmarks use
+the existing world.
 
 Match the deployed machine's memory budget in local CPU comparisons. The
 benchmark records the server runtime environment and cgroup limits. `--cores 2`

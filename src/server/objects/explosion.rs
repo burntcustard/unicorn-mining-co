@@ -77,7 +77,8 @@ pub fn explode<W: WeaponWorld>(
         } else {
             spec.impulse
         };
-        let force = offset.normalized() * (impulse * falloff);
+        // Push stays at full strength through half the blast radius, then falls linearly to zero.
+        let force = offset.normalized() * (impulse * (2.0 * falloff).min(1.0));
         let mut random = SeededRandom::new(source.id as f64 + object.id as f64 * 48271.0);
         let spin = (random.next_float() * 2.0 - 1.0)
             * (spec.impulse / object.radius.max(1.0)).min(6.0)

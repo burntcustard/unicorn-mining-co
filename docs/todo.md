@@ -169,6 +169,7 @@
 [ ] Make stars consistent with world location
 [ ] Module upgrades like autogun interval 150-160
 [ ] Module/gun that sets up traps like laser-wire or mines
+[ ] Add sound: notification dismiss
 
 ## Js13kGames
 

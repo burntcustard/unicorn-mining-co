@@ -223,6 +223,62 @@ fn expiry_explodes_once_and_hit_keeps_direct_damage_out_of_splash() {
 }
 
 #[test]
+fn example_projectile_push_stays_full_inside_half_the_blast_radius() {
+    let catalog = load_example_catalog().unwrap();
+    let mut projectile = Projectile::new(
+        1,
+        "plasmaAccelerator",
+        ObjectProperties::default(),
+        &catalog,
+    )
+    .unwrap();
+    let explosion = projectile.spec.explosion.as_ref().unwrap();
+    let full_speed = explosion.impulse.min(explosion.max_speed);
+    let cases = [
+        (0.25, 1.0),
+        (0.5, 1.0),
+        (0.625, 0.75),
+        (0.75, 0.5),
+        (1.0, 0.0),
+        (1.25, 0.0),
+    ];
+    let mut world = World(
+        cases
+            .iter()
+            .enumerate()
+            .map(|(index, (distance, _))| {
+                body(
+                    index as i64 + 2,
+                    Vector::new(2.0 + explosion.radius * distance, 0.0),
+                    2.0,
+                    1.0,
+                    &catalog,
+                )
+            })
+            .collect(),
+    );
+
+    assert_eq!(
+        projectile.update(projectile.spec.lifetime + 0.001),
+        MovementOutcome::Died
+    );
+    projectile.on_death(&mut WeaponContext {
+        world: &mut world,
+        geometry: &mut WeaponGeometry::default(),
+        catalog: &catalog,
+        events: &mut Vec::new(),
+    });
+
+    for ((distance, fraction), target) in cases.into_iter().zip(world.0) {
+        let expected = Vector::new(full_speed * fraction, 0.0);
+        assert!(
+            target.object.velocity.distance(expected) < 1e-10,
+            "blast push at {distance} radii from the target edge",
+        );
+    }
+}
+
+#[test]
 fn explosion_deduplicates_parts_and_pushes_fragments_created_by_damage() {
     let catalog = Catalog::load().unwrap();
     let mut fitted = body(1, Vector::new(10.0, 0.0), 2.0, 1.0, &catalog);

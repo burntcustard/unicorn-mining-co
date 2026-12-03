@@ -111,7 +111,10 @@ export const explode = ({
     const falloff = 1 - Math.max(0, distance - entity.radius) / radius;
 
     if (falloff <= 0) continue;
-    const force = Math.min(impulse, maxSpeed * physicsMass(entity)) * falloff;
+    // Push stays at full strength through half the blast radius, then falls linearly to zero.
+    const force =
+      Math.min(impulse, maxSpeed * physicsMass(entity)) *
+      Math.min(1, 2 * falloff);
     // Cap angular impulse independently of mass and the linear speed limit;
     // applyForce then gives heavier bodies proportionally less spin.
     const spin =

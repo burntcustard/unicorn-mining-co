@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 const target = process.env.SERVER_BUILD_TARGET;
 const fixtures = process.argv.includes('--benchmark-fixtures');
+const fast = !fixtures && process.argv.includes('--fast');
+const profile = fast ? 'local-dev' : 'release';
 const targetDir = fixtures
   ? 'src/server/target/benchmark'
   : 'src/server/target';
@@ -13,7 +15,8 @@ const cargo = spawn(
   [
     'build',
     '--locked',
-    '--release',
+    '--profile',
+    profile,
     '--manifest-path',
     'src/server/Cargo.toml',
     '--target-dir',
@@ -39,14 +42,14 @@ process.removeListener('SIGTERM', terminate);
 if (code !== 0) process.exit(code ?? 1);
 
 // Replace the file atomically so an existing process can keep running its build.
-const directory = fixtures ? 'bin/benchmark' : 'bin';
+const directory = fixtures ? 'bin/benchmark' : fast ? 'bin/local-dev' : 'bin';
 
 mkdirSync(directory, { recursive: true });
 const executable = join(directory, 'server');
 const pending = `${executable}.${process.pid}`;
 
 copyFileSync(
-  join(targetDir, target ?? '', 'release', 'unicorn-mining-server'),
+  join(targetDir, target ?? '', profile, 'unicorn-mining-server'),
   pending,
 );
 chmodSync(pending, 0o755);

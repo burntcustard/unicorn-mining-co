@@ -10,7 +10,7 @@ import purgeCSS from '@fullhuman/postcss-purgecss';
 
 export default defineConfig(
   async ({ command, isPreview }): Promise<UserConfig> => {
-    if (!isPreview) await writeFont();
+    if (!isPreview) await writeFont({ cache: command === 'serve' });
 
     const flags = { DEBUG: command === 'serve' };
 

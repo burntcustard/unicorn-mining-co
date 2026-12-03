@@ -26,15 +26,15 @@ export const plasmaAccelerator = {
   damage: 15,
   fireInterval: 3000,
   muzzleFlash: plasmaMuzzleFlash,
-  recoil: 30,
+  recoil: 35,
   projectile: {
     speed: 600,
     lifetime: 1800,
     radius: 2.5,
     color: colors.violet[2],
     explosion: {
-      radius: 24,
-      impulse: 1200,
+      radius: 32,
+      impulse: 2000,
       maxSpeed: 32,
       damage: 10,
       effect: plasmaExplosion,
