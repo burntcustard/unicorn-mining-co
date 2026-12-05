@@ -7,15 +7,17 @@ chunk transforms.
 
 ## Loading triggers
 
-| Resource                          | Trigger                                                                                                                                                                                 |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Inline background renderer        | HTML parsing. Built separately from `src/client/background/background-boot.ts`.                                                                                                         |
-| `index` and shared CSS            | HTML parsing. Mounts the main menu without gameplay or ship rendering.                                                                                                                  |
-| `menu-screens`                    | First navigation to Settings, Saves, or Credits, or Play when the authenticated account needs a profile name.                                                                           |
-| `ship-preview`                    | After the main menu's first paint. Play cancels a pending preview.                                                                                                                      |
-| `gameplay`                        | After the ship preview paints, or immediately on Play. Authenticates the connection; Play enters the world and starts the game loop.                                                    |
+| Resource                          | Trigger                                                                                                                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inline background renderer        | HTML parsing. Built separately from `src/client/background/background-boot.ts`.                                                                                                                                                 |
+| `index` and shared CSS            | HTML parsing. Mounts the main menu without gameplay or ship rendering.                                                                                                                                                          |
+| `menu-screens`                    | First navigation to Settings, Saves, or Credits, or Play when the authenticated account needs a profile name.                                                                                                                   |
+| `ship-preview`                    | After the main menu's first paint. Play cancels a pending preview.                                                                                                                                                              |
+| `gameplay`                        | After the ship preview paints, or immediately on Play. Authenticates the connection; Play enters the world and starts the game loop.                                                                                            |
 | `sound`                           | Loads after the first main menu paint, on an earlier menu press or arrow-key move, or during gameplay preparation. Loading begins idle buffer preparation. A menu press, a successful arrow-key move, or Play can enable audio. |
-| `docked`, its CSS, and SVG assets | Gameplay preparation loads the assets. The screen opens when the predicted ship is docked, launch is not pending, and no other HTML screen is open.                                     |
+| `docked`, its CSS, and SVG assets | Gameplay preparation loads the assets. The screen opens when the predicted ship is docked, launch is not pending, and no other HTML screen is open.                                                                             |
+| Sector Map and its CSS            | Gameplay preparation loads the screen module. The Sector Map binding opens the canvas with the latest prepared layout.                                                                                                          |
+| Sector Map layout worker          | Starts when the first map data arrives after the first playable snapshot. It fits the labels in the background and prepares updates when the map changes.                                                                       |
 
 Shared dependency chunks, including the ship and autogun-audio updater,
 `shield`, and `keybindings`, load with their importers. They have no independent
@@ -25,10 +27,11 @@ object hierarchy together to avoid class-initialization cycles.
 
 Preparation follows the preview's first paint, including a default or cached
 preview while saved identity verification is pending. Native module caching lets
-Play reuse background loading. Gameplay prepares docking, audio, and the font
-in parallel with authentication. Only Play sends the world-entry request;
-prepared connections receive no world snapshots, activate no nearby physics,
-and accumulate no playtime. Returning ships remain hidden until Play too.
+Play reuse background loading. Gameplay prepares docking, the Sector Map,
+audio, and the font in parallel with authentication. Only Play sends the
+world-entry request. Prepared connections receive no world snapshots, activate
+no nearby physics, and accumulate no playtime. Returning ships remain hidden
+until Play too.
 Loading gameplay does not start the game loop or change Play to Resume.
 The font remains preloaded by HTML.
 

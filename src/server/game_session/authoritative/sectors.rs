@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
@@ -11,12 +11,12 @@ use crate::game_session::sector_transit::{
 };
 use crate::game_session::world_checkpoint::WorldCheckpoint;
 use crate::npc::sector::{NpcPlayer, NpcWorld, SectorNpcs};
-use crate::protocol::ServerControl;
+use crate::protocol::{GalacticMap, GalacticMapSector, ServerControl};
 use crate::replication::ReplicationView;
 use crate::replication::snapshot_writer::SnapshotBatch;
 use crate::simulation::region_manager::ColdRegionBudget;
 use crate::simulation::running_world::RunningWorld;
-use crate::simulation::sector_generation::{Sector, SectorMap, generate_sector_map};
+use crate::simulation::sector_generation::{Sector, SectorLink, SectorMap, generate_sector_map};
 use crate::simulation::streaming::StreamingRegions;
 use crate::simulation::world::{Entity, EntityKind};
 use crate::specs::Catalog;
@@ -114,9 +114,7 @@ impl Sectors {
     pub(super) fn new(seed: f64, catalog: Arc<Catalog>) -> io::Result<Self> {
         let map = generate_sector_map(seed as u32, &catalog).map_err(io::Error::other)?;
         let start = map
-            .sectors
-            .iter()
-            .position(|sector| sector.id == catalog.starting_sector_id)
+            .sector_index(&catalog.starting_sector_id)
             .ok_or_else(|| io::Error::other("missing starting sector"))?;
         let mut sectors = Self {
             start,
@@ -143,7 +141,42 @@ impl Sectors {
     }
 
     pub(super) fn index_of(&self, id: &str) -> Option<usize> {
-        self.map.sectors.iter().position(|sector| sector.id == id)
+        self.map.sector_index(id)
+    }
+
+    fn galactic_map(&self, account: &Account) -> Option<GalacticMap> {
+        let map = &self.map;
+        let indices: HashMap<_, _> = map
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(index, (id, _))| (id.as_str(), index))
+            .collect();
+        let current_sector = *indices.get(map.sectors.get(account.sector)?.id.as_str())?;
+        let sectors = map
+            .cells
+            .iter()
+            .map(|(id, cell)| GalacticMapSector {
+                id: id.clone(),
+                name: map.sector(id).expect("catalog sector").name.clone(),
+                cell: *cell,
+            })
+            .collect();
+        let endpoints = |link: &SectorLink| link.sectors.each_ref().map(|id| indices[id.as_str()]);
+        let enabled_count = map.enabled.len();
+        Some(GalacticMap {
+            sectors,
+            links: map.links.iter().map(endpoints).collect(),
+            wormhole_links: map
+                .wormhole_links
+                .iter()
+                .filter(|link| account.traversed_wormholes.contains(&link.id))
+                .map(endpoints)
+                .filter(|indices| indices.iter().all(|&index| index < enabled_count))
+                .collect(),
+            current_sector,
+            enabled_count,
+        })
     }
 
     pub(super) fn load(&mut self, index: usize, now: Instant, tick: u64) -> io::Result<()> {
@@ -233,6 +266,19 @@ pub(super) enum NpcPhase {
 }
 
 impl AuthoritativeSession {
+    pub(super) fn send_galactic_map(&self, player_number: i64) {
+        if let Some(account) = self.accounts.get(&player_number)
+            && let Some(client) = &account.socket
+            && let Some(map) = self.sectors.galactic_map(account)
+        {
+            send_control(
+                &client.socket,
+                ServerControl::GalacticMap(&map),
+                &self.catalog,
+            );
+        }
+    }
+
     pub(super) fn prepare_npc_players(&mut self, sector: usize) {
         let accounts = self.accounts.values();
         let mut count = 0;
@@ -546,6 +592,11 @@ impl AuthoritativeSession {
             .expect("travelling account");
         account.sector = destination_index;
         account.arrival_message = arrival_message;
+        if !departure.jump_gate {
+            account
+                .traversed_wormholes
+                .insert(departure.connection_id.clone());
+        }
         reset_location(account, arrival, travelled_tick);
         self.inputs.remove(&player_number);
         self.sync_regions(destination_index, None);
@@ -577,6 +628,189 @@ mod tests {
     use crate::utilities::vector::Vector;
 
     use super::*;
+
+    #[test]
+    fn all_seed_25_wormholes_spawn_and_require_discovery() {
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let mut session = AuthoritativeSession::new(25.0, Arc::clone(&catalog)).unwrap();
+        let player = session.create_account(Instant::now()).unwrap();
+        let map = &session.sectors.map;
+        assert_eq!(map.enabled.len(), map.sectors.len());
+        assert_eq!(map.wormhole_links.len(), 44);
+
+        let portals: HashMap<_, _> = map
+            .sectors
+            .iter()
+            .map(|sector| {
+                let spawned = build_sector_portals(map, &sector.id, &catalog).unwrap();
+                (sector.id.as_str(), spawned.portals)
+            })
+            .collect();
+        for link in &map.wormhole_links {
+            let [a, b] = link.sectors.each_ref();
+            for (source, destination) in [(a, b), (b, a)] {
+                assert!(portals[source.as_str()].iter().any(|portal| {
+                    portal.gate.is_none()
+                        && portal.connection_id == link.id
+                        && portal.destination_sector == *destination
+                }));
+            }
+        }
+
+        let account = session.accounts.get_mut(&player).unwrap();
+        let unexplored = session.sectors.galactic_map(account).unwrap();
+        assert!(unexplored.wormhole_links.is_empty());
+        account
+            .traversed_wormholes
+            .extend(map.wormhole_links.iter().map(|link| link.id.clone()));
+        let explored = session.sectors.galactic_map(account).unwrap();
+        assert_eq!(explored.wormhole_links.len(), map.wormhole_links.len());
+    }
+
+    #[tokio::test]
+    async fn wormhole_travel_marks_both_ends_for_the_traveler_after_reload() {
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let path = std::env::temp_dir().join(format!("unicorn-wormhole-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        let db = path.join("world.sqlite");
+        let backups = path.join("backups");
+        let now = Instant::now();
+        let mut session = AuthoritativeSession::new(25.0, Arc::clone(&catalog)).unwrap();
+        session.open_player_accounts(&db, backups.clone()).unwrap();
+        let map = &session.sectors.map;
+        let link = map
+            .wormhole_links
+            .iter()
+            .find(|link| link.id == "deikoon/glaukos")
+            .expect("a wormhole across the former sector limit");
+        let [source, destination] = link
+            .sectors
+            .each_ref()
+            .map(|id| session.sectors.index_of(id).unwrap());
+        let connection = link.id.clone();
+        session.sectors.load(source, now, 0).unwrap();
+        session.sectors.start = source;
+
+        let player = session.create_account(now).unwrap();
+        session.play(player);
+        let account = session.accounts.get(&player).unwrap();
+        let player_id = account.player_id.clone();
+        let ship_id = account.ship_id;
+        let initial_map = session.sectors.galactic_map(account).unwrap();
+        assert!(initial_map.wormhole_links.is_empty());
+        assert_eq!(initial_map.sectors.len(), session.sectors.map.sectors.len());
+        assert_eq!(initial_map.enabled_count, session.sectors.map.enabled.len());
+        assert_eq!(
+            initial_map.sectors[initial_map.current_sector].id,
+            session.sectors.map.sectors[source].id
+        );
+        let world = &mut session.sectors[source].running.world;
+        let (entrance_id, position) = world
+            .portal_ids()
+            .filter_map(|id| portal(world, id))
+            .find(|portal| portal.gate.is_none() && portal.connection_id == connection)
+            .map(|portal| (portal.object.id, portal.object.position))
+            .expect("wormhole entrance");
+        assert!(account.traversed_wormhole_ids(world).is_empty());
+        let EntityKind::Ship(ship) = &mut world.entity_mut(ship_id).unwrap().model else {
+            panic!("player ship missing");
+        };
+        ship.craft.object.position = position;
+        ship.craft.object.velocity = Vector::ZERO;
+
+        for _ in 0..240 {
+            session.tick(1);
+            if session.accounts.get(&player).unwrap().sector == destination {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let account = session.accounts.get(&player).unwrap();
+        assert_eq!(account.sector, destination);
+        assert!(account.welcome_pending);
+        let revealed_map = session.sectors.galactic_map(account).unwrap();
+        assert_eq!(revealed_map.sectors, initial_map.sectors);
+        assert_eq!(revealed_map.links, initial_map.links);
+        let [[from, to]] = revealed_map.wormhole_links.as_slice() else {
+            panic!("only the traversed wormhole should be revealed");
+        };
+        let revealed_ends = [*from, *to].map(|index| revealed_map.sectors[index].id.as_str());
+        assert!(revealed_ends.contains(&session.sectors.map.sectors[source].id.as_str()));
+        assert!(revealed_ends.contains(&session.sectors.map.sectors[destination].id.as_str()));
+        assert_eq!(
+            revealed_map.sectors[revealed_map.current_sector].id,
+            session.sectors.map.sectors[destination].id
+        );
+        let destination_world = &session.sectors[destination].running.world;
+        let exit_id = destination_world
+            .portal_ids()
+            .find(|&id| portal(destination_world, id).unwrap().connection_id == connection)
+            .expect("wormhole exit");
+        assert_ne!(exit_id, entrance_id);
+        assert_eq!(account.traversed_wormhole_ids(destination_world), [exit_id]);
+        let source_world = &session.sectors[source].running.world;
+        assert_eq!(account.traversed_wormhole_ids(source_world), [entrance_id]);
+
+        session.sectors.start = destination;
+        let spectator = session.create_account(now).unwrap();
+        session.play(spectator);
+        let spectator = session.accounts.get(&spectator).unwrap();
+        assert!(
+            spectator
+                .traversed_wormhole_ids(&session.sectors[destination].running.world)
+                .is_empty()
+        );
+        assert!(
+            session
+                .sectors
+                .galactic_map(spectator)
+                .unwrap()
+                .wormhole_links
+                .is_empty()
+        );
+
+        session
+            .shutdown(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        drop(session);
+
+        let mut reloaded = AuthoritativeSession::new(25.0, catalog).unwrap();
+        reloaded.open_player_accounts(&db, backups).unwrap();
+        let player = reloaded.load_account(&player_id, now).unwrap().unwrap();
+        let account = reloaded.accounts.get(&player).unwrap();
+        assert_eq!(account.sector, destination);
+        assert_eq!(
+            account.traversed_wormhole_ids(&reloaded.sectors[destination].running.world),
+            [exit_id]
+        );
+        assert_eq!(
+            reloaded
+                .sectors
+                .galactic_map(account)
+                .unwrap()
+                .wormhole_links,
+            revealed_map.wormhole_links
+        );
+
+        reloaded.play(player);
+        let world = &mut reloaded.sectors[destination].running.world;
+        let EntityKind::Ship(ship) = &mut world.entity_mut(ship_id).unwrap().model else {
+            panic!("reloaded ship missing");
+        };
+        ship.fuel = 0.0;
+        reloaded.respawn(player);
+        let account = reloaded.accounts.get(&player).unwrap();
+        assert_ne!(account.ship_id, ship_id);
+        assert!(account.traversed_wormholes.contains(&connection));
+
+        reloaded
+            .shutdown(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        drop(reloaded);
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[tokio::test]
     async fn gate_travel_routes_events_and_restores_a_pilot_who_can_respawn() {

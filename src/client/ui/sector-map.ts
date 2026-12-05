@@ -19,6 +19,7 @@ export const renderSectorMap = ({
   poses,
   mapCenter,
   mapMarkers,
+  traversedWormholeIds,
   displayName,
   displayScale,
   range = mapRange,
@@ -28,6 +29,7 @@ export const renderSectorMap = ({
   poses: Map<number, Pose>;
   mapCenter: Vec.Value;
   mapMarkers: MapMarker[];
+  traversedWormholeIds?: ReadonlySet<number>;
   displayName: string;
   displayScale: number;
   range?: number;
@@ -111,7 +113,6 @@ export const renderSectorMap = ({
 
     ctx.save();
     ctx.translate(position.x, position.y);
-    ctx.lineWidth = 6 * displayScale;
 
     if (marker.kind === 'ship') {
       ctx.beginPath();
@@ -134,9 +135,16 @@ export const renderSectorMap = ({
         senderColor(marker.senderRole || ''),
       );
     } else {
-      renderLandmarkIcon({ ctx, object: marker, radius: iconRadius, outline });
       ctx.lineWidth = 2 * displayScale;
-      renderLandmarkIcon({ ctx, object: marker, radius: iconRadius });
+
+      renderLandmarkIcon({
+        ctx,
+        object: marker,
+        radius: iconRadius,
+        outline: { color: outline, width: 6 * displayScale },
+        showUnknownWormhole:
+          marker.kind === 'wormhole' && !traversedWormholeIds?.has(marker.id),
+      });
 
       if (marker.kind === 'station') {
         mapMarkers

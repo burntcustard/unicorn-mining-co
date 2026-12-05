@@ -290,6 +290,7 @@
     }
 
     & > button {
+      display: block;
       margin-block: -1px;
 
       &:hover:not(:disabled),

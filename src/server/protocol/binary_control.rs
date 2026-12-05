@@ -22,6 +22,7 @@ pub enum Control {
     SectorMap {
         position: Vector,
     },
+    GalacticMap,
     Hangar {
         command: String,
         ship_id: i64,
@@ -122,12 +123,32 @@ pub struct MapMarker {
     pub sender_role: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct GalacticMapSector {
+    pub id: String,
+    pub name: String,
+    pub cell: [i32; 2],
+}
+
+#[derive(Debug)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase"))]
+pub struct GalacticMap {
+    pub sectors: Vec<GalacticMapSector>,
+    pub links: Vec<[usize; 2]>,
+    pub wormhole_links: Vec<[usize; 2]>,
+    pub current_sector: usize,
+    pub enabled_count: usize,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum ServerControl<'a> {
     Leave,
     SectorMap {
         map_markers: &'a [MapMarker],
     },
+    GalacticMap(&'a GalacticMap),
     Hangar {
         ship_id: u64,
         credits: f64,
@@ -166,6 +187,7 @@ pub enum ServerControl<'a> {
         credits: Option<f64>,
         display_name: Option<&'a str>,
         sector_name: Option<&'a str>,
+        traversed_wormhole_ids: &'a [i64],
     },
 }
 
@@ -267,6 +289,7 @@ pub fn decode_client_control(
         id if id == message_id("sectorMap") => Control::SectorMap {
             position: reader.vector()?,
         },
+        id if id == message_id("galacticMap") => Control::GalacticMap,
         id if id == message_id("hangar") => Control::Hangar {
             command: reader.name()?,
             ship_id: reader.signed()?,
@@ -482,6 +505,7 @@ pub fn encode_server_control(
     let name = match message {
         ServerControl::Leave => "leave",
         ServerControl::SectorMap { .. } => "sectorMap",
+        ServerControl::GalacticMap(_) => "galacticMap",
         ServerControl::Hangar { .. } => "hangar",
         ServerControl::Chat { .. } => "chat",
         ServerControl::Sounds { .. } => "sounds",
@@ -502,6 +526,24 @@ pub fn encode_server_control(
 
     match *message {
         ServerControl::Leave => {}
+        ServerControl::GalacticMap(map) => {
+            writer.unsigned(map.sectors.len() as u64);
+            for sector in &map.sectors {
+                writer.text(&sector.id)?;
+                writer.text(&sector.name)?;
+                writer.signed(i64::from(sector.cell[0]));
+                writer.signed(i64::from(sector.cell[1]));
+            }
+            for links in [&map.links, &map.wormhole_links] {
+                writer.unsigned(links.len() as u64);
+                for &[from, to] in links {
+                    writer.unsigned(from as u64);
+                    writer.unsigned(to as u64);
+                }
+            }
+            writer.unsigned(map.current_sector as u64);
+            writer.unsigned(map.enabled_count as u64);
+        }
         ServerControl::SectorMap { map_markers } => {
             writer.unsigned(map_markers.len() as u64);
             for marker in map_markers {
@@ -606,11 +648,13 @@ pub fn encode_server_control(
             credits,
             display_name,
             sector_name,
+            traversed_wormhole_ids,
         } => {
             if credits.is_some_and(|credits| {
                 unlocked_paints.is_none() || !credits.is_finite() || credits < 0.0
             }) || display_name.is_some() && credits.is_none()
                 || sector_name.is_some() && display_name.is_none()
+                || !traversed_wormhole_ids.is_empty() && sector_name.is_none()
             {
                 return Err(ProtocolError::Control);
             }
@@ -632,6 +676,12 @@ pub fn encode_server_control(
             }
             if let Some(sector_name) = sector_name {
                 writer.name(sector_name)?;
+            }
+            if !traversed_wormhole_ids.is_empty() {
+                writer.unsigned(traversed_wormhole_ids.len() as u64);
+                for &id in traversed_wormhole_ids {
+                    writer.signed(id);
+                }
             }
         }
     }
@@ -668,6 +718,10 @@ mod tests {
         SectorMap {
             map_markers: Vec<MapMarker>,
         },
+        GalacticMap {
+            #[serde(flatten)]
+            map: GalacticMap,
+        },
         Chat {
             channel: u8,
             sender: String,
@@ -699,6 +753,8 @@ mod tests {
             credits: Option<f64>,
             display_name: Option<String>,
             sector_name: Option<String>,
+            #[serde(default)]
+            traversed_wormhole_ids: Vec<i64>,
         },
     }
 
@@ -706,6 +762,7 @@ mod tests {
         fn control(&self) -> ServerControl<'_> {
             match self {
                 Self::SectorMap { map_markers } => ServerControl::SectorMap { map_markers },
+                Self::GalacticMap { map } => ServerControl::GalacticMap(map),
                 Self::Chat {
                     channel,
                     sender,
@@ -740,6 +797,7 @@ mod tests {
                     credits,
                     display_name,
                     sector_name,
+                    traversed_wormhole_ids,
                 } => ServerControl::Welcome {
                     player_number: *player_number,
                     ship_id: *ship_id,
@@ -751,6 +809,7 @@ mod tests {
                     credits: *credits,
                     display_name: display_name.as_deref(),
                     sector_name: sector_name.as_deref(),
+                    traversed_wormhole_ids,
                 },
             }
         }

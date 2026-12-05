@@ -47,14 +47,14 @@
 [x] "Painting unsupported on this module" for search light & power plant
 [x] "Move closer to request access" for jump gate targeted description
 [x] Add " Full" to "Cargo" when full & make " Full" flash like before
-[ ] Improve Create Profile styles, & add description of where name is used
+[-] Improve Create Profile styles, & add description of where name is used
 [x] Fix big ships not having all mounts like weapon mounts
 [ ] Fix big ships having odd thruster left/right flares when turning
 [ ] Custom cursors
 [x] Bigger power generators for bigger ships
 [x] Fix hull smash sound when shield & asteroid collide
-[ ] New icon for wormholes
-[ ] Add more ship stats to hangar tab
+[x] New icon for wormholes
+[-] Add more ship stats to hangar tab
 [x] Fix thrusters not going to 0 in outfitting
 [x] Lg thruster should have more fuel and power usage as downside to speed
 [x] Mustang maybe shouldn't have lg thruster
@@ -81,8 +81,8 @@
 [ ] PWA-ish stuff like webmanifest
 [x] Remove unecessary docs like build-size-breakdown.md
 [x] Remove active roadroller/zip build tooling
-[ ] Rethink update area ratios and timings
-[ ] Rethink sound, perhaps more ZzFX-ey
+[x] Rethink update area ratios and timings
+[x] Rethink sound, perhaps more ZzFX-ey
 [x] Remove auto-approve things in .vscode/settings.json
 [ ] Figure out if there's anything else we can remove
 [x] Re-split ship and stations
@@ -100,7 +100,7 @@
 [-] Refine module (mount?) categories like thrusters
 [?] Fix floodlight not revealing along its edge pixels
 [?] Smoothly move camera to center of station again
-[ ] Ensure tests aren't overlapping with each other
+[-] Ensure tests aren't overlapping with each other
 [x] Swap 'FIX' with 'REPAIR' or 'Repair'
 [x] Fix colors unlocked not saving on reconnect
 [ ] Remove or refactor updateHornDrillSounds because its weird
@@ -152,7 +152,11 @@
 [-] Make big ships turn slow
 [x] Make Items and other Game Objects block light
 [x] Consolidate/refine/reduce number of grey text color variants
-[ ] Review beam laser stat panel it makes no sense
+[-] Review beam laser stat panel it makes no sense
+[ ] Add sound: notification dismiss
+[ ] Start in station instead of next to it
+[ ] New station: asteroid
+[ ] New station: Intersteller-like
 
 ## Big future things
 
@@ -170,7 +174,6 @@
 [ ] Make stars consistent with world location
 [ ] Module upgrades like autogun interval 150-160
 [ ] Module/gun that sets up traps like laser-wire or mines
-[ ] Add sound: notification dismiss
 
 ## Js13kGames
 

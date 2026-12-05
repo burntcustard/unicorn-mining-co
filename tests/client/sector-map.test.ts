@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { renderSectorMap, mapRange } from '../../src/client/ui/sector-map';
 import { createPlayerShip } from '../../src/client/objects/create-ship';
 import { createWorld } from '../../src/client/simulation/world';
+import { colors } from '../../src/specs/colors';
 import * as Vec from '../../src/client/utilities/vector';
 
 const ship = createPlayerShip(createWorld());
 const labels: string[] = [];
 const labelColors: string[] = [];
+const wormholeMarks: [string, number, number][] = [];
 const arcs: number[][] = [];
 const clips: number[][] = [];
 const translations: number[][] = [];
@@ -32,7 +34,20 @@ const ctx = {
   rotate() {},
   scale() {},
   strokeText() {},
-  fillText(text: string) {
+  measureText() {
+    return {
+      actualBoundingBoxLeft: -1,
+      actualBoundingBoxRight: 5,
+      actualBoundingBoxAscent: 5,
+      actualBoundingBoxDescent: 1,
+    };
+  },
+  fillText(text: string, x: number, y: number) {
+    if (text === '?') {
+      wormholeMarks.push([ctx.fillStyle as string, x, y]);
+      return;
+    }
+
     labels.push(text);
     labelColors.push(ctx.fillStyle as string);
   },
@@ -121,6 +136,11 @@ assert.deepEqual(
   ['#4df', '#ff0'],
   'labels use player roles, including your own',
 );
+assert.deepEqual(
+  wormholeMarks,
+  [[colors.white[2], -3, 2]],
+  'the untraveled wormhole centers the white question mark by its visible bounds',
+);
 assert(
   arcs.some(([, , radius]) => radius === (2500 * 296) / mapRange),
   'field circles show their real radius',
@@ -134,13 +154,14 @@ assert.equal(
   0,
   'map clipping and nested marker transforms are restored',
 );
-labels.length = arcs.length = translations.length = 0;
+labels.length = arcs.length = translations.length = wormholeMarks.length = 0;
 options.mapCenter.x += 6000;
-renderSectorMap(options);
+renderSectorMap({ ...options, traversedWormholeIds: new Set([32]) });
 assert(
   translations.some(([x, y]) => x === (-6000 * 296) / mapRange && y === 0),
   'panning moves your own marker away from the map center',
 );
+assert.deepEqual(wormholeMarks, [], 'a traversed wormhole shows only its ring');
 assert.equal(depth, 0);
 
 // Docked contacts share the station label area and have no ship marker.

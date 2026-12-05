@@ -1,7 +1,8 @@
 import { jumpGateSpec } from './jump-gate';
+import { wormholeSpec } from './wormhole';
 
 // This is the expansion order. Append names; existing graph edges stay fixed.
-// Sector IDs and individual seeds come from names, never their array indices.
+// These canonical names determine sector IDs and individual seeds.
 export const sectorNames = [
   'Acamas',
   'Agathon',
@@ -73,23 +74,22 @@ export const sectorNames = [
   'Ukalegon',
 ] as const;
 
+// Keep the original shuffle pool stable as names are appended.
+export const sectorNameShuffleCount = 68;
+
 export const startingSectorId = 'patroclus';
 
 export const sectorGeneration = {
-  version: 2,
+  version: 10,
   // The graph anchor is independent of the player's starting sector.
   graphAnchor: 'patroclus',
-  enabledCount: 20,
+  enabledCount: 68,
   mapRadiusX: 1000,
   mapRadiusY: 400,
-  // Completed catalog batches are immutable. Later names attach to free sites.
-  graphStages: [68],
-  spareGateSites: 4,
-  spareWormholeSites: 2,
-  maxConnections: 4,
+  mapShortcutChance: 0.2,
   maxConnectionDistance: 99000,
   gateRadius: jumpGateSpec.radius,
-  wormholeRadius: 250,
+  wormholeRadius: wormholeSpec.radius,
   gateClearance: 600,
   gateArrivalDistance: 1100,
   gateDistance: 0.12,

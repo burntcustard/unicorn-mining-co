@@ -24,6 +24,7 @@ export type KeyAction =
   | 'shieldGenerator'
   | 'targetNext'
   | 'fpsCounter'
+  | 'miniMap'
   | 'sectorMap'
   | 'mapZoomIn'
   | 'mapZoomOut'
@@ -73,7 +74,8 @@ export const defaultKeybindings: Keybindings = {
   fpsCounter: { keys: ['f'], mode: 'toggle' },
   requestGateAccess: { keys: ['r'], mode: 'press' },
   telemetry: { keys: ['v'], mode: 'press' },
-  sectorMap: { keys: ['Tab'], mode: 'press' },
+  miniMap: { keys: ['Tab'], mode: 'press' },
+  sectorMap: { keys: ['m'], mode: 'press' },
   mapZoomIn: { keys: ['=', '+'], mode: 'press' },
   mapZoomOut: { keys: ['-'], mode: 'press' },
   flightMode: { keys: ['c'], mode: 'toggle' },
@@ -150,11 +152,12 @@ export const bindingEntries: [string, KeyBinding][] = [
   ['Request access', defaultKeybindings.requestGateAccess],
   ['Release cargo', defaultKeybindings.cargoRelease],
   ['Toggle movement telemetry', defaultKeybindings.telemetry],
-  ['Toggle map', defaultKeybindings.sectorMap],
-  ['Zoom map in', defaultKeybindings.mapZoomIn],
-  ['Zoom map out', defaultKeybindings.mapZoomOut],
+  ['Toggle Mini Map', defaultKeybindings.miniMap],
+  ['Zoom Mini Map in', defaultKeybindings.mapZoomIn],
+  ['Zoom Mini Map out', defaultKeybindings.mapZoomOut],
   [flightMode.name, defaultKeybindings.flightMode],
   ['Thrust booster', defaultKeybindings.thrustBoost],
+  ['Toggle Sector Map', defaultKeybindings.sectorMap],
 ];
 
 // Derive input property names from object keys so production property mangling
@@ -223,7 +226,7 @@ try {
 
   if (
     Array.isArray(saved) &&
-    saved.length >= bindingEntries.length - 2 &&
+    saved.length >= bindingEntries.length - 3 &&
     saved.length <= bindingEntries.length &&
     saved.every(
       (entry) =>
@@ -262,4 +265,5 @@ const keyLabels = new Map([
 /**
  * Human-readable keyboard labels shared by settings and flight instruments.
  */
-export const keyLabel = (key: string) => keyLabels.get(key) || key;
+export const bindingLabel = ({ keys }: KeyBinding) =>
+  keys.map((key) => keyLabels.get(key) || key).join(' / ');

@@ -267,7 +267,7 @@ input.setMenuInput(false);
 
 let mapToggles = 0;
 
-input.bindAction(input.defaultKeybindings.sectorMap, () => mapToggles++);
+input.bindAction(input.defaultKeybindings.miniMap, () => mapToggles++);
 let targetRequests = 0;
 
 input.bindAction(input.defaultKeybindings.targetNext, () => targetRequests++);
@@ -305,11 +305,11 @@ assert.equal(
   'menus preserve Tab navigation without toggling the map',
 );
 input.setMenuInput(false);
-input.defaultKeybindings.sectorMap.keys = ['m'];
-window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm' }));
-window.dispatchEvent(new KeyboardEvent('keyup', { key: 'm' }));
+input.defaultKeybindings.miniMap.keys = ['u'];
+window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u' }));
+window.dispatchEvent(new KeyboardEvent('keyup', { key: 'u' }));
 assert.equal(mapToggles, 2, 'the map shortcut can be rebound');
-input.defaultKeybindings.sectorMap.keys = ['Tab'];
+input.defaultKeybindings.miniMap.keys = ['Tab'];
 window.dispatchEvent(new KeyboardEvent('keydown', { key: 't' }));
 window.dispatchEvent(new KeyboardEvent('keyup', { key: 't' }));
 assert.equal(targetRequests, 2, 'targeting still works after Tab');

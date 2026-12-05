@@ -7,7 +7,7 @@ import { type GameObject } from '../../objects/game-object';
 import { type Module } from '../../objects/modules/module';
 import { type Pose } from '../../types';
 import { moduleRowsOf } from '../controls';
-import { defaultKeybindings, keyLabel } from '../../input/keybindings';
+import { bindingLabel, defaultKeybindings } from '../../input/keybindings';
 import { moduleCategoryIds } from '../../../specs/modules/categories';
 import { powerParts } from './power';
 import { minimapRange, renderMinimap } from '../minimap';
@@ -144,8 +144,8 @@ export const createHud = ({
       mapCanvas.setAttribute(
         'aria-label',
         mapExpanded
-          ? `Sector map, north up, range ${range.toLocaleString('en-US')} meters.`
-          : `Nearby objects, north up, range ${minimapRange.toLocaleString('en-US')} meters`,
+          ? `Mini Map, expanded, north up, range ${range.toLocaleString('en-US')} meters.`
+          : `Mini Map, north up, range ${minimapRange.toLocaleString('en-US')} meters.`,
       );
       drawMap();
     };
@@ -165,7 +165,7 @@ export const createHud = ({
     );
     mapCanvas.setAttribute(
       'aria-label',
-      `Sector map, north up, range ${range.toLocaleString('en-US')} meters.`,
+      `Mini Map, expanded, north up, range ${range.toLocaleString('en-US')} meters.`,
     );
     drawMap();
   };
@@ -272,7 +272,7 @@ export const createHud = ({
 
   mapCanvas.setAttribute(
     'aria-label',
-    `Nearby objects, north up, range ${minimapRange.toLocaleString('en-US')} meters`,
+    `Mini Map, north up, range ${minimapRange.toLocaleString('en-US')} meters.`,
   );
   const targetPanel = query(element, '.hud-target');
 
@@ -391,6 +391,7 @@ export const createHud = ({
       worldSeed,
       mapReady: nextMapReady = true,
       mapMarkers: nextMapMarkers = [],
+      traversedWormholeIds,
       target,
       objects,
       asteroidPositions,
@@ -406,6 +407,7 @@ export const createHud = ({
       worldSeed?: number;
       mapReady?: boolean;
       mapMarkers?: MapMarker[];
+      traversedWormholeIds?: ReadonlySet<number>;
       target?: GameObject;
       objects: GameObject[];
       asteroidPositions?: Vec.Value[];
@@ -422,8 +424,7 @@ export const createHud = ({
         return;
       }
 
-      const mapBinding =
-        defaultKeybindings.sectorMap.keys.map(keyLabel).join(' / ') || '—';
+      const mapBinding = bindingLabel(defaultKeybindings.miniMap) || '—';
 
       if (mapKey.textContent !== mapBinding) mapKey.textContent = mapBinding;
       displayName = nextDisplayName;
@@ -458,6 +459,7 @@ export const createHud = ({
         target,
         asteroidPositions,
         stationMarkers,
+        traversedWormholeIds,
         displayScale,
       };
 
@@ -546,7 +548,7 @@ export const createHud = ({
 
         const modules = moduleRowsOf(ship);
         const labels = modules.map(({ binding, name }) => [
-          binding.keys.map(keyLabel).join(' / ') || '—',
+          bindingLabel(binding) || '—',
           name,
         ]);
 
@@ -561,15 +563,13 @@ export const createHud = ({
             const kbd = document.createElement('kbd');
             const name = document.createElement('span');
 
-            row.className = 'ui-control flex items-center gap-3';
+            row.className = 'ui-control';
             row.type = 'button';
 
             row.addEventListener('click', () => {
               onToggle(Type);
               row.blur();
             });
-
-            kbd.className = 'flex-none';
 
             kbd.textContent = labels[index][0];
             name.className = 'text-sm';

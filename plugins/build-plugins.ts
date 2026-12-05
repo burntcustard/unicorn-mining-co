@@ -307,6 +307,9 @@ export function buildPlugin(
     async transform(code, id) {
       if (!id.includes('/src/') || !/\.ts(?:\?|$)/.test(id)) return;
 
+      // Vite resolves the worker factory's URL placeholder after transforms.
+      if (/[?&]worker(?:&|$)/.test(id)) return;
+
       // Direct Rolldown consumers can reach this hook with TypeScript intact.
       const javascript = annotateStateKeys(
         replacePreTerser((await transformWithOxc(code, id)).code, {

@@ -15,7 +15,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { autogunAmmo } from '../src/specs/items/autogun-ammo';
+import { controlMessageIds } from '../src/specs/protocol';
 import { corralShipOffers } from '../src/specs/stations/market';
+import { startingSectorId } from '../src/specs/sectors';
+import { exportSectorMap } from '../src/tools/world-viewer/export-sector-map';
 import {
   bindingEntries,
   bindingModeLabel,
@@ -1826,9 +1829,18 @@ checkUi: try {
       'click targeting uses 90 percent opacity',
     );
     await capture('targeting');
+
+    const worldSeed = Number(process.env.WORLD_SEED || 25);
+
+    const startingSectorName = (
+      await exportSectorMap({
+        worldSeed: Math.min(0xffffffff, Math.max(0, worldSeed)) >>> 0,
+      })
+    ).sectors.find(({ id }) => id === startingSectorId)!.name;
+
     assert(
       await check(
-        `document.querySelector('.hud-sector [data-sector]').textContent === 'Patroclus' && document.querySelectorAll('.hud-modules kbd').length > 0`,
+        `document.querySelector('.hud-sector [data-sector]').textContent === ${JSON.stringify(startingSectorName)} && document.querySelectorAll('.hud-modules kbd').length > 0`,
       ),
       'live production flight HUD shows sector and fitted module shortcuts',
     );
@@ -1838,6 +1850,69 @@ checkUi: try {
       return labels.every(kbd => kbd.children.length === 0 && kbd.textContent.length > 0);
     })()`),
       'flight shortcuts show only their keys',
+    );
+
+    const countSectorMapRequests = () =>
+      c.events.filter(
+        (event) =>
+          event.method === 'Network.webSocketFrameSent' &&
+          event.params.response.opcode === 2 &&
+          Buffer.from(event.params.response.payloadData, 'base64')[3] ===
+            controlMessageIds.galacticMap,
+      ).length;
+    const sectorMapRequestsBeforeOpen = countSectorMapRequests();
+
+    await check('document.activeElement.blur()');
+    await pressKey('m');
+    await waitFor(
+      `document.querySelector('.sector-map-current')?.textContent === ${JSON.stringify(startingSectorName)} && document.querySelector('.sector-map-plot [role="status"]')?.hidden && document.querySelector('.sector-map-plot canvas')?.width > 1`,
+      'M opens the Sector Map with the current sector',
+    );
+    assert(
+      await check(`(() => {
+        const button = document.querySelector('[data-close-sector-map]');
+        return button.closest('footer') && button.classList.contains('ui-control') &&
+          button.querySelector('kbd').textContent === 'm' &&
+          button.querySelector('span').textContent === 'Close';
+      })()`),
+      'Sector Map Close uses the shared footer keycap control',
+    );
+    assert(
+      await check(`(() => {
+        const canvas = document.querySelector('.sector-map-plot canvas');
+        window.drawnSectorMapCanvas = canvas;
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels.some((value, index) => index % 4 === 3 && value > 0);
+      })()`),
+      'the first Sector Map is painted',
+    );
+    await pressKey('m');
+    await waitFor(
+      '!document.querySelector(".sector-map-screen")',
+      'M closes the Sector Map',
+    );
+
+    await check(`addEventListener('keydown', (event) => {
+      if (event.key !== 'm' || !event.isTrusted) return;
+      const canvas = document.querySelector('.sector-map-plot canvas');
+      window.sectorMapReusedCanvas = canvas === window.drawnSectorMapCanvas &&
+        canvas.getClientRects().length > 0;
+      delete window.drawnSectorMapCanvas;
+    }, { capture: true, once: true });`);
+    await pressKey('m');
+    assert(
+      await check('window.sectorMapReusedCanvas === true'),
+      'M reopens the painted Sector Map canvas in the key event',
+    );
+    assert.equal(
+      countSectorMapRequests(),
+      sectorMapRequestsBeforeOpen,
+      'opening the Sector Map needs no new network request',
+    );
+    await pressKey('m');
+    await waitFor(
+      '!document.querySelector(".sector-map-screen")',
+      'M closes the reopened Sector Map',
     );
 
     assert(
@@ -3016,7 +3091,7 @@ checkUi: try {
             const button = document.querySelector('[data-map-toggle]');
             return button.classList.contains('ui-control') &&
               button.querySelector('kbd').textContent === 'Tab' &&
-              button.children.length === 1 && button.getAttribute('aria-label') === 'Toggle map' &&
+              button.children.length === 1 && button.getAttribute('aria-label') === 'Toggle Mini Map' &&
               button.getAttribute('aria-pressed') === 'false';
           })()`),
           'the map toggle uses the shared key control and displays its shortcut',

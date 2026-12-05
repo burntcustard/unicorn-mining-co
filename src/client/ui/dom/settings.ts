@@ -7,7 +7,7 @@ import {
   bindingModeLabel,
   hasBindingMode,
   type KeyBinding,
-  keyLabel,
+  bindingLabel,
   saveBindings,
   resetBindings,
 } from '../../input/keybindings';
@@ -120,7 +120,7 @@ export const createSettings = () => {
     );
 
     buttons.forEach((button, i) => {
-      button.textContent = bindingEntries[i][1].keys.map(keyLabel).join(' / ');
+      button.textContent = bindingLabel(bindingEntries[i][1]);
     });
   };
 

@@ -9,7 +9,7 @@ import { type GameObject } from '../../objects/game-object';
 import {
   defaultKeybindings,
   bindingModeLabel,
-  keyLabel,
+  bindingLabel,
 } from '../../input/keybindings';
 import { jumpGateSpec } from '../../../specs/jump-gate';
 import { jumpGateDialog } from '../../../specs/dialog/jump-gate';
@@ -234,9 +234,7 @@ export const createChat = ({
         release.disabled = releaseDisabled;
       }
 
-      const cargoKeys = defaultKeybindings.cargoRelease.keys
-        .map(keyLabel)
-        .join(' / ');
+      const cargoKeys = bindingLabel(defaultKeybindings.cargoRelease);
 
       if (releaseKey.textContent !== cargoKeys) {
         releaseKey.textContent = cargoKeys;
@@ -283,9 +281,7 @@ export const createChat = ({
         Vec.distanceSquared(ship.position, target.position) <=
           jumpGateSpec.approachRadius ** 2;
       let greetingAdded = false;
-      const accessKeys = defaultKeybindings.requestGateAccess.keys
-        .map(keyLabel)
-        .join(' / ');
+      const accessKeys = bindingLabel(defaultKeybindings.requestGateAccess);
 
       access = undefined;
 

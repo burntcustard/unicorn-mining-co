@@ -53,9 +53,13 @@ applies when a station is created.
 
 The server checks the saved seed against `WORLD_SEED` and compares a digest of
 sector generation settings and names, region generation settings, region size,
-and ordered item IDs. A new item fits the existing tables. Appending its ID
-changes the digest and requires a fresh world, including when the item is new
-ammunition. To bury the item in asteroids, also update the loot generator.
+and ordered item IDs. Saves with the earlier 20-sector limit can open with
+more sectors available when all other generation inputs match. The next save
+records the expanded settings.
+
+A new item fits the existing tables. Appending its ID changes the digest and
+requires a fresh world, including when the item is new ammunition. To bury
+the item in asteroids, also update the loot generator.
 Saved asteroids restore their contents from numeric resource IDs. Reset after
 generator changes that alter what the same seed produces, even if the hashed
 settings are unchanged.

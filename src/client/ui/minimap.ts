@@ -25,6 +25,7 @@ export const renderMinimap = ({
   target,
   asteroidPositions,
   stationMarkers,
+  traversedWormholeIds,
   displayScale = 300 / (ctx.canvas?.clientWidth || 300),
 }: {
   ctx: CanvasRenderingContext2D;
@@ -34,9 +35,12 @@ export const renderMinimap = ({
   target?: GameObject;
   asteroidPositions?: Vec.Value[];
   stationMarkers?: ReadonlyMap<number, ReplicatedEntity>;
+  traversedWormholeIds?: ReadonlySet<number>;
   displayScale?: number;
 }) => {
   const center = poses.get(ship.id) || ship;
+  const offsetAt = (position: Vec.Value) =>
+    Vec.scale(Vec.subtract(position, center.position), 148 / minimapRange);
 
   ctx.clearRect(0, 0, 300, 300);
   ctx.save();
@@ -80,10 +84,7 @@ export const renderMinimap = ({
   };
 
   asteroidPositions?.forEach((position) => {
-    const offset = Vec.scale(
-      Vec.subtract(position, center.position),
-      148 / minimapRange,
-    );
+    const offset = offsetAt(position);
 
     if (
       Vec.lengthSquared(offset) <=
@@ -105,10 +106,7 @@ export const renderMinimap = ({
     }
 
     const pose = poses.get(object.id) || object;
-    const offset = Vec.scale(
-      Vec.subtract(pose.position, center.position),
-      148 / minimapRange,
-    );
+    const offset = offsetAt(pose.position);
 
     const markerRadius =
       object.id === target?.id
@@ -162,28 +160,27 @@ export const renderMinimap = ({
       fillMarker();
     } else if (object.kind === 'asteroid') {
       if (!asteroidPositions) drawAsteroid(Vec.create());
-    } else {
-      ctx.lineWidth = iconStrokeWidth * 3;
+    } else if (
+      !renderLandmarkIcon({
+        ctx,
+        object,
+        radius: iconRadius,
+        outline: { color: outline, width: iconStrokeWidth * 3 },
+        showUnknownWormhole:
+          object.kind === 'wormhole' && !traversedWormholeIds?.has(object.id),
+      })
+    ) {
+      ctx.fillStyle = (object as Ship).shades[2];
+      ctx.beginPath();
 
-      if (renderLandmarkIcon({ ctx, object, radius: iconRadius, outline })) {
-        ctx.lineWidth = iconStrokeWidth;
-        renderLandmarkIcon({ ctx, object, radius: iconRadius });
-      } else {
-        ctx.fillStyle = (object as Ship).shades[2];
-        ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
 
-        for (let i = 0; i < 3; i++) {
-          const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
-
-          ctx.lineTo(
-            Math.cos(angle) * iconRadius,
-            Math.sin(angle) * iconRadius,
-          );
-        }
-
-        ctx.closePath();
-        fillMarker();
+        ctx.lineTo(Math.cos(angle) * iconRadius, Math.sin(angle) * iconRadius);
       }
+
+      ctx.closePath();
+      fillMarker();
     }
 
     ctx.restore();

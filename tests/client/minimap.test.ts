@@ -16,6 +16,8 @@ const fills: number[][][] = [];
 const fillColors: string[] = [];
 const draws: string[] = [];
 
+const labels: { text: string; color: string }[] = [];
+
 const arcs: {
   x: number;
   y: number;
@@ -57,6 +59,17 @@ const ctx = {
     draws.push('fill');
     fills.push([...points]);
     fillColors.push(this.fillStyle as string);
+  },
+  measureText() {
+    return {
+      actualBoundingBoxLeft: -1,
+      actualBoundingBoxRight: 5,
+      actualBoundingBoxAscent: 5,
+      actualBoundingBoxDescent: 1,
+    };
+  },
+  fillText(this: CanvasRenderingContext2D, text: string) {
+    labels.push({ text, color: this.fillStyle as string });
   },
   stroke(this: CanvasRenderingContext2D) {
     draws.push('stroke');
@@ -230,17 +243,6 @@ assert(
     iconRadius,
   'the player hull is larger than other contacts',
 );
-assert(
-  strokes.some(
-    (stroke) => stroke.points.length === 8 && stroke.color === '#fff',
-  ),
-  'jump gates have a white octagonal outline',
-);
-assert(
-  new Set(arcs.filter(({ radius }) => radius < 30).map(({ color }) => color))
-    .size > 1,
-  'jump gates contain a multicolor ring',
-);
 assert.deepEqual(
   fills.at(-1),
   [...hullPoints, ...secondHullPoints],
@@ -270,6 +272,8 @@ assert(
   'retained contacts near the unload limit reach the map edge',
 );
 
+const portalRingColors = new Map<string, string[]>();
+
 for (const kind of [
   'asteroid',
   'station',
@@ -290,14 +294,32 @@ for (const kind of [
     ],
   });
 
-  const drawContact = (target?: GameObject) => {
+  const drawContact = (
+    target?: GameObject,
+    traversedWormholeIds?: ReadonlySet<number>,
+  ) => {
     strokes.length = 0;
     fills.length = 0;
     arcs.length = 0;
+    labels.length = 0;
     ctx.lineWidth = 1;
     ctx.strokeStyle = '#000';
-    renderMinimap({ ctx, ship, objects: [contact], poses: new Map(), target });
-    return { strokes: [...strokes], arcs: [...arcs], fills: [...fills] };
+
+    renderMinimap({
+      ctx,
+      ship,
+      objects: [contact],
+      poses: new Map(),
+      target,
+      traversedWormholeIds,
+    });
+
+    return {
+      strokes: [...strokes],
+      arcs: [...arcs],
+      fills: [...fills],
+      labels: [...labels],
+    };
   };
 
   const normal = drawContact();
@@ -318,9 +340,46 @@ for (const kind of [
     );
   }
 
-  const outline = normal.strokes
-    .slice(1, -1)
-    .find(({ points }) => points.length);
+  const markerStrokes = normal.strokes.slice(1, -1);
+  const outline = markerStrokes.find(({ points }) => points.length);
+
+  if (kind === 'jumpGate' || kind === 'wormhole') {
+    const polygons = markerStrokes
+      .filter(({ points, color }) => points.length && !color.startsWith('#000'))
+      .map(({ points, color }) => [points.length, color]);
+    const ring = normal.arcs.filter(
+      ({ radius, color }) =>
+        radius <= iconRadius + 1e-8 && !color.startsWith('#000'),
+    );
+    const ringColors = ring.map(({ color }) => color);
+
+    assert.deepEqual(
+      polygons,
+      kind === 'jumpGate' ? [[8, '#fff']] : [],
+      `${kind}: only jump gates have a white octagon`,
+    );
+    assert(
+      new Set(ringColors).size > 1 &&
+        ring.every(({ radius }) => radius > 0 && radius < iconRadius),
+      `${kind}: the colorful ring fits inside the marker radius`,
+    );
+    assert.deepEqual(
+      normal.labels,
+      kind === 'wormhole' ? [{ text: '?', color: colors.white[2] }] : [],
+      `${kind}: the white question mark identifies an untraveled wormhole`,
+    );
+
+    if (kind === 'wormhole') {
+      assert.deepEqual(
+        drawContact(undefined, new Set([contact.id])).labels,
+        [],
+        'a traversed wormhole shows the ring without a question mark',
+      );
+    }
+
+    portalRingColors.set(kind, ringColors);
+  }
+
   const radius =
     kind === 'asteroid' || kind === 'item'
       ? normal.arcs.at(-1)!.radius
@@ -329,20 +388,18 @@ for (const kind of [
         : normal.arcs.at(-1)!.radius;
 
   assert(
-    kind === 'asteroid' || kind === 'item'
+    kind === 'asteroid' || kind === 'item' || kind === 'wormhole'
       ? radius > 0 && radius < iconRadius
       : Math.abs(radius - iconRadius) < 1e-8,
-    `${kind}: asteroid and item dots are smaller than other contact icons`,
+    `${kind}: the contact icon has the expected radius`,
   );
   const filled = ['asteroid', 'item', 'ship', 'craft'].includes(kind);
 
   assert(
-    normal.strokes
-      .slice(1, -1)
-      .every(
-        ({ width, color }) =>
-          width === (color.startsWith('#000') ? (filled ? 4 : 6) : 2),
-      ),
+    markerStrokes.every(
+      ({ width, color }) =>
+        width === (color.startsWith('#000') ? (filled ? 4 : 6) : 2),
+    ),
     `${kind}: contacts include a 2px dark border`,
   );
   const highlight = targeted.strokes.filter(
@@ -364,6 +421,12 @@ for (const kind of [
     `${kind}: targeting adds no circular highlight`,
   );
 }
+
+assert.deepEqual(
+  portalRingColors.get('wormhole'),
+  portalRingColors.get('jumpGate'),
+  'wormholes and jump gates use the same ring colors',
+);
 
 arcs.length = 0;
 fills.length = 0;

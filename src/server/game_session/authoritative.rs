@@ -1,6 +1,6 @@
 //! Authoritative multiplayer session over the Rust simulation and wire protocol.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use smallvec::SmallVec;
 
 use crate::game_server::{Client, ClientId, Session};
-use crate::game_session::sector_transit::{SectorArrival, relocate_local_player};
+use crate::game_session::sector_transit::{SectorArrival, portal, relocate_local_player};
 use crate::npc::sector::NpcPlayer;
 use crate::objects::craft::CargoObject;
 use crate::objects::ship::Ship;
@@ -22,7 +22,7 @@ use crate::replication::{ObserverSelection, SelectOptions};
 use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::streaming::StreamingWorld;
 use crate::simulation::update_world::WorldStepOptions;
-use crate::simulation::world::{Entity, EntityKind, Player};
+use crate::simulation::world::{Entity, EntityKind, Player, World};
 use crate::specs::Catalog;
 use crate::utilities::seeded_random::SeededRandom;
 use crate::utilities::vector::Vector;
@@ -82,6 +82,7 @@ struct Account {
     credits: f64,
     unlocked_paints: u16,
     visited: Vec<i64>,
+    traversed_wormholes: BTreeSet<String>,
     save_sequence: u64,
     welcome_pending: bool,
     profile_pending: bool,
@@ -136,6 +137,7 @@ impl Account {
             credits: catalog.starting_credits,
             unlocked_paints: DEFAULT_PAINTS,
             visited: Vec::new(),
+            traversed_wormholes: BTreeSet::new(),
             save_sequence: 0,
             welcome_pending: false,
             profile_pending: false,
@@ -164,6 +166,18 @@ impl Account {
             role: self.role,
             banned: self.banned,
         }
+    }
+
+    fn traversed_wormhole_ids(&self, world: &World) -> Vec<i64> {
+        world
+            .portal_ids()
+            .filter(|&id| {
+                portal(world, id).is_some_and(|portal| {
+                    portal.gate.is_none()
+                        && self.traversed_wormholes.contains(&portal.connection_id)
+                })
+            })
+            .collect()
     }
 
     fn update_session_time(&mut self, now: Instant) {
@@ -572,6 +586,7 @@ impl Session for AuthoritativeSession {
             Control::GateAccess { gate_id } => self.request_gate_access(id, gate_id),
             Control::Chat { channel, text } => self.route_chat(id, channel, text, now),
             Control::SectorMap { position } => self.sector_map(id, position, now),
+            Control::GalacticMap => self.send_galactic_map(id),
             _ => {}
         }
     }
@@ -800,7 +815,7 @@ impl AuthoritativeSession {
 struct SoundLookup<'a> {
     accounts: &'a OrderedMap<i64, Account>,
     sector: usize,
-    world: &'a crate::simulation::world::World,
+    world: &'a World,
 }
 
 impl WorldSoundLookup for SoundLookup<'_> {

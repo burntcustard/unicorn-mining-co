@@ -11,6 +11,7 @@ use crate::npc::sector::NpcWorld;
 use crate::objects::saved_ship::SavedShip;
 use crate::persistence::{
     AccountReader, SaveBatch, SaveWriter, SavedPlayer, Store, WorldState, generation_digest,
+    matches_legacy_sector_availability,
 };
 use crate::simulation::saved_entity::SavedModel;
 
@@ -57,7 +58,10 @@ impl AuthoritativeSession {
             .load_world(self.world_seed)
             .map_err(io::Error::other)?
         {
-            if saved.generation_digest != digest {
+            if saved.generation_digest != digest
+                && !matches_legacy_sector_availability(&self.catalog, &saved.generation_digest)
+                    .map_err(io::Error::other)?
+            {
                 return Err(io::Error::other(
                     "world generation rules changed; use a fresh world database before starting",
                 ));
@@ -234,6 +238,7 @@ impl AuthoritativeSession {
         account.credits = saved.credits;
         account.unlocked_paints = saved.unlocked_paints;
         account.visited = saved.visited;
+        account.traversed_wormholes = saved.traversed_wormholes;
         account.encounter_after = self.sectors[index]
             .pirate_cooldowns
             .remove(&account.player_id)
@@ -510,6 +515,7 @@ impl AuthoritativeSession {
                     credits: account.credits,
                     unlocked_paints: account.unlocked_paints,
                     visited: account.visited.clone(),
+                    traversed_wormholes: account.traversed_wormholes.clone(),
                     ship: account.hangar.capture(ship, &self.catalog),
                     sector_id: sector.sector.id.clone(),
                 })
@@ -552,6 +558,56 @@ mod tests {
     use crate::specs::Catalog;
 
     use super::*;
+
+    #[tokio::test]
+    async fn opening_more_sectors_preserves_a_saved_world() {
+        let path = std::env::temp_dir().join(format!("unicorn-expansion-{}", uuid::Uuid::new_v4()));
+        let db = path.join("world.sqlite");
+        let backups = path.join("backups");
+        let now = Instant::now();
+        let mut legacy_catalog = Catalog::load().unwrap();
+        legacy_catalog.sector_generation.enabled_count = 20;
+        let mut legacy = AuthoritativeSession::new(25.0, Arc::new(legacy_catalog)).unwrap();
+        legacy.open_player_accounts(&db, backups.clone()).unwrap();
+        let player = legacy.create_account(now).unwrap();
+        let account = legacy.accounts.get_mut(&player).unwrap();
+        account.credits = 42.0;
+        let player_id = account.player_id.clone();
+        legacy
+            .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        drop(legacy);
+
+        let mut different_catalog = Catalog::load().unwrap();
+        different_catalog.sector_generation.version += 1;
+        let mut different = AuthoritativeSession::new(25.0, Arc::new(different_catalog)).unwrap();
+        assert!(
+            different
+                .open_player_accounts(&db, backups.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("world generation rules changed")
+        );
+
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let mut expanded = AuthoritativeSession::new(25.0, Arc::clone(&catalog)).unwrap();
+        expanded.open_player_accounts(&db, backups).unwrap();
+        let player = expanded.load_account(&player_id, now).unwrap().unwrap();
+        assert_eq!(expanded.accounts.get(&player).unwrap().credits, 42.0);
+        expanded
+            .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        drop(expanded);
+
+        let saved = Store::open(&db).unwrap().load_world(25.0).unwrap().unwrap();
+        assert_eq!(
+            saved.generation_digest,
+            generation_digest(&catalog).unwrap()
+        );
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[cfg(feature = "test-fixtures")]
     #[test]

@@ -61,6 +61,7 @@ pub struct Catalog {
     pub nav_beacon_spec: NavBeacon,
     pub jump_gate_hull: Vec<HullSegment>,
     pub sector_names: Vec<String>,
+    pub sector_name_shuffle_count: usize,
     pub sector_generation: SectorGeneration,
     pub starting_sector_id: String,
     pub starting_credits: f64,

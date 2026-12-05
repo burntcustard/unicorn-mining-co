@@ -242,6 +242,7 @@
   } */
 
   kbd {
+    flex: none;
     height: calc(1lh + 12px);
     min-width: calc(1lh + 12px);
     padding-block: calc(4px + 0.05em) calc(4px - 0.05em);
@@ -335,6 +336,9 @@
   }
 
   .ui-control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     user-select: none;
 
     &:focus-visible {

@@ -1,5 +1,4 @@
-use std::cmp::{Ordering, Reverse};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use crate::utilities::round_ties_up;
 use crate::utilities::seeded_random::SeededRandom;
 use crate::utilities::sin_cos::sin_cos;
 use crate::utilities::vector::Vector;
+use crate::utilities::vector_math::RotValue;
 
 use super::mix;
 
@@ -27,7 +27,6 @@ pub struct Sector {
     pub id: String,
     pub name: String,
     pub seed: u32,
-    pub map_position: Vector,
     pub radius_x: f64,
     pub radius_y: f64,
     pub rotation: f64,
@@ -51,6 +50,18 @@ pub struct SectorMap {
     pub links: Vec<SectorLink>,
     pub wormhole_links: Vec<SectorLink>,
     pub enabled: Vec<String>,
+    // The viewer projects cells in the order they were placed.
+    pub cells: Vec<(String, [i32; 2])>,
+}
+
+impl SectorMap {
+    pub(crate) fn sector_index(&self, id: &str) -> Option<usize> {
+        self.sectors.iter().position(|sector| sector.id == id)
+    }
+
+    pub(crate) fn sector(&self, id: &str) -> Option<&Sector> {
+        self.sector_index(id).map(|index| &self.sectors[index])
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -60,22 +71,6 @@ enum LinkKind {
 }
 
 impl LinkKind {
-    const ALL: [Self; 2] = [Self::Gate, Self::Wormhole];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Gate => "gate",
-            Self::Wormhole => "wormhole",
-        }
-    }
-
-    fn sites(self, sector: &Sector) -> &[SectorConnectionSite] {
-        match self {
-            Self::Gate => &sector.gate_sites,
-            Self::Wormhole => &sector.wormhole_sites,
-        }
-    }
-
     fn sites_mut(self, sector: &mut Sector) -> &mut Vec<SectorConnectionSite> {
         match self {
             Self::Gate => &mut sector.gate_sites,
@@ -92,52 +87,44 @@ pub(super) fn named_seed(seed: u32, name: &str) -> u32 {
     mix(seed ^ hash)
 }
 
+fn named_sample(seed: u32, name: &str) -> f64 {
+    SeededRandom::new(f64::from(named_seed(seed, name))).next_float()
+}
+
 fn connection_site(
     sector: &Sector,
     index: usize,
     kind: LinkKind,
     spec: &SectorGeneration,
 ) -> SectorConnectionSite {
-    let (offset, radius, minimum, spread) = match kind {
+    let (name, direction, radius, minimum, spread) = match kind {
         LinkKind::Gate => (
-            0,
+            "gate",
+            [0, 4, 2, 6, 3, 7][index],
             spec.gate_radius,
             spec.gate_distance,
             spec.gate_distance_range,
         ),
         LinkKind::Wormhole => (
-            1,
+            "wormhole",
+            [1, 5, 3, 7, 2, 6][index],
             spec.wormhole_radius,
             spec.wormhole_distance,
             spec.wormhole_distance_range,
         ),
     };
-    let name = kind.name();
-    let mut random = SeededRandom::new(f64::from(named_seed(
-        sector.seed,
-        &format!("{name}:{index}"),
-    )));
-    let rotation = SeededRandom::new(f64::from(named_seed(sector.seed, "connections")))
-        .next_float()
-        * PI
-        * 2.0;
-    let (sin, cos) = sin_cos(sector.rotation);
-    let (axis_sin, axis_cos) =
-        sin_cos(rotation + ([0, 2, 1, 3][index] * 2 + offset) as f64 * PI / 4.0);
-    let x = axis_cos * sector.radius_x;
-    let y = axis_sin * sector.radius_y;
-    let axis_length = (x * x + y * y).sqrt();
-    let maximum = (minimum + spread).min(spec.max_connection_distance / axis_length);
+    let rotation = named_sample(sector.seed, "connections") * PI * 2.0;
+    let (axis_sin, axis_cos) = sin_cos(rotation + f64::from(direction) * PI / 4.0);
+    let ray = Vector::new(axis_cos * sector.radius_x, axis_sin * sector.radius_y);
+    let maximum = (minimum + spread).min(spec.max_connection_distance / ray.length());
     let inner = minimum.min(maximum);
-    let sample = random.next_float();
+    let sample = named_sample(sector.seed, &format!("{name}:{index}"));
     let distance = match kind {
         LinkKind::Gate => inner + sample * (maximum - inner),
         LinkKind::Wormhole => (inner * inner + sample * (maximum * maximum - inner * inner)).sqrt(),
     };
-    let position = Vector::new(
-        round_ties_up((x * cos - y * sin) * distance),
-        round_ties_up((x * sin + y * cos) * distance),
-    );
+    let projected = RotValue::new(sector.rotation).rotate(ray) * distance;
+    let position = Vector::new(round_ties_up(projected.x), round_ties_up(projected.y));
     let arrival_scale = 1.0 - spec.gate_arrival_distance / position.length();
     let arrival = Vector::new(
         round_ties_up(position.x * arrival_scale),
@@ -151,8 +138,7 @@ fn connection_site(
     }
 }
 
-pub fn generate_sector(world_seed: u32, name: &str, spec: &SectorGeneration) -> Sector {
-    let id = name.to_lowercase();
+fn sector_geometry(world_seed: u32, id: String, name: &str, spec: &SectorGeneration) -> Sector {
     let seed = named_seed(world_seed, &id);
     let mut random = SeededRandom::new(f64::from(seed));
     let size = random.next_float();
@@ -164,46 +150,22 @@ pub fn generate_sector(world_seed: u32, name: &str, spec: &SectorGeneration) -> 
         radius_x * (spec.aspect_ratio + random.next_float() * spec.aspect_ratio_range),
     );
     let rotation = round_ties_up(random.next_float() * 360.0) * PI / 180.0;
-    let mut map_random = SeededRandom::new(f64::from(named_seed(seed, "map")));
-    let (map_sin, map_cos) = sin_cos(map_random.next_float() * PI * 2.0);
-    let map_radius = map_random.next_float().sqrt();
-    let map_position = Vector::new(
-        round_ties_up(map_radius * map_cos * spec.map_radius_x),
-        round_ties_up(map_radius * map_sin * spec.map_radius_y),
-    );
-    let mut counts_random = SeededRandom::new(f64::from(named_seed(seed, "connection-counts")));
-    let count_range = 2.0 + size * (spec.max_connections as f64 - 1.0);
-    let mut counts = [0; 2];
-    for count in &mut counts {
-        *count = (counts_random.next_float() * count_range).floor() as usize;
-    }
-    if counts == [0, 0] {
-        counts[usize::from(counts_random.next_float() >= 0.5)] = 1;
-    }
-    let mut sector = Sector {
+    Sector {
         id,
         name: name.to_owned(),
         seed,
-        map_position,
         radius_x,
         radius_y,
         rotation,
         gate_sites: Vec::new(),
         wormhole_sites: Vec::new(),
-    };
-    for (kind, count) in LinkKind::ALL.into_iter().zip(counts) {
-        *kind.sites_mut(&mut sector) = (0..count)
-            .map(|index| connection_site(&sector, index, kind, spec))
-            .collect();
     }
-    sector
 }
 
 #[derive(Debug)]
 pub enum SectorMapError {
     DuplicateSector(String),
     MissingGraphAnchor,
-    InsufficientConnectionCapacity,
 }
 
 impl std::fmt::Display for SectorMapError {
@@ -211,214 +173,110 @@ impl std::fmt::Display for SectorMapError {
         match self {
             Self::DuplicateSector(id) => write!(formatter, "duplicate sector ID {id}"),
             Self::MissingGraphAnchor => formatter.write_str("missing graph anchor"),
-            Self::InsufficientConnectionCapacity => {
-                formatter.write_str("the sector catalog needs more connection capacity")
-            }
         }
     }
 }
 
 impl std::error::Error for SectorMapError {}
 
-struct MapBuilder<'a> {
-    seed: u32,
-    spec: &'a SectorGeneration,
-    map: SectorMap,
-    connected: Vec<usize>,
-    degrees: Vec<[usize; 2]>,
-    pairs: [HashSet<(usize, usize)>; 2],
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct Cell(i32, i32);
+
+const DIRECTIONS: [Cell; 6] = [
+    Cell(1, 0),
+    Cell(0, 1),
+    Cell(-1, 1),
+    Cell(-1, 0),
+    Cell(0, -1),
+    Cell(1, -1),
+];
+
+impl Cell {
+    fn key(self) -> String {
+        format!("{},{}", self.0, self.1)
+    }
+
+    fn neighbors(self) -> impl Iterator<Item = Self> {
+        DIRECTIONS
+            .into_iter()
+            .map(move |direction| Self(self.0 + direction.0, self.1 + direction.1))
+    }
+
+    fn distance(self) -> i32 {
+        self.0.abs().max(self.1.abs()).max((self.0 + self.1).abs())
+    }
+
+    fn parent(self, seed: u32) -> Option<Self> {
+        let closer: Vec<_> = self
+            .neighbors()
+            .filter(|candidate| candidate.distance() < self.distance())
+            .collect();
+        if closer.is_empty() {
+            return None;
+        }
+        Some(closer[named_seed(seed, &self.key()) as usize % closer.len()])
+    }
+
+    fn linked_neighbors(self, seed: u32, chance: f64) -> impl Iterator<Item = (usize, Self)> {
+        let parent = self.parent(seed);
+        self.neighbors()
+            .enumerate()
+            .filter_map(move |(index, next)| {
+                if parent != Some(next)
+                    && next.parent(seed) != Some(self)
+                    && f64::from(named_seed(seed, &link_id(&self.key(), &next.key())))
+                        / 4_294_967_296.0
+                        >= chance
+                {
+                    return None;
+                }
+                Some((index, next))
+            })
+    }
+
+    fn priority(self, seed: u32) -> f64 {
+        let x = f64::from(self.0) + f64::from(self.1) / 2.0;
+        let y = f64::from(self.1) * 0.87 * (1.0 + 0.7 * (1.0 - x.abs() / 4.0).max(0.0));
+        x * x / 4.0
+            + y * y
+            + 2.0 * f64::from(named_seed(seed, &format!("position:{}", self.key())))
+                / 4_294_967_296.0
+    }
 }
 
-impl MapBuilder<'_> {
-    fn sector(&self, index: usize) -> &Sector {
-        &self.map.sectors[index]
-    }
+fn link_id(a: &str, b: &str) -> String {
+    format!("{}/{}", a.min(b), a.max(b))
+}
 
-    fn remaining(&self, index: usize, kind: LinkKind) -> usize {
-        kind.sites(self.sector(index)).len() - self.degrees[index][kind as usize]
-    }
+fn reserve_site(sector: &mut Sector, kind: LinkKind, spec: &SectorGeneration) -> usize {
+    let index = kind.sites_mut(sector).len();
+    let site = connection_site(sector, index, kind, spec);
+    kind.sites_mut(sector).push(site);
+    index
+}
 
-    fn free_sites(&self) -> usize {
-        self.connected
-            .iter()
-            .map(|&index| {
-                self.remaining(index, LinkKind::Gate) + self.remaining(index, LinkKind::Wormhole)
-            })
-            .sum()
+fn sector_link(world_seed: u32, from: (&Sector, usize), to: (&Sector, usize)) -> SectorLink {
+    let (a, b) = (&from.0.id, &to.0.id);
+    let id = link_id(a, b);
+    let rotation = named_sample(world_seed, &id) * PI * 2.0;
+    SectorLink {
+        id,
+        sectors: [a.clone(), b.clone()],
+        sites: [from.1, to.1],
+        rotation,
     }
+}
 
-    fn link_id(&self, a: usize, b: usize) -> String {
-        let [a, b] = [self.sector(a).id.as_str(), self.sector(b).id.as_str()];
-        format!("{}/{}", a.min(b), a.max(b))
-    }
-
-    fn connect(&mut self, a: usize, b: usize, kind: LinkKind) {
-        let id = self.link_id(a, b);
-        let rotation =
-            SeededRandom::new(f64::from(named_seed(self.seed, &id))).next_float() * PI * 2.0;
-        let degrees = kind as usize;
-        let link = SectorLink {
-            id,
-            sectors: [self.sector(a).id.clone(), self.sector(b).id.clone()],
-            sites: [self.degrees[a][degrees], self.degrees[b][degrees]],
-            rotation,
-        };
-        match kind {
-            LinkKind::Gate => self.map.links.push(link),
-            LinkKind::Wormhole => self.map.wormhole_links.push(link),
-        }
-        self.degrees[a][degrees] += 1;
-        self.degrees[b][degrees] += 1;
-        self.pairs[degrees].insert((a.min(b), a.max(b)));
-    }
-
-    fn distance_order(&self, origin: usize, a: usize, b: usize) -> Ordering {
-        let position = self.sector(origin).map_position;
-        let distance_a = position.distance_squared(self.sector(a).map_position);
-        let distance_b = position.distance_squared(self.sector(b).map_position);
-        distance_a
-            .partial_cmp(&distance_b)
-            .unwrap_or(Ordering::Equal)
-    }
-
-    fn find_connection(&self, entry: usize) -> Option<(usize, LinkKind)> {
-        LinkKind::ALL.into_iter().find_map(|kind| {
-            if kind.sites(self.sector(entry)).is_empty() {
-                return None;
-            }
-            self.connected
-                .iter()
-                .copied()
-                .filter(|&candidate| self.remaining(candidate, kind) > 0)
-                .min_by(|&a, &b| {
-                    self.distance_order(entry, a, b)
-                        .then_with(|| self.sector(a).id.cmp(&self.sector(b).id))
-                })
-                .map(|other| (other, kind))
+fn has_short_gate_route(parents: &[Option<usize>], from: usize, to: usize, minimum: usize) -> bool {
+    let ancestors = |sector| std::iter::successors(Some(sector), |&sector| parents[sector]);
+    ancestors(from)
+        .take(minimum)
+        .enumerate()
+        .any(|(steps, sector)| {
+            ancestors(to)
+                .take(minimum - steps)
+                .any(|other| other == sector)
         })
-    }
-
-    fn fill_sites(&mut self, kind: LinkKind, reserve: usize) {
-        let mut free: usize = self
-            .connected
-            .iter()
-            .map(|&entry| self.remaining(entry, kind))
-            .sum();
-        let mut available = Vec::with_capacity(self.connected.len());
-        while free >= reserve + 2 {
-            let priority = |index| {
-                let capacity = kind.sites(self.sector(index)).len();
-                let needed = capacity
-                    .min(3)
-                    .saturating_sub(self.degrees[index][kind as usize]);
-                Reverse((needed, self.remaining(index, kind)))
-            };
-            available.clear();
-            available.extend(
-                self.connected
-                    .iter()
-                    .copied()
-                    .filter(|&index| self.remaining(index, kind) > 0),
-            );
-            available
-                .sort_unstable_by_key(|&index| (priority(index), self.sector(index).id.as_str()));
-            let partner = |a: usize, b: usize| {
-                a != b && !self.pairs[kind as usize].contains(&(a.min(b), a.max(b)))
-            };
-            let choice = available.iter().copied().find_map(|a| {
-                available
-                    .iter()
-                    .copied()
-                    .filter(|&b| partner(a, b))
-                    .min_by(|&b, &c| {
-                        priority(b)
-                            .cmp(&priority(c))
-                            .then_with(|| self.distance_order(a, b, c))
-                            .then_with(|| self.sector(b).id.cmp(&self.sector(c).id))
-                    })
-                    .map(|b| (a, b))
-            });
-            let Some((a, b)) = choice else { break };
-            self.connect(a, b, kind);
-            free -= 2;
-        }
-    }
-
-    fn bridge(&self, pending: &[usize], expandable: &[usize]) -> Option<Bridge> {
-        let capacity = |index| {
-            let spec = self.spec;
-            let size = (self.sector(index).radius_x * 2.0 / spec.cruise_speed / 60.0
-                - spec.crossing_minutes)
-                / spec.crossing_minutes_range;
-            spec.max_connections
-                .min((2.0 + size * (spec.max_connections as f64 - 1.0)).floor() as usize)
-        };
-        let mut best: Option<Bridge> = None;
-        for kind in LinkKind::ALL {
-            for &a in &self.connected {
-                let count_a = kind.sites(self.sector(a)).len();
-                let add_a = usize::from(self.remaining(a, kind) == 0);
-                if (add_a == 1 && !expandable.contains(&a)) || count_a + add_a > capacity(a) {
-                    continue;
-                }
-                for &b in pending {
-                    let count_b = kind.sites(self.sector(b)).len();
-                    let add_b = usize::from(count_b == 0);
-                    if count_b + add_b > capacity(b) {
-                        continue;
-                    }
-                    let radius = self.sector(a).radius_x + self.sector(b).radius_x;
-                    let id = format!("{}/{}Sites", self.link_id(a, b), kind.name());
-                    let candidate = Bridge {
-                        a,
-                        b,
-                        kind,
-                        add_a,
-                        add_b,
-                        radius,
-                        id,
-                    };
-                    if best
-                        .as_ref()
-                        .is_none_or(|best| candidate.order(best).is_lt())
-                    {
-                        best = Some(candidate);
-                    }
-                }
-            }
-        }
-        best
-    }
-
-    fn add_site(&mut self, index: usize, kind: LinkKind) {
-        let sector = &mut self.map.sectors[index];
-        let site = connection_site(sector, kind.sites(sector).len(), kind, self.spec);
-        kind.sites_mut(sector).push(site);
-    }
-}
-
-struct Bridge {
-    a: usize,
-    b: usize,
-    kind: LinkKind,
-    add_a: usize,
-    add_b: usize,
-    radius: f64,
-    id: String,
-}
-
-impl Bridge {
-    fn order(&self, other: &Self) -> Ordering {
-        (self.add_a + self.add_b)
-            .cmp(&(other.add_a + other.add_b))
-            .then_with(|| {
-                other
-                    .radius
-                    .partial_cmp(&self.radius)
-                    .unwrap_or(Ordering::Equal)
-            })
-            .then_with(|| self.id.cmp(&other.id))
-    }
 }
 
 pub fn generate_sector_map(
@@ -426,10 +284,21 @@ pub fn generate_sector_map(
     catalog: &Catalog,
 ) -> Result<SectorMap, SectorMapError> {
     let spec = &catalog.sector_generation;
+    let mut display_names: Vec<_> = catalog.sector_names.iter().collect();
+    let name_count = catalog.sector_name_shuffle_count.min(display_names.len());
+    let mut random = SeededRandom::new(f64::from(named_seed(world_seed, "galactic-sector-label")));
+    // Sattolo's shuffle moves every name, including the starting sector's.
+    for index in (1..name_count).rev() {
+        let swap = (random.next_float() * index as f64) as usize;
+        display_names.swap(index, swap);
+    }
     let sectors: Vec<_> = catalog
         .sector_names
         .iter()
-        .map(|name| generate_sector(world_seed, name, spec))
+        .zip(display_names)
+        .map(|(name, display_name)| {
+            sector_geometry(world_seed, name.to_lowercase(), display_name, spec)
+        })
         .collect();
     let mut ids = HashSet::with_capacity(sectors.len());
     for sector in &sectors {
@@ -437,83 +306,121 @@ pub fn generate_sector_map(
             return Err(SectorMapError::DuplicateSector(sector.id.clone()));
         }
     }
-    let anchor = sectors
-        .iter()
-        .position(|sector| sector.id == spec.graph_anchor)
-        .ok_or(SectorMapError::MissingGraphAnchor)?;
-    let ordered: Vec<_> = std::iter::once(anchor)
-        .chain((0..sectors.len()).filter(|&index| index != anchor))
-        .collect();
-    let mut builder = MapBuilder {
-        seed: world_seed,
-        spec,
-        degrees: vec![[0; 2]; sectors.len()],
-        pairs: Default::default(),
-        connected: vec![anchor],
-        map: SectorMap {
-            sectors,
-            ..SectorMap::default()
-        },
+    let mut map = SectorMap {
+        cells: Vec::with_capacity(sectors.len()),
+        sectors,
+        ..Default::default()
     };
-    let mut start = 1;
-    while start < ordered.len() {
-        let end = spec
-            .graph_stages
-            .iter()
+    let anchor = map
+        .sector_index(&spec.graph_anchor)
+        .ok_or(SectorMapError::MissingGraphAnchor)?;
+    let ordered =
+        std::iter::once(anchor).chain((0..map.sectors.len()).filter(|&index| index != anchor));
+    let mut frontier = HashMap::from([(Cell(0, 0), [None; DIRECTIONS.len()])]);
+    let mut placed: HashMap<Cell, usize> = HashMap::new();
+    let mut gate_parents = vec![None; map.sectors.len()];
+    let mut linked_dead_ends = HashSet::new();
+
+    for index in ordered {
+        let cell = frontier
+            .keys()
             .copied()
-            .find(|&limit| limit > start)
-            .map_or(start + 1, |limit| ordered.len().min(limit));
-        let mut pending = ordered[start..end].to_vec();
-        let expandable = &ordered[if start == 1 { 0 } else { start }..end];
-        while !pending.is_empty() {
-            let free = builder.free_sites();
-            let connection = pending
-                .iter()
-                .copied()
-                .enumerate()
-                .find_map(|(index, entry)| {
-                    let sector = builder.sector(entry);
-                    if free > 1
-                        || sector.gate_sites.len() + sector.wormhole_sites.len() > 1
-                        || pending.len() == 1
-                    {
-                        builder
-                            .find_connection(entry)
-                            .map(|(other, kind)| (index, other, kind))
-                    } else {
-                        None
-                    }
-                });
-            if let Some((index, other, kind)) = connection {
-                let entry = pending.remove(index);
-                builder.connect(other, entry, kind);
-                builder.connected.push(entry);
-            } else {
-                let bridge = builder
-                    .bridge(&pending, expandable)
-                    .ok_or(SectorMapError::InsufficientConnectionCapacity)?;
-                if bridge.add_a > 0 {
-                    builder.add_site(bridge.a, bridge.kind);
+            .min_by(|a, b| {
+                a.priority(world_seed)
+                    .total_cmp(&b.priority(world_seed))
+                    .then_with(|| a.key().cmp(&b.key()))
+            })
+            .expect("the connected lattice always has another adjacent cell");
+        let incoming = frontier.remove(&cell).expect("selected frontier cell");
+        for (direction, next) in cell.linked_neighbors(world_seed, spec.map_shortcut_chance) {
+            let reserved = incoming[direction];
+            // A wormhole can open a cell only after all its neighbors are
+            // discovered, so it cannot open a separate jump-gate network.
+            let kind = match reserved {
+                Some((_, _, kind)) => kind,
+                None if frontier.contains_key(&next) => LinkKind::Wormhole,
+                None if direction % 3 == world_seed as usize % 3
+                    && next
+                        .linked_neighbors(world_seed, spec.map_shortcut_chance)
+                        .all(|(_, neighbor)| {
+                            neighbor == cell
+                                || frontier.contains_key(&neighbor)
+                                || placed.contains_key(&neighbor)
+                        }) =>
+                {
+                    LinkKind::Wormhole
                 }
-                if bridge.add_b > 0 {
-                    builder.add_site(bridge.b, bridge.kind);
+                None => LinkKind::Gate,
+            };
+            // A reserved site keeps its index when a later sector attaches.
+            let site_index = reserve_site(&mut map.sectors[index], kind, spec);
+            let Some((other, other_site, _)) = reserved else {
+                // The neighbor's opposite direction leads back to this site.
+                frontier.entry(next).or_default()[(direction + 3) % DIRECTIONS.len()] =
+                    Some((index, site_index, kind));
+                continue;
+            };
+            let link = sector_link(
+                world_seed,
+                (&map.sectors[other], other_site),
+                (&map.sectors[index], site_index),
+            );
+            match kind {
+                LinkKind::Gate => {
+                    gate_parents[index] = Some(other);
+                    map.links.push(link);
                 }
-                builder.connect(bridge.a, bridge.b, bridge.kind);
-                builder.connected.push(bridge.b);
-                pending.retain(|&index| index != bridge.b);
+                LinkKind::Wormhole => map.wormhole_links.push(link),
             }
         }
-        builder.fill_sites(LinkKind::Gate, spec.spare_gate_sites);
-        builder.fill_sites(LinkKind::Wormhole, spec.spare_wormhole_sites);
-        start = end;
+
+        // Shortcuts span unused lattice edges, with one per gate dead end.
+        for (direction, next) in cell.neighbors().enumerate() {
+            let Some(&other) = placed.get(&next) else {
+                continue;
+            };
+            if incoming[direction].is_some()
+                || map.sectors[index].gate_sites.is_empty()
+                || map.sectors[other].gate_sites.is_empty()
+            {
+                continue;
+            }
+
+            let dead_ends = [index, other]
+                .into_iter()
+                .filter(|&end| map.sectors[end].gate_sites.len() == 1);
+            let minimum_detour = if dead_ends.clone().next().is_some() {
+                3
+            } else {
+                6
+            };
+            if dead_ends.clone().any(|end| linked_dead_ends.contains(&end))
+                || has_short_gate_route(&gate_parents, index, other, minimum_detour)
+            {
+                continue;
+            }
+            linked_dead_ends.extend(dead_ends);
+
+            let from = reserve_site(&mut map.sectors[other], LinkKind::Wormhole, spec);
+            let to = reserve_site(&mut map.sectors[index], LinkKind::Wormhole, spec);
+            map.wormhole_links.push(sector_link(
+                world_seed,
+                (&map.sectors[other], from),
+                (&map.sectors[index], to),
+            ));
+        }
+        placed.insert(cell, index);
+        map.cells
+            .push((map.sectors[index].id.clone(), [cell.0, cell.1]));
     }
-    builder.map.enabled = builder
-        .connected
+
+    map.enabled = map
+        .cells
         .iter()
         .take(spec.enabled_count.max(1))
-        .map(|&index| builder.sector(index).id.clone())
+        .map(|(id, _)| id.clone())
         .collect();
-    Ok(builder.map)
+    Ok(map)
 }
 
 pub fn sector_density(
@@ -523,9 +430,9 @@ pub fn sector_density(
     spec: &SectorGeneration,
 ) -> f64 {
     let falloff = spec.density[kind];
-    let (sin, cos) = sin_cos(sector.rotation);
-    let x = (position.x * cos + position.y * sin) / (sector.radius_x * falloff.scale);
-    let y = (-position.x * sin + position.y * cos) / (sector.radius_y * falloff.scale);
+    let local = RotValue::new(sector.rotation).unrotate(position);
+    let x = local.x / (sector.radius_x * falloff.scale);
+    let y = local.y / (sector.radius_y * falloff.scale);
     let distance = x * x + y * y;
     let edge = if falloff.cutoff == 0.0 {
         0.0
@@ -534,4 +441,71 @@ pub fn sector_density(
     };
     let density = ((-distance).exp2() - edge) / (1.0 - edge);
     round_ties_up((falloff.floor + (falloff.peak - falloff.floor) * density.max(0.0)) * 1e9) / 1e9
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enabling_and_appending_sectors_preserve_the_existing_map() {
+        let mut catalog = Catalog::load().unwrap();
+        let enabled_count = 20;
+        catalog.sector_generation.enabled_count = enabled_count;
+        let existing = generate_sector_map(25, &catalog).unwrap();
+
+        catalog.sector_generation.enabled_count = catalog.sector_names.len();
+        let mut all_enabled = generate_sector_map(25, &catalog).unwrap();
+        assert_eq!(all_enabled.enabled.len(), existing.sectors.len());
+        all_enabled.enabled.truncate(existing.enabled.len());
+        assert_eq!(all_enabled, existing);
+
+        catalog.sector_generation.enabled_count = enabled_count;
+        catalog.sector_names.push("Future".into());
+        let expanded = generate_sector_map(25, &catalog).unwrap();
+        assert!(expanded.cells.starts_with(&existing.cells));
+        assert!(expanded.links.starts_with(&existing.links));
+        assert!(
+            expanded
+                .wormhole_links
+                .starts_with(&existing.wormhole_links)
+        );
+        assert_eq!(expanded.enabled, existing.enabled);
+
+        for (mut sector, previous) in expanded.sectors.into_iter().zip(existing.sectors) {
+            assert!(sector.gate_sites.starts_with(&previous.gate_sites));
+            assert!(sector.wormhole_sites.starts_with(&previous.wormhole_sites));
+            sector.gate_sites.truncate(previous.gate_sites.len());
+            sector
+                .wormhole_sites
+                .truncate(previous.wormhole_sites.len());
+            assert_eq!(sector, previous);
+        }
+    }
+
+    #[test]
+    fn reordering_sectors_preserves_their_geometry_and_common_sites() {
+        let mut catalog = Catalog::load().unwrap();
+        let existing = generate_sector_map(25, &catalog).unwrap();
+        catalog.sector_names.reverse();
+        let reordered = generate_sector_map(25, &catalog).unwrap();
+
+        for sector in &existing.sectors {
+            let other = reordered.sector(&sector.id).unwrap();
+            assert_eq!(sector.seed, other.seed);
+            assert_eq!(sector.radius_x, other.radius_x);
+            assert_eq!(sector.radius_y, other.radius_y);
+            assert_eq!(sector.rotation, other.rotation);
+            for site in sector.gate_sites.iter().chain(&sector.wormhole_sites) {
+                if let Some(matching) = other
+                    .gate_sites
+                    .iter()
+                    .chain(&other.wormhole_sites)
+                    .find(|item| item.id == site.id)
+                {
+                    assert_eq!(matching, site);
+                }
+            }
+        }
+    }
 }

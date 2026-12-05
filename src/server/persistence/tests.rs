@@ -59,6 +59,7 @@ fn player() -> SavedPlayer<String> {
         credits: 11.6,
         unlocked_paints: DEFAULT_PAINTS,
         visited: vec![1, 1, 2],
+        traversed_wormholes: BTreeSet::new(),
         ship: "mustang".to_owned(),
         sector_id: "sector".to_owned(),
     }
@@ -167,7 +168,9 @@ fn upgrades_legacy_players_after_duplicate_names_are_resolved() {
             reader.matching_profile("ACEω", |_| true).unwrap(),
             Some(("a".to_owned(), PlayerRole::Owner))
         );
-        assert_eq!(reader.player::<String>("b").unwrap().unwrap().credits, 7.0);
+        let player = reader.player::<String>("b").unwrap().unwrap();
+        assert_eq!(player.credits, 7.0);
+        assert!(player.traversed_wormholes.is_empty());
         assert!(reader.name_taken("bob").unwrap());
         assert!(
             store

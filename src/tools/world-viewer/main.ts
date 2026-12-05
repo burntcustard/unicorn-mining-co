@@ -1,23 +1,24 @@
 import './style.css';
 import * as Vec from '../../client/utilities/vector';
-import {
-  generateSectorMap,
-  type Sector,
-} from '../../client/simulation/sector-generation';
+import { type Sector } from '../../client/simulation/sector-generation';
 import { sectorGeneration, startingSectorId } from '../../specs/sectors';
 import { type Scene } from './scene';
+import { projectSectorMap } from './sector-map';
 
 type Camera = { position: Vec.Value; span: number };
 
-type Layer =
-  | 'fields'
-  | 'asteroids'
-  | 'stations'
-  | 'wrecks'
-  | 'gates'
-  | 'wormholes'
-  | 'density'
-  | 'grid';
+const defaultLayers = {
+  fields: true,
+  asteroids: true,
+  stations: true,
+  wrecks: true,
+  gates: true,
+  wormholes: true,
+  density: true,
+  grid: true,
+};
+
+type Layer = keyof typeof defaultLayers;
 
 type ViewerState = {
   worldSeed: number;
@@ -49,20 +50,10 @@ const state: ViewerState = {
   view: 'sector',
   disabled: false,
   ...saved,
-  layers: {
-    fields: true,
-    asteroids: true,
-    stations: true,
-    wrecks: true,
-    gates: true,
-    wormholes: true,
-    density: true,
-    grid: true,
-    ...saved.layers,
-  },
+  layers: { ...defaultLayers, ...saved.layers },
   cameras: {
     sector: { position: Vec.create(), span: 0 },
-    world: { position: Vec.create(), span: 2400 },
+    world: { position: Vec.create(), span: 0 },
     ...saved.cameras,
   },
 };
@@ -80,7 +71,25 @@ const scale = document.querySelector('#scale')!;
 const coordinates = document.querySelector<HTMLOutputElement>('#coordinates')!;
 const events = new AbortController();
 const listen = { signal: events.signal };
-let map = generateSectorMap({ worldSeed: state.worldSeed });
+
+const loadMap = async (worldSeed: number) => {
+  status.textContent = 'Loading sector map…';
+  const response = await fetch(`/api/sector-map?seed=${worldSeed}`, listen);
+
+  if (!response.ok) throw new Error(await response.text());
+  return projectSectorMap({ worldSeed, map: await response.json() });
+};
+
+const showMapError = (error: unknown) => {
+  status.textContent = `Sector map unavailable. ${error instanceof Error ? error.message : String(error)}`;
+};
+
+let map = await loadMap(state.worldSeed).catch((error: unknown) => {
+  showMapError(error);
+  throw error;
+});
+
+let mapRequest = 0;
 let scene: Scene | undefined;
 let worker: Worker | undefined;
 let busy = false;
@@ -112,10 +121,10 @@ const location = (position: Vec.Value) =>
   );
 const visibleSectors = () =>
   map.sectors.filter(({ id }) => state.disabled || map.enabled.includes(id));
-const hoveredSector = () =>
+const hoveredSector = (sectors = visibleSectors()) =>
   pointer &&
-  visibleSectors().find(
-    (entry) => Vec.distance(screen(entry.mapPosition), pointer) < 12,
+  sectors.find(
+    ({ mapPosition }) => Vec.distance(screen(mapPosition), pointer) < 12,
   );
 
 const circle = (
@@ -215,15 +224,25 @@ const drawGrid = () => {
 };
 
 const drawWorld = () => {
-  const visible = new Map(visibleSectors().map((entry) => [entry.id, entry]));
+  const visible = visibleSectors();
+  const byId = new Map(visible.map((entry) => [entry.id, entry]));
+  const hovered = hoveredSector(visible);
+  const priority = (entry: Sector) =>
+    entry === hovered || entry.id === state.sectorId
+      ? 0
+      : map.enabled.includes(entry.id)
+        ? 1
+        : 2;
 
   for (const connection of connections) {
     if (!state.layers[connection.layer]) continue;
     ctx.setLineDash(connection.layer === 'wormholes' ? [4, 6] : []);
 
-    for (const link of map[connection.links]) {
-      const a = visible.get(link.sectors[0]);
-      const b = visible.get(link.sectors[1]);
+    for (const {
+      sectors: [from, to],
+    } of map[connection.links]) {
+      const a = byId.get(from);
+      const b = byId.get(to);
 
       if (!a || !b) continue;
       ctx.globalAlpha =
@@ -234,23 +253,10 @@ const drawWorld = () => {
 
   ctx.setLineDash([]);
 
-  const hovered = hoveredSector();
-
   const labels: { left: number; right: number; top: number; bottom: number }[] =
     [];
 
-  const ordered = [...visible.values()].sort((a, b) => {
-    const priority = (entry: Sector) =>
-      entry === hovered || entry.id === state.sectorId
-        ? 0
-        : map.enabled.includes(entry.id)
-          ? 1
-          : 2;
-
-    return priority(a) - priority(b);
-  });
-
-  for (const entry of ordered) {
+  for (const entry of visible.sort((a, b) => priority(a) - priority(b))) {
     ctx.globalAlpha = map.enabled.includes(entry.id) ? 1 : 0.45;
     circle(
       entry.mapPosition,
@@ -540,17 +546,25 @@ const requestScene = () => {
 const fit = () => {
   const current = camera();
 
+  if (state.view === 'world') {
+    const xs = map.sectors.map(({ mapPosition }) => mapPosition.x);
+    const ys = map.sectors.map(({ mapPosition }) => mapPosition.y);
+    const left = Math.min(...xs);
+    const right = Math.max(...xs);
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+
+    Vec.setXY(current.position, (left + right) / 2, (top + bottom) / 2);
+    current.span =
+      1.2 * Math.max(right - left, ((bottom - top) * width) / height, 100);
+    return;
+  }
+
   Vec.set(current.position, Vec.create());
-  current.span =
-    state.view === 'world'
-      ? Math.max(
-          sectorGeneration.mapRadiusX * 2.4,
-          (sectorGeneration.mapRadiusY * 2.4 * width) / height,
-        )
-      : Math.max(
-          sector().radiusX * 2.8,
-          (sector().radiusY * 2.8 * width) / height,
-        );
+  current.span = Math.max(
+    sector().radiusX * 2.8,
+    (sector().radiusY * 2.8 * width) / height,
+  );
 };
 
 const changed = () => {
@@ -576,9 +590,9 @@ const updateControls = () => {
   parameters.textContent = `Seed ${entry.seed} · radii ${format(entry.radiusX)} × ${format(entry.radiusY)} · ${Math.round((entry.rotation * 180) / Math.PI)}° · ${((entry.radiusX * 2) / sectorGeneration.cruiseSpeed / 60).toFixed(1)} min across · ${map.links.filter((link) => link.sectors.includes(entry.id)).length} Jump Gates · ${map.wormholeLinks.filter((link) => link.sectors.includes(entry.id)).length} wormholes (including future connections)`;
 };
 
-const selectSector = (id: string) => {
+const selectSector = (id: string, view: ViewerState['view'] = 'sector') => {
   state.sectorId = id;
-  state.view = 'sector';
+  state.view = view;
   scene = undefined;
   updateControls();
   fit();
@@ -587,18 +601,27 @@ const selectSector = (id: string) => {
 
 seedInput.addEventListener(
   'change',
-  () => {
+  async () => {
     if (!seedInput.checkValidity()) {
       seedInput.reportValidity();
       return;
     }
 
-    state.worldSeed = seedInput.valueAsNumber;
-    map = generateSectorMap({ worldSeed: state.worldSeed });
-    scene = undefined;
-    updateControls();
-    fit();
-    changed();
+    const worldSeed = seedInput.valueAsNumber;
+    const request = ++mapRequest;
+
+    try {
+      const next = await loadMap(worldSeed);
+
+      if (request !== mapRequest || events.signal.aborted) return;
+      state.worldSeed = worldSeed;
+      map = next;
+      selectSector(state.sectorId, state.view);
+    } catch (error) {
+      if (request !== mapRequest || events.signal.aborted) return;
+      seedInput.value = String(state.worldSeed);
+      showMapError(error);
+    }
   },
   listen,
 );

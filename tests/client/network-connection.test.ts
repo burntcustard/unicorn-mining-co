@@ -7,6 +7,7 @@ import {
   encodeServerControl,
 } from '../../src/client/protocol/binary-control';
 import { snapshotDeltaQuery } from '../../src/client/protocol/binary-snapshot';
+import type { ServerMessage } from '../../src/client/protocol/network';
 import { maxPredictionTicks } from '../../src/specs/prediction';
 import { testBuildPlugin } from '../support/build-plugin.ts';
 
@@ -178,17 +179,17 @@ const notificationModule = resolve('src/client/ui/dom/notifications.ts');
 const bannedMessage =
   'Sorry, you have been banned. Contact john@burnt.io if you think this was a mistake';
 
-const welcome = {
-  data: encodeServerControl({
-    type: 'welcome',
-    playerNumber: 1,
-    shipId: 7,
-    playerId: '01234567-89ab-cdef-0123-456789abcdef',
-    serverTick: 0,
-    worldSeed: 25,
-    spawn: { x: 0, y: 0 },
-  }),
+const welcomeMessage = {
+  type: 'welcome' as const,
+  playerNumber: 1,
+  shipId: 7,
+  playerId: '01234567-89ab-cdef-0123-456789abcdef',
+  serverTick: 0,
+  worldSeed: 25,
+  spawn: { x: 0, y: 0 },
 };
+
+const welcome = { data: encodeServerControl(welcomeMessage) };
 
 const loadSnapshot = (tick: number) => ({
   data: Uint8Array.from([0x55, 0x4d, 1, 1, tick, 8, 0]),
@@ -214,6 +215,8 @@ const bundle = await rolldown({
              export default (url = 'test', deferred = false) => new NetworkClient({url, deferred});
              export const startPlaying = client => client.enterWorld();
              export const returnToMenu = client => client.leaveWorld();
+             export const traversedWormholes = client => [...client.traversedWormholeIds];
+             export const currentMapSector = client => client.galacticMap?.currentSector;
              export const inspectSnapshot = client => [
                [...client.entityRecords.keys()],
                [...client.pendingEntities.keys()],
@@ -367,6 +370,75 @@ assert.notEqual(retrySocket, preparedSocket);
 retrySocket.onmessage!(welcome);
 advanceTimers(400);
 assert.equal(status.hidden, true);
+
+const mapClient = connect();
+const mapSocket = sockets.at(-1)!;
+const wormholeId = 2 ** 40 + 2 ** 32;
+
+mapSocket.onmessage!({
+  data: encodeServerControl({
+    ...welcomeMessage,
+    unlockedPaints: 0,
+    credits: 0,
+    displayName: '',
+    sectorName: 'Test Sector',
+    traversedWormholeIds: [wormholeId],
+  }),
+});
+
+assert.deepEqual(built.traversedWormholes(mapClient), [wormholeId]);
+
+mapSocket.onmessage!({
+  data: encodeServerControl({ type: 'respawn', shipId: 8 }),
+});
+
+assert.deepEqual(
+  built.traversedWormholes(mapClient),
+  [wormholeId],
+  'changing ships preserves the player’s traversed wormhole IDs',
+);
+
+const chart: Extract<ServerMessage, { type: 'galacticMap' }> = {
+  type: 'galacticMap',
+  sectors: [
+    { id: 'first', name: 'First', cell: [0, 0] },
+    { id: 'second', name: 'Second', cell: [1, 0] },
+  ],
+  links: [[0, 1]],
+  wormholeLinks: [],
+  enabledCount: 2,
+  currentSector: 0,
+};
+
+mapSocket.onmessage!({ data: encodeServerControl(chart) });
+assert.equal(built.currentMapSector(mapClient), 0);
+mapSocket.onmessage!(welcome);
+assert.equal(
+  built.currentMapSector(mapClient),
+  0,
+  'transit keeps the chart until its update',
+);
+assert.deepEqual(
+  built.traversedWormholes(mapClient),
+  [],
+  'a sector welcome replaces the previous sector’s traversed wormhole IDs',
+);
+
+mapSocket.onmessage!({
+  data: encodeServerControl({ ...chart, currentSector: 1 }),
+});
+
+assert.equal(built.currentMapSector(mapClient), 1);
+
+mapSocket.onmessage!({
+  data: encodeServerControl({ ...welcomeMessage, worldSeed: 26 }),
+});
+
+assert.equal(
+  built.currentMapSector(mapClient),
+  undefined,
+  'a different world clears the chart',
+);
 
 const socketUrl = 'ws://localhost/game-socket';
 

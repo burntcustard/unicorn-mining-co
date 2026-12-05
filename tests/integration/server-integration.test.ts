@@ -8,6 +8,11 @@ import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { rolldown } from 'rolldown';
 import { buildPrePlugin } from '../../plugins/build-plugins.ts';
+import {
+  sectorGeneration,
+  sectorNames,
+  startingSectorId,
+} from '../../src/specs/sectors';
 import { testBuildPlugin } from '../support/build-plugin';
 
 const entry = resolve('src/__wire_integration.ts');
@@ -27,10 +32,13 @@ const bundle = await rolldown({
 
         export const deltaQuery = snapshotDeltaQuery;
         export const hello = () => encodeClientMessage({ type: 'hello', playerId: null });
+        export const prepare = () => encodeClientMessage({ type: 'prepare', playerId: null });
+        export const play = () => encodeClientMessage({ type: 'play' });
         export const sendHatchInput = tick => encodeClientMessage({
           type: 'input', tick, sequence: 1, input: { ...emptyPlayerInput(), cargoHatch: true },
         });
         export const map = () => encodeClientMessage({ type: 'sectorMap', position: { x: 0, y: 0 } });
+        export const galacticMapRequest = () => encodeClientMessage({ type: 'galacticMap' });
         export const ack = sequence => encodeClientMessage({ type: 'snapshotAck', sequence });
 
         export const welcome = packet => {
@@ -41,6 +49,13 @@ const bundle = await rolldown({
           const message = decodeServerControl(packet);
           if (message.type === 'sectorMap') {
             return message.mapMarkers.filter(marker => marker.kind === 'ship').map(marker => marker.id);
+          }
+        };
+        export const galacticMapSummary = packet => {
+          const message = decodeServerControl(packet);
+          if (message.type === 'galacticMap') {
+            return [message.sectors.length, message.links.length, message.wormholeLinks.length,
+              message.enabledCount, message.sectors[message.currentSector].id];
           }
         };
         export const soundSources = packet => {
@@ -71,11 +86,17 @@ type Bytes = Uint8Array;
 const codec: {
   deltaQuery: string;
   hello(): Bytes;
+  prepare(): Bytes;
+  play(): Bytes;
   sendHatchInput(tick: number): Bytes;
   map(): Bytes;
+  galacticMapRequest(): Bytes;
   ack(sequence: number): Bytes;
   welcome(packet: Bytes): [number, number, string, number] | undefined;
   mapShips(packet: Bytes): number[] | undefined;
+  galacticMapSummary(
+    packet: Bytes,
+  ): [number, number, number, number, string] | undefined;
   soundSources(packet: Bytes): [number, number][] | undefined;
   snapshot(
     packet: Bytes,
@@ -185,7 +206,7 @@ try {
   assert.match(asset.headers.get('cache-control')!, /immutable/);
   assert.equal((await fetch(`${address}/missing`)).status, 404);
 
-  async function join(query = '') {
+  async function join({ query = '', deferred = false } = {}) {
     const url = new URL('/game-socket' + query, address);
 
     url.protocol = 'ws:';
@@ -203,13 +224,26 @@ try {
     };
 
     let pilot: ReturnType<typeof codec.welcome>;
+    let playPending = deferred;
 
     const ready = receive(
       peer,
       'the welcome and initial load',
       (packet, snapshot) => {
         if (!snapshot) {
+          assert.equal(
+            codec.galacticMapSummary(packet),
+            undefined,
+            'the Sector Map request is ignored before play',
+          );
           pilot ??= codec.welcome(packet);
+
+          if (playPending && pilot) {
+            playPending = false;
+            socket.send(codec.galacticMapRequest());
+            socket.send(codec.play());
+          }
+
           return;
         }
 
@@ -225,12 +259,13 @@ try {
       },
     );
 
-    socket.send(codec.hello());
+    socket.send(codec.galacticMapRequest());
+    socket.send(deferred ? codec.prepare() : codec.hello());
     return ready;
   }
 
-  const actor = await join(`?${codec.deltaQuery}`);
-  const observer = await join();
+  const actor = await join({ query: `?${codec.deltaQuery}` });
+  const observer = await join({ deferred: true });
   const [playerNumber, shipId, playerId, credits] = actor.pilot;
   const mapped = receive(actor, 'the sector map', (packet) =>
     packet[1] === 0x43 ? codec.mapShips(packet) : undefined,
@@ -241,6 +276,19 @@ try {
 
   assert(shipIds.includes(shipId), 'map includes the requesting player');
   assert(shipIds.includes(observer.pilot[1]), 'map includes another player');
+
+  const galaxy = receive(actor, 'the galaxy map', (packet) =>
+    packet[1] === 0x43 ? codec.galacticMapSummary(packet) : undefined,
+  );
+
+  actor.socket.send(codec.galacticMapRequest());
+  const [sectors, jumpGates, wormholes, enabled, currentSector] = await galaxy;
+
+  assert.equal(sectors, sectorNames.length);
+  assert(jumpGates > 0);
+  assert.equal(wormholes, 0, 'a new pilot has no known wormhole routes');
+  assert.equal(enabled, sectorGeneration.enabledCount);
+  assert.equal(currentSector, startingSectorId);
 
   const heard = receive(observer, 'the cargo hatch sound', (packet) =>
     packet[1] === 0x43 &&

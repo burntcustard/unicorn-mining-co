@@ -129,8 +129,17 @@ export type MapMarker = {
   senderRole?: string;
 };
 
+export type GalacticMap = {
+  sectors: { id: string; name: string; cell: [number, number] }[];
+  links: [number, number][];
+  wormholeLinks: [number, number][];
+  currentSector: number;
+  enabledCount: number;
+};
+
 export type ClientMessage =
   | { type: 'sectorMap'; position: Vec.Value }
+  | { type: 'galacticMap' }
   | ({ type: 'hangar' } & HangarAction)
   | { type: 'gateAccess'; gateId: number }
   | { type: 'chat'; channel: number; text: string }
@@ -147,6 +156,7 @@ export type ClientMessage =
 export type ServerMessage =
   | { type: 'leave' }
   | { type: 'sectorMap'; mapMarkers: MapMarker[] }
+  | ({ type: 'galacticMap' } & GalacticMap)
   | {
       type: 'hangar';
       shipId: number;
@@ -182,6 +192,7 @@ export type ServerMessage =
       sectorName?: string;
       unlockedPaints?: number;
       credits?: number;
+      traversedWormholeIds?: number[];
     }
   | {
       snapshotSequence?: number;

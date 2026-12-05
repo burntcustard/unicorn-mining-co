@@ -22,6 +22,7 @@ import { type SimulationEvent } from '../protocol/events';
 import { type WorldSound } from '../protocol/sounds';
 import {
   type ClientMessage,
+  type GalacticMap,
   type ReplicatedEntity,
   type ServerMessage,
   type StationStockEntry,
@@ -416,7 +417,9 @@ const makeEntity = ({
 export class NetworkClient {
   displayName = '';
   mapMarkers: import('../protocol/network').MapMarker[] = [];
+  galacticMap?: GalacticMap;
   mapReady = false;
+  traversedWormholeIds: ReadonlySet<number> = new Set();
   asteroidPositions: Vec.Value[] = [];
   readonly authenticated: Promise<void>;
   private resolveAuthenticated!: () => void;
@@ -637,6 +640,7 @@ export class NetworkClient {
       }
 
       if (this.welcomed) {
+        if (!this.connected && this.playing) this.send({ type: 'galacticMap' });
         this.connected = true;
         this.retryDelay = 500;
         this.showConnectionStatus();
@@ -869,6 +873,7 @@ export class NetworkClient {
   leaveWorld() {
     this.playing = false;
     this.connected = false;
+    this.galacticMap = undefined;
     this.remoteMotion.clearMovement();
     this.worldReady = new Promise((resolve) => (this.resolveReady = resolve));
     this.dockSequence = this.acknowledgedDockSequence = 0;
@@ -1003,6 +1008,11 @@ export class NetworkClient {
       return;
     }
 
+    if (message.type === 'galacticMap') {
+      if (this.playing) this.galacticMap = message;
+      return;
+    }
+
     if (message.type === 'sounds') {
       if (this.connected) this.sounds.push(...message.sounds);
       return;
@@ -1042,10 +1052,22 @@ export class NetworkClient {
     }
 
     if (message.type === 'welcome') {
+      const firstWelcome = !this.welcomed;
+
+      // Keep the painted chart through a sector transit on this connection.
+      if (
+        firstWelcome ||
+        this.worldSeed !== message.worldSeed ||
+        this.playerNumber !== message.playerNumber
+      ) {
+        this.galacticMap = undefined;
+      }
+
       this.changingDockedShip = false;
       this.snapshotReceivedAt = 0;
       this.mapMarkers = [];
       this.mapReady = false;
+      this.traversedWormholeIds = new Set(message.traversedWormholeIds);
       this.asteroidPositions = [];
       this.chatMessages = this.chatMessages.filter(
         ({ channel }) => channel === 1,
@@ -1058,8 +1080,6 @@ export class NetworkClient {
       this.authoritativeCredits = this.player.credits;
       // Sector travel sends another welcome over the existing connection.
       // Keep its sequence so even requests still in flight cannot collide.
-
-      const firstWelcome = !this.welcomed;
 
       if (firstWelcome) this.dockSequence = this.acknowledgedDockSequence = 0;
       this.dockIds.clear();

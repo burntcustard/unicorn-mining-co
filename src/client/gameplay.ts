@@ -30,7 +30,7 @@ import {
   cargoRelease,
   setMenuInput,
 } from './input/input';
-import { defaultKeybindings } from './input/keybindings';
+import { defaultKeybindings, matchesBinding } from './input/keybindings';
 import { network } from './network/network';
 import { camera, centerCamera, followTarget, holeZoom } from './camera';
 import { itemTypes } from '../specs/items';
@@ -426,11 +426,99 @@ bindAction(defaultKeybindings.fpsCounter, (event) => {
   toggleFps();
 });
 
-bindAction(defaultKeybindings.sectorMap, (event) => {
+bindAction(defaultKeybindings.miniMap, (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   hud.toggleMap();
 });
+
+type SectorMapModule = (typeof import('./ui/dom/sector-map'))['default'];
+let sectorMapModule: SectorMapModule | undefined;
+let sectorMapLoading: Promise<SectorMapModule> | undefined;
+let sectorMap: ReturnType<SectorMapModule['createSectorMap']> | undefined;
+let openingSectorMap: symbol | undefined;
+
+const preloadSectorMap = () =>
+  (sectorMapLoading ||= import('./ui/dom/sector-map')
+    .then(({ default: module }) => (sectorMapModule = module))
+    .catch((error) => {
+      sectorMapLoading = undefined;
+      throw error;
+    }));
+
+const prepareSectorMap = (opening = false) => {
+  const map = network.galacticMap;
+
+  if (!sectorMap && (map || opening)) {
+    sectorMap = sectorMapModule?.createSectorMap();
+  }
+
+  sectorMap?.prepare({ map, worldSeed: network.worldSeed ?? 0 });
+
+  return sectorMap;
+};
+
+window.addEventListener(
+  'keydown',
+  async (event) => {
+    if (
+      !gameStarted ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !matchesBinding(defaultKeybindings.sectorMap, event.key.toLowerCase()) ||
+      (event.target instanceof Element &&
+        event.target.closest('input, textarea, select, [contenteditable]')) ||
+      document.querySelector('dialog[open]')
+    ) {
+      return;
+    }
+
+    const previous = ui.current;
+
+    if (
+      previous &&
+      previous !== sectorMap?.screen &&
+      !previous.element.matches('.dock-screen')
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (previous && previous === sectorMap?.screen) {
+      ui.back();
+      return;
+    }
+
+    if (!network.connected || openingSectorMap) return;
+
+    const opening = sectorMapModule ? undefined : Symbol();
+
+    try {
+      if (opening) {
+        openingSectorMap = opening;
+        await preloadSectorMap();
+
+        if (openingSectorMap !== opening) return;
+      }
+
+      if (!gameStarted || !network.connected || ui.current !== previous) return;
+
+      prepareSectorMap(true)?.open();
+    } catch {
+      if (gameStarted && (!opening || openingSectorMap === opening)) {
+        showNotification({ heading: 'Sector Map unavailable', type: 'alert' });
+      }
+    } finally {
+      if (openingSectorMap === opening) openingSectorMap = undefined;
+    }
+  },
+  { capture: true },
+);
 
 for (const [binding, direction] of [
   [defaultKeybindings.mapZoomIn, 1],
@@ -760,6 +848,7 @@ const gameLoop = GameLoop({
         sectorName: network.sectorName,
         worldSeed: network.worldSeed,
         mapReady: network.mapReady,
+        traversedWormholeIds: network.traversedWormholeIds,
         target: targeting.target,
         objects: game.sprites,
         stationMarkers: network.stationMarkers,
@@ -827,7 +916,11 @@ const gameLoop = GameLoop({
       network.recordInput({ input: playerInput });
     }
 
-    if (network.updateFrame({ input: playerInput, dt, now })) {
+    const updated = network.updateFrame({ input: playerInput, dt, now });
+
+    prepareSectorMap();
+
+    if (updated) {
       refreshReplication();
       syncPlayerShip();
       ui.current?.update();
@@ -895,6 +988,7 @@ const gameLoop = GameLoop({
 const assetsReady = Promise.all([
   document.fonts.load('16px Gemetric').catch(() => {}),
   preloadDockedUi(),
+  preloadSectorMap().catch(() => {}),
   preloadSound().catch(() => {}),
 ]);
 
@@ -919,6 +1013,7 @@ const start = async () => {
   game.uiVisible = true;
 
   gameStarted = true;
+  prepareSectorMap();
   gameLoop.start();
 };
 
@@ -926,6 +1021,10 @@ const leaveWorld = () => {
   network.leaveWorld();
   gameStarted = player.started = game.uiVisible = false;
   gameLoop.stop();
+
+  openingSectorMap = undefined;
+  sectorMap?.dispose();
+  sectorMap = undefined;
   hud.setShown(false);
   chat.update(undefined, false);
   syncDockedUi({ ship: player.ship, available: false });

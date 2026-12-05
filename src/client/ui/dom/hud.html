@@ -139,33 +139,29 @@
         class="ui-control"
         type="button"
         data-map-zoom-in
-        aria-label="Zoom map in"
+        aria-label="Zoom Mini Map in"
       >
-        <kbd class="flex-none">+</kbd>
+        <kbd>+</kbd>
       </button>
       <button
         class="ui-control"
         type="button"
         data-map-zoom-out
-        aria-label="Zoom map out"
+        aria-label="Zoom Mini Map out"
       >
-        <kbd class="flex-none">-</kbd>
+        <kbd>-</kbd>
       </button>
     </div>
     <button
-      class="ui-control flex items-center gap-3"
+      class="ui-control"
       type="button"
       data-map-toggle
-      aria-label="Toggle map"
+      aria-label="Toggle Mini Map"
       aria-expanded="false"
       aria-pressed="false"
     >
-      <kbd class="flex-none" data-map-key>Tab</kbd>
+      <kbd data-map-key>Tab</kbd>
     </button>
   </div>
-  <canvas
-    height="300"
-    role="img"
-    aria-label="Nearby objects, north up"
-  ></canvas>
+  <canvas height="300" role="img" aria-label="Mini Map, north up"></canvas>
 </div>

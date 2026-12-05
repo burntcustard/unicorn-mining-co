@@ -15,6 +15,7 @@ use unicorn_mining_server::http::asset_router;
 use unicorn_mining_server::movement_transport::MovementTransport;
 use unicorn_mining_server::persistence::{BackupAction, manage_backups, reset};
 use unicorn_mining_server::runtime::{Command, Config};
+use unicorn_mining_server::simulation::sector_generation::generate_sector_map;
 use unicorn_mining_server::specs::Catalog;
 
 mod maintenance;
@@ -26,11 +27,20 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 fn main() -> Result<()> {
     let command = Command::parse(std::env::args_os().skip(1))?;
-    if command == Command::Help {
-        println!(
-            "unicorn-mining-server [--reset-world | --reset-world-live | --resume-world-live | --cpu-profile-live SECONDS | --backups | --delete-backup PATH | --delete-all-backups]"
-        );
-        return Ok(());
+    match command {
+        Command::Help => {
+            println!(
+                "unicorn-mining-server [--reset-world | --reset-world-live | --resume-world-live | --cpu-profile-live SECONDS | --backups | --delete-backup PATH | --delete-all-backups | --export-sector-map SEED]"
+            );
+            return Ok(());
+        }
+        Command::ExportSectorMap(seed) => {
+            let catalog = Catalog::load()?;
+            let map = generate_sector_map(seed, &catalog)?;
+            serde_json::to_writer(io::stdout().lock(), &map)?;
+            return Ok(());
+        }
+        _ => {}
     }
     let config = Config::from_environment()?;
     config.prepare_volume()?;
@@ -74,7 +84,7 @@ fn main() -> Result<()> {
             };
             runtime.block_on(maintenance::request(&config.database, action))?;
         }
-        Command::Help => unreachable!(),
+        Command::ExportSectorMap(_) | Command::Help => unreachable!(),
     }
     Ok(())
 }

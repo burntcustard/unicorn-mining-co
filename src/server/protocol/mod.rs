@@ -9,8 +9,8 @@ mod sounds;
 mod wire;
 
 pub use binary_control::{
-    Control, DockAction, MapMarker, ServerControl, decode_client_control, encode_server_control,
-    valid_display_name,
+    Control, DockAction, GalacticMap, GalacticMapSector, MapMarker, ServerControl,
+    decode_client_control, encode_server_control, valid_display_name,
 };
 pub use binary_snapshot::{
     AsteroidSegment, AsteroidSplice, CargoEntry, EntityRecord, FieldData, FieldValue, ModuleDelta,
