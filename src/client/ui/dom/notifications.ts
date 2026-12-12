@@ -1,24 +1,7 @@
-import { colors } from '../../../specs/colors';
-import { type Shades } from '../../types';
-
-type NotificationOptions = {
-  heading: string | Text;
-  surtitle?: string;
-  description?: string;
-  creditChange?: number;
-  type: 'success' | 'warning' | 'alert' | 'info';
-  shades?: Shades;
-  centered?: boolean;
-  countdown?: boolean;
-  dismissible?: boolean;
-};
-
-const notificationStyles = new Map([
-  ['success', { shades: colors.green, symbol: '☑' }],
-  ['warning', { shades: colors.orange, symbol: '⚠' }],
-  ['alert', { shades: colors.red, symbol: '⊗' }],
-  ['info', { shades: colors.white, symbol: '🛈' }],
-] as const);
+import {
+  Notification,
+  type NotificationOptions,
+} from '../components/notification';
 
 const countdowns = new WeakMap<Element, Animation>();
 const expandedClass = 'toast-notifications-expanded';
@@ -31,11 +14,8 @@ let toastObserver: ResizeObserver;
 let hovered = false;
 let touchExpanded = false;
 
-const makeElement = <Tag extends keyof HTMLElementTagNameMap>(
-  tag: Tag,
-  className: string,
-  textContent = '',
-) => Object.assign(document.createElement(tag), { className, textContent });
+const container = (className: string) =>
+  Object.assign(document.createElement('div'), { className });
 
 const cancelCountdown = (panel: Element) => {
   countdowns.get(panel)?.cancel();
@@ -154,10 +134,10 @@ const retireToastNotification = (panel: HTMLElement) => {
 };
 
 export const mountNotifications = (root: HTMLElement) => {
-  toastNotifications = makeElement('div', 'toast-notifications');
+  toastNotifications = container('toast-notifications');
   toastObserver = new ResizeObserver(layoutToastNotifications);
-  exits = makeElement('div', 'hud-notification-exits');
-  centerNotifications = makeElement('div', 'center-notifications');
+  exits = container('hud-notification-exits');
+  centerNotifications = container('center-notifications');
   exits.inert = true;
   root.append(toastNotifications, exits, centerNotifications);
 
@@ -205,61 +185,11 @@ export const clearNotifications = () => {
   syncToastNotifications();
 };
 
-export const showNotification = ({
-  heading,
-  surtitle,
-  description,
-  creditChange,
-  type,
-  shades,
-  centered,
-  countdown = !centered,
-  dismissible = !centered,
-}: NotificationOptions) => {
+export const showNotification = (options: NotificationOptions) => {
   if (!toastNotifications) return () => {};
 
-  const { shades: defaultShades, symbol } = notificationStyles.get(type)!;
-  const [, middle, bright] = shades ?? defaultShades;
-  const panel = makeElement(
-    'div',
-    `notification ${type} ui-surface${centered ? ' ui-card' : ''}`,
-  );
-  const content = makeElement('div', 'hud-notification-content');
-  const title = document.createElement('h3');
-
-  panel.style.setProperty('--notification-middle-color', middle);
-  panel.style.setProperty('--notification-bright-color', bright);
-
-  if (surtitle) {
-    content.append(
-      makeElement('span', 'hud-notification-surtitle', surtitle),
-      ' ',
-    );
-  }
-
-  title.append(heading);
-  content.append(title);
-
-  if (creditChange !== undefined) {
-    const gained = creditChange > 0;
-    const amount = makeElement(
-      'span',
-      'hud-notification-credits',
-      `${gained ? '+' : ''}${(creditChange || 0).toLocaleString('en-US')}$`,
-    );
-
-    if (creditChange) {
-      amount.classList.add(gained ? 'text-green' : 'text-orange');
-    }
-
-    content.append(amount);
-  }
-
-  if (description) {
-    content.append(makeElement('p', '', description));
-  }
-
-  panel.append(content, makeElement('div', 'hud-notification-icon', symbol));
+  const { centered } = options;
+  const panel = Notification(options);
 
   const dismiss = () => {
     if (panel.parentElement === toastNotifications) {
@@ -272,20 +202,12 @@ export const showNotification = ({
     cancelCountdown(panel);
   };
 
-  if (dismissible) {
-    const button = makeElement('button', 'hud-notification-dismiss');
+  panel
+    .querySelector('.hud-notification-dismiss')
+    ?.addEventListener('click', dismiss);
+  const bar = panel.querySelector('.hud-notification-countdown');
 
-    button.setAttribute('type', 'button');
-    button.append(makeElement('span', '', '×'));
-    button.addEventListener('click', dismiss);
-    panel.append(button);
-  }
-
-  if (countdown) {
-    const bar = makeElement('div', 'hud-notification-countdown');
-
-    panel.append(bar);
-
+  if (bar) {
     const animation = bar.animate(
       { scale: ['1 1', '0 1'] },
       {
@@ -306,17 +228,13 @@ export const showNotification = ({
     if (previous) cancelCountdown(previous);
     centerNotifications.replaceChildren(panel);
   } else {
-    const expand = makeElement('button', 'hud-notification-expand', '⌃');
-
-    expand.setAttribute('type', 'button');
-    expand.tabIndex = -1;
+    const expand = panel.querySelector('.hud-notification-expand');
 
     expand.addEventListener('click', () => {
       touchExpanded = !touchExpanded;
       syncToastNotifications();
     });
 
-    panel.append(expand);
     panel.classList.add(preparingClass);
     toastNotifications.append(panel);
     toastObserver.observe(panel);

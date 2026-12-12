@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { writeFont } from './generate-font.ts';
+import './register-typescript.ts';
 
 await writeFont();
 const directory = await mkdtemp(resolve('.module-viewer-layout-'));
@@ -28,13 +29,14 @@ const viewerStyles = [
 ]
   .map(stylesheet)
   .join('');
-const gameMarkup = await readFile('src/client/ui/dom/docked.html', 'utf8');
+const { DockedScreen } =
+  await import('../src/client/ui/components/dock/docked-screen');
 const viewerMarkup = `<div class="viewer-controls"></div><main class="module-viewer-main ui-surface"><div class="module-viewer-grid"><article class="module-viewer-card"><div class="dock-detail ui-card ui-scroll"></div></article><article class="module-viewer-card"><div class="dock-detail ui-card ui-scroll"></div></article></div></main>`;
 
 try {
   await writeFile(
     `${directory}/game.html`,
-    `<!doctype html><html><head>${gameStyles}</head><body><div class="hud">${gameMarkup}</div></body></html>`,
+    `<!doctype html><html><head>${gameStyles}</head><body><div class="hud">${DockedScreen()}</div></body></html>`,
   );
   await writeFile(
     `${directory}/viewer.html`,

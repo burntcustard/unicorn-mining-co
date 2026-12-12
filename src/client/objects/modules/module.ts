@@ -133,11 +133,8 @@ export class Module extends GameObject {
 
     const hull = segment.hullPaint && segment.mount?.hull;
     const shades = hull?.shades || this.shades || segment.shades;
-    const color = hull
-      ? shades[1]
-      : segment.fillShade === undefined
-        ? segment.color
-        : shades[segment.fillShade];
+    const fillShade = hull ? 1 : segment.fillShade;
+    const color = fillShade === undefined ? segment.color : shades[fillShade];
 
     // Modules default to their darkest shade, a step below the hull's.
     ctx.fillStyle =

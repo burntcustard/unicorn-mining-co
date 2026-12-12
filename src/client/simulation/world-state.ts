@@ -297,11 +297,14 @@ export const cloneEntity = ({
 
       const member = value[name];
 
-      const copied = specs[name]
-        ? member
-        : member && special[name]
-          ? special[name](member, value)
-          : clone(member);
+      let copied = member;
+
+      if (!specs[name]) {
+        copied =
+          member && special[name]
+            ? special[name](member, value)
+            : clone(member);
+      }
 
       if (copy[name] !== copied || !Object.hasOwn(copy, name)) {
         copy[name] = copied;

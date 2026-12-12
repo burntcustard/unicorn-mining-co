@@ -1,6 +1,9 @@
+import { HudPanels } from '../components/hud/hud-panels';
+import { ModuleButton } from '../components/hud/module-button';
+import { elementFromHtml } from '../components/element';
 import { targetKinds } from '../target-kinds';
 import './hud.css';
-import html from './hud.html?raw';
+
 import { query, ui } from './ui';
 import { Ship } from '../../objects/ship';
 import { type GameObject } from '../../objects/game-object';
@@ -8,9 +11,8 @@ import { type Module } from '../../objects/modules/module';
 import { type Pose } from '../../types';
 import { moduleRowsOf } from '../controls';
 import { bindingLabel, defaultKeybindings } from '../../input/keybindings';
-import { moduleCategoryIds } from '../../../specs/modules/categories';
-import { powerParts } from './power';
-import { minimapRange, renderMinimap } from '../minimap';
+import { comparePowerEntries, PowerParts } from '../components/power-parts';
+import { renderMinimap } from '../minimap';
 import { mapRange, renderSectorMap } from '../sector-map';
 import { createMapFields } from '../map-fields';
 import { type MapMarker } from '../../protocol/network';
@@ -34,13 +36,10 @@ export const createHud = ({
   onMapView?: (position: Vec.Value) => void;
   now?: () => number;
 } = {}) => {
-  const element = ui.hudElement;
-  const template = document.createElement('template');
+  const element = elementFromHtml(HudPanels());
+  const panels = Array.from(element.children) as HTMLElement[];
 
-  template.innerHTML = html;
-  const panels = Array.from(template.content.children) as HTMLElement[];
-
-  element.append(template.content);
+  ui.element.prepend(element);
   const modulesPanel = query(element, '.hud-modules');
   const power = query(element, '[data-power-usage-bar]');
   const storage = query(element, '[data-power-storage]');
@@ -135,18 +134,11 @@ export const createHud = ({
     mapPanel.classList.toggle('hud-map-expanded', expanded);
     mapZoom.inert = !expanded;
     mapButton.setAttribute('aria-pressed', String(expanded));
-    mapButton.setAttribute('aria-expanded', String(expanded));
     clearTimeout(mapCollapse);
 
     const updateMap = () => {
       mapExpanded = expanded;
       mapCanvas.width = mapCanvas.height = mapExpanded ? 600 : 300;
-      mapCanvas.setAttribute(
-        'aria-label',
-        mapExpanded
-          ? `Mini Map, expanded, north up, range ${range.toLocaleString('en-US')} meters.`
-          : `Mini Map, north up, range ${minimapRange.toLocaleString('en-US')} meters.`,
-      );
       drawMap();
     };
 
@@ -162,10 +154,6 @@ export const createHud = ({
     range = Math.max(
       mapRange / 4,
       Math.min(mapRange * 4, range * (direction > 0 ? 0.5 : 2)),
-    );
-    mapCanvas.setAttribute(
-      'aria-label',
-      `Mini Map, expanded, north up, range ${range.toLocaleString('en-US')} meters.`,
     );
     drawMap();
   };
@@ -270,10 +258,6 @@ export const createHud = ({
 
   mapResize.observe(mapCanvas);
 
-  mapCanvas.setAttribute(
-    'aria-label',
-    `Mini Map, north up, range ${minimapRange.toLocaleString('en-US')} meters.`,
-  );
   const targetPanel = query(element, '.hud-target');
 
   element
@@ -371,6 +355,7 @@ export const createHud = ({
   };
 
   return {
+    element,
     setShown,
     toggleMap,
     zoomMap,
@@ -380,7 +365,7 @@ export const createHud = ({
       mapResize.disconnect();
       mapOptions = undefined;
       updateAmmoToast();
-      panels.forEach((panel) => element.removeChild(panel));
+      element.remove();
     },
     update({
       ship,
@@ -528,13 +513,6 @@ export const createHud = ({
           'hud-fuel-low',
           ship.fuelCapacity > 0 && fuelFraction <= 1 / 8,
         );
-        attribute(fuel, 'aria-valuenow', String(ship.fuel));
-        attribute(
-          fuel,
-          'aria-valuemax',
-          String(Math.max(ship.fuelCapacity, 1)),
-        );
-
         text('[data-cargo-current]', String(cargoCount));
         text('[data-cargo-capacity]', String(ship.cargoSpace));
         text(
@@ -559,22 +537,18 @@ export const createHud = ({
           modulesPanel.replaceChildren();
 
           rows = modules.map(({ Type }, index) => {
-            const row = document.createElement('button');
-            const kbd = document.createElement('kbd');
-            const name = document.createElement('span');
-
-            row.className = 'ui-control';
-            row.type = 'button';
+            const row = elementFromHtml<HTMLButtonElement>(
+              ModuleButton({
+                binding: labels[index][0],
+                name: labels[index][1],
+              }),
+            );
 
             row.addEventListener('click', () => {
               onToggle(Type);
               row.blur();
             });
 
-            kbd.textContent = labels[index][0];
-            name.className = 'text-sm';
-            name.textContent = labels[index][1];
-            row.append(kbd, name);
             modulesPanel.append(row);
             return { Type, element: row };
           });
@@ -605,11 +579,7 @@ export const createHud = ({
 
         updateAmmoToast(projectileRounds);
 
-        const entries = ship.powerEntries.sort(
-          (a, b) =>
-            moduleCategoryIds.indexOf(a.module.category) -
-            moduleCategoryIds.indexOf(b.module.category),
-        );
+        const entries = ship.powerEntries.sort(comparePowerEntries);
         let output = 0;
         let total = 0;
         let capacity = 0;
@@ -624,16 +594,9 @@ export const createHud = ({
 
         style(power, '--ui-power-generation', `${(output / scale) * 100}%`);
 
-        attribute(storage, 'aria-valuenow', String(ship.storedPower));
-        attribute(storage, 'aria-valuemax', String(Math.max(capacity, 1)));
         text(
           '[data-power-label]',
           `${Math.round(ship.storedPower)}/${Math.round(capacity)}`,
-        );
-        attribute(
-          storage,
-          'aria-valuetext',
-          `${ship.storedPower.toFixed(1)} of ${capacity.toFixed(1)} MJ`,
         );
         style(
           query(storage, '.ui-power-part'),
@@ -651,23 +614,15 @@ export const createHud = ({
         text('[data-power-generation]', output.toFixed(1));
         text('[data-power-net]', `${net >= 0 ? '+' : ''}${net.toFixed(1)}`);
 
-        const parts = powerParts({ entries, scale });
+        const parts = PowerParts({ entries, scale });
 
         if (parts !== powerKey) {
           reconcileRows(power, parts);
           powerKey = parts;
         }
 
-        attribute(power, 'aria-valuenow', String(total));
-        attribute(power, 'aria-valuemax', String(scale));
-        attribute(
-          power,
-          'aria-valuetext',
-          `${total.toFixed(1)} of ${output.toFixed(1)} MW`,
-        );
-
         text(
-          '[data-store="power"] .ui-tooltip-content',
+          '#hud-power-tooltip',
           `Stored: ${ship.storedPower.toFixed(1)} / ${capacity.toFixed(1)} MJ\nUsage: ${total.toFixed(1)} MW\nGeneration: ${output.toFixed(1)} MW`,
         );
       }

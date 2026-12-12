@@ -1,9 +1,10 @@
-import html from './saves.html?raw';
+import { SavesPanel } from '../components/dialogs/saves-panel';
+
 import { createScreen, query, ui } from './ui';
 import { playerIdStorageKey, verifyIdentity } from './identity';
 
 export const createSaves = () => {
-  const screen = createScreen(html);
+  const screen = createScreen(SavesPanel());
   const playerIdInput = query<HTMLInputElement>(
     screen.element,
     '[data-private-id]',
@@ -29,8 +30,6 @@ export const createSaves = () => {
 
   const setVisible = (visible: boolean) => {
     playerIdInput.setAttribute('type', visible ? 'text' : 'password');
-    reveal.children[0].setAttribute('aria-hidden', String(visible));
-    reveal.children[1].setAttribute('aria-hidden', String(!visible));
     reveal.setAttribute('aria-pressed', String(visible));
   };
 

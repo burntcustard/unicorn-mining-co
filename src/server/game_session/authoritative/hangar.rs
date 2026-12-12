@@ -429,7 +429,10 @@ mod tests {
         let purchased = account.ship_id;
         assert_ne!(purchased, starter);
         assert_eq!(account.credits, 15.0);
-        apply(&mut account, &mut world, "RENAME", starter, "🦄 Finch").unwrap();
+        apply(&mut account, &mut world, "RENAME", starter, "Blue Finch-42").unwrap();
+        for name in ["", "12345678901234567", "   ", "A_B", "🦄", "<", "&"] {
+            assert!(apply(&mut account, &mut world, "RENAME", starter, name).is_err());
+        }
         account.credits = 10_000.0;
         let stored = account
             .hangar
@@ -459,14 +462,10 @@ mod tests {
             active.craft.object.shades.as_ref(),
             Some(&catalog.paint_colors[2])
         );
-        assert_eq!(
-            world.entity(starter).unwrap().model.object().name,
-            "🦄 Finch"
-        );
+        assert_eq!(active.craft.object.name, "Blue Finch-42");
         assert_eq!(world.player(7).unwrap().ship_id, starter);
-        let mut saved = account
-            .hangar
-            .capture(world.entity(starter).and_then(ship_ref).unwrap(), &catalog);
+        let mut saved = account.hangar.capture(active, &catalog);
+        assert_eq!(saved.name.as_deref(), Some("Blue Finch-42"));
         let mut restored = Hangar::default();
         restored.restore(&mut saved, 7, &mut world).unwrap();
         assert_eq!(restored.stored.len(), 1);

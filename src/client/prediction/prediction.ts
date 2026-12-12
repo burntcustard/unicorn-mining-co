@@ -63,14 +63,14 @@ const matches = ({
     (ship.transitGate || 0) === (checkpoint.transitGate || 0) &&
     ship.health === checkpoint.health &&
     Math.abs(ship.fuel! - checkpoint.fuel) < 1e-8 &&
-    checkpoint.cargoContents.length === cargoIds?.length &&
+    checkpoint.cargoContents.length === cargoIds.length &&
     checkpoint.cargoContents.every(
       (object, index) =>
         object.id === cargoIds[index] &&
         object.rounds === ship.cargoRounds[index],
     ) &&
     ship.hullHealth.every((health, index) => health === hullHealth[index]) &&
-    modules?.length === reportedModules.length &&
+    modules.length === reportedModules.length &&
     reportedModules.every((module, index) => {
       const predicted = modules[index];
 
@@ -271,7 +271,7 @@ export class PredictionManager {
     exclude,
     catchUp = 0,
   }: {
-    entities?: GameObject[];
+    entities: GameObject[];
     entityIds?: number[];
     entityTicks?: Map<number, number>;
     exclude?: number;
@@ -285,32 +285,30 @@ export class PredictionManager {
       });
     }
 
-    if (entities) {
-      entities.forEach((server) => {
-        const entity = this.world.entities.get(server.id);
+    entities.forEach((server) => {
+      const entity = this.world.entities.get(server.id);
 
-        if (server.id === exclude) return;
+      if (server.id === exclude) return;
 
-        if (entity && entity.constructor === server.constructor) {
-          applyEntity({ entity, server });
-        } else {
-          const restored = cloneEntity({ entity: server });
+      if (entity && entity.constructor === server.constructor) {
+        applyEntity({ entity, server });
+      } else {
+        const restored = cloneEntity({ entity: server });
 
-          restored.world = this.world;
-          restored.random = this.world.random;
+        restored.world = this.world;
+        restored.random = this.world.random;
 
-          if (restored instanceof Asteroid) restored.lockGeometry();
-          this.world.entities.set(server.id, restored);
-        }
+        if (restored instanceof Asteroid) restored.lockGeometry();
+        this.world.entities.set(server.id, restored);
+      }
 
-        this.world.nextEntityId = Math.max(
-          this.world.nextEntityId,
-          server.id + 1,
-        );
-      });
-    }
+      this.world.nextEntityId = Math.max(
+        this.world.nextEntityId,
+        server.id + 1,
+      );
+    });
 
-    const updated = (entities || [])
+    const updated = entities
       .filter((entity) => entity.id !== exclude)
       .map((entity) => this.world.entities.get(entity.id))
       .filter((entity) => entity !== undefined);
@@ -376,12 +374,12 @@ export class PredictionManager {
    */
   reconcile({
     entities,
-    entityIds = entities?.map((entity) => entity.id),
+    entityIds = entities.map((entity) => entity.id),
     entityTicks,
     nextEntityId,
     tick,
   }: {
-    entities?: GameObject[];
+    entities: GameObject[];
     entityIds?: number[];
     entityTicks?: Map<number, number>;
     nextEntityId?: number;
@@ -409,7 +407,7 @@ export class PredictionManager {
 
     const sampleTick = (entity: GameObject) =>
       entityTicks?.get(entity.id) ?? tick;
-    const oldest = Math.min(tick, ...(entities || []).map(sampleTick));
+    const oldest = Math.min(tick, ...entities.map(sampleTick));
     // A batched packet may end beyond the last checkpoint but still contain
     // older samples. Replay those from their retained checkpoint so hits and
     // impulses survive the correction.
@@ -435,7 +433,7 @@ export class PredictionManager {
       return;
     }
 
-    const own = entities?.find(
+    const own = entities.find(
       (entity): entity is Ship =>
         entity instanceof Ship &&
         this.localPlayerNumber !== undefined &&
@@ -449,11 +447,11 @@ export class PredictionManager {
 
     const interactionChanged =
       (oldest < tick &&
-        entities?.some(
+        entities.some(
           (entity) =>
             entity instanceof Asteroid || entity.kind === 'projectile',
         )) ||
-      entities?.some((server) => {
+      entities.some((server) => {
         const entity = this.world.entities.get(server.id);
 
         if (server instanceof Asteroid) {
@@ -495,18 +493,17 @@ export class PredictionManager {
           Vec.distance(before.velocity, server.velocity) > 1e-8
         );
       }) ||
-      (entityIds &&
-        [...this.world.entities.values()].some(
-          (entity) =>
-            (entity instanceof Asteroid || entity.kind === 'projectile') &&
-            !replicated.has(entity.id),
-        ));
+      [...this.world.entities.values()].some(
+        (entity) =>
+          (entity instanceof Asteroid || entity.kind === 'projectile') &&
+          !replicated.has(entity.id),
+      );
 
     // A corrected neighbour can change our next contact even if our own
     // checkpoint matches. Replay that interaction through shared physics.
     const neighbourChanged =
       own &&
-      entities?.some((entity) => {
+      entities.some((entity) => {
         if (
           !(entity instanceof Ship) ||
           entity.id === own.id ||
@@ -562,7 +559,7 @@ export class PredictionManager {
     // from the newest packet. Movement-only catch-up would lose that damage.
     while (this.world.tick < tick) {
       this.applyServerState({
-        entities: entities?.filter(
+        entities: entities.filter(
           (entity) => sampleTick(entity) === this.world.tick,
         ),
       });
@@ -578,7 +575,7 @@ export class PredictionManager {
     );
 
     this.applyServerState({
-      entities: entities?.filter(
+      entities: entities.filter(
         (entity) =>
           sampleTick(entity) < start.tick || sampleTick(entity) >= tick,
       ),

@@ -207,12 +207,13 @@ const interpolate = (
     );
   }
 
-  const fraction =
-    curve === 'ease-in'
-      ? progress * progress
-      : curve === 'ease-out'
-        ? 1 - (1 - progress) ** 2
-        : progress;
+  let fraction = progress;
+
+  if (curve === 'ease-in') {
+    fraction = progress * progress;
+  } else if (curve === 'ease-out') {
+    fraction = 1 - (1 - progress) ** 2;
+  }
 
   return from + (to - from) * fraction;
 };
@@ -402,15 +403,24 @@ export function* generateEffectBuffer({
             ((modulationDepth / 1200) *
               Math.sin(2 * Math.PI * modulationRate * elapsed))
           : 1;
-      const pitchProgress = pitchDuration
-        ? Math.min(1, fullPitchDuration ? i / length : elapsed / pitchDuration)
-        : 1;
+      let pitchProgress = 1;
 
-      const pitch = pitchPoints.length
-        ? samplePoints(pitchPoints, pitchProgress)
-        : pitchCurve === 'linear' && fullPitchDuration
-          ? frequency + ((endFrequency - frequency) * i) / length
-          : interpolate(pitchCurve, frequency, endFrequency, pitchProgress);
+      if (pitchDuration) {
+        pitchProgress = Math.min(
+          1,
+          fullPitchDuration ? i / length : elapsed / pitchDuration,
+        );
+      }
+
+      let pitch: number;
+
+      if (pitchPoints.length) {
+        pitch = samplePoints(pitchPoints, pitchProgress);
+      } else if (pitchCurve === 'linear' && fullPitchDuration) {
+        pitch = frequency + ((endFrequency - frequency) * i) / length;
+      } else {
+        pitch = interpolate(pitchCurve, frequency, endFrequency, pitchProgress);
+      }
 
       const increment =
         Math.min(sampleRate / 2, pitch * modulation) / sampleRate;
@@ -470,12 +480,14 @@ export function* generateEffectBuffer({
         }
       }
 
-      const filterProgress = filterDuration
-        ? Math.min(
-            1,
-            fullFilterDuration ? i / length : elapsed / filterDuration,
-          )
-        : 1;
+      let filterProgress = 1;
+
+      if (filterDuration) {
+        filterProgress = Math.min(
+          1,
+          fullFilterDuration ? i / length : elapsed / filterDuration,
+        );
+      }
 
       const lowpassRate =
         lowpass === endLowpass
@@ -492,12 +504,14 @@ export function* generateEffectBuffer({
               filterProgress,
             );
 
-      const bassMix =
-        highpassRate && endHighpassRate
-          ? 1
-          : maxHighpassRate
-            ? bassRate / maxHighpassRate
-            : 0;
+      let bassMix = 0;
+
+      if (highpassRate && endHighpassRate) {
+        bassMix = 1;
+      } else if (maxHighpassRate) {
+        bassMix = bassRate / maxHighpassRate;
+      }
+
       let gain = 1;
 
       if (gainPoints.length) {

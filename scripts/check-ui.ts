@@ -751,7 +751,7 @@ checkUi: try {
         const buttons = [...group.querySelectorAll('button')];
         const boxes = buttons.map(button => button.getBoundingClientRect());
         return group.nextElementSibling?.tagName === 'BUTTON' &&
-          group.getAttribute('aria-label') === expected[index][0] + ' activation mode' &&
+          group.closest('[data-action-group]').firstElementChild.textContent === expected[index][0] &&
           buttons.map(button => button.textContent).join('/') === 'Hold/Toggle' &&
           buttons.find(button => button.getAttribute('aria-pressed') === 'true').textContent === expected[index][1] &&
           boxes.slice(1).every((box, i) => Math.abs(box.left - boxes[i].right + 2) < 0.1);
@@ -925,9 +925,12 @@ checkUi: try {
     await pressKey('ArrowDown');
     assert(await check(`document.activeElement.matches('[data-reset]')`));
 
+    const heldModes =
+      '.ui-binding-modes:has(button:first-child[aria-pressed="true"])';
+
     await check(`(() => {
       document.querySelector('[data-back]').focus();
-      document.querySelector('[aria-label="Release cargo activation mode"]').scrollIntoView({ block: 'center' });
+      document.querySelector('${heldModes}').scrollIntoView({ block: 'center' });
     })()`);
 
     await c.send('Input.dispatchMouseEvent', {
@@ -938,7 +941,7 @@ checkUi: try {
 
     const topModeAtBorder = () =>
       check(`(() => {
-      const group = document.querySelector('[aria-label="Release cargo activation mode"]');
+      const group = document.querySelector('${heldModes}');
       const hold = group.querySelector('button');
       const box = hold.getBoundingClientRect();
       return document.elementFromPoint(box.right - 1, box.y + box.height / 2)?.textContent;
@@ -949,13 +952,11 @@ checkUi: try {
       'Hold',
       'the pressed Hold button paints above its unpressed neighbor at their shared border',
     );
-    await check(
-      `document.querySelector('[aria-label="Release cargo activation mode"] button').focus()`,
-    );
+    await check(`document.querySelector('${heldModes} button').focus()`);
     await pressKey('Tab');
     assert(
       await check(
-        `document.activeElement.matches('[aria-label="Release cargo activation mode"] button:last-child:focus-visible')`,
+        `document.activeElement.matches('${heldModes} button:last-child:focus-visible')`,
       ),
     );
     assert.equal(
@@ -964,9 +965,7 @@ checkUi: try {
       'keyboard focus paints the unpressed Toggle button above the pressed Hold button',
     );
     await check(`document.querySelector('[data-back]').focus()`);
-    await hover(
-      '[aria-label="Release cargo activation mode"] button:last-child',
-    );
+    await hover(`${heldModes} button:last-child`);
     assert.equal(
       await topModeAtBorder(),
       'Toggle',
@@ -1232,14 +1231,14 @@ checkUi: try {
     await check(`document.querySelector('[data-hide-ui]').click()`);
     assert(
       await check(
-        `getComputedStyle(document.querySelector('.hud-overlay')).opacity === '0' && getComputedStyle(document.querySelector('.hud')).opacity === '1' && getComputedStyle(document.querySelector('.ui-settings')).opacity === '1' && document.querySelector('[data-hide-ui]').checked && localStorage.getItem('unicorn-hide-ui') === 'true'`,
+        `getComputedStyle(document.querySelector('.hud-panels')).opacity === '0' && getComputedStyle(document.querySelector('.hud')).opacity === '1' && getComputedStyle(document.querySelector('.ui-settings')).opacity === '1' && document.querySelector('[data-hide-ui]').checked && localStorage.getItem('unicorn-hide-ui') === 'true'`,
       ),
       'Hide UI makes only the in-game HUD transparent while settings stay visible',
     );
     await check(`document.querySelector('[data-hide-ui]').click()`);
     assert.equal(
       await check(
-        `getComputedStyle(document.querySelector('.hud-overlay')).opacity`,
+        `getComputedStyle(document.querySelector('.hud-panels')).opacity`,
       ),
       '1',
       'settings can restore the in-game HUD',
@@ -1441,8 +1440,6 @@ checkUi: try {
         const [show, hide] = button.querySelectorAll('span');
         return document.querySelector('[data-private-id]').type === 'text'
           && button.getAttribute('aria-pressed') === 'true'
-          && show.getAttribute('aria-hidden') === 'true'
-          && hide.getAttribute('aria-hidden') === 'false'
           && getComputedStyle(show).opacity === '0'
           && getComputedStyle(hide).opacity === '1';
       })()`),
@@ -1462,8 +1459,6 @@ checkUi: try {
         const [show, hide] = button.querySelectorAll('span');
         return document.querySelector('[data-private-id]').type === 'password'
           && button.getAttribute('aria-pressed') === 'false'
-          && show.getAttribute('aria-hidden') === 'false'
-          && hide.getAttribute('aria-hidden') === 'true'
           && getComputedStyle(show).opacity === '1'
           && getComputedStyle(hide).opacity === '0';
       })()`),
@@ -1479,7 +1474,7 @@ checkUi: try {
     );
     assert(
       await check(`document.querySelector('[data-private-id]').type === 'text'
-        && document.querySelector('[data-reveal] span:last-child').getAttribute('aria-hidden') === 'false'`),
+        && getComputedStyle(document.querySelector('[data-reveal] span:last-child')).opacity === '1'`),
       'manual copying reveals the ID and updates the button label',
     );
     await check(`delete navigator.clipboard`);
@@ -1677,19 +1672,19 @@ checkUi: try {
     await capture('telemetry');
     await pressKey('Escape');
     await waitFor(
-      `document.querySelector('.ui-main:not([hidden])') && document.querySelector('.hud-overlay').hidden`,
+      `document.querySelector('.ui-main:not([hidden])') && document.querySelector('.hud-panels').hidden`,
       'opening the main menu hides the shared in-game HUD container',
     );
     assert(
       await check(`(() => {
         const panel = document.querySelector('.hud-telemetry');
-        return !panel.hidden && panel.parentElement === document.querySelector('.hud-overlay') && !panel.getClientRects().length;
+        return !panel.hidden && panel.parentElement === document.querySelector('.hud-panels') && !panel.getClientRects().length;
       })()`),
       'menu visibility hides enabled telemetry together with the other HUD panels',
     );
     await pressKey('Escape');
     await waitFor(
-      `!document.querySelector('.hud-overlay').hidden && !document.querySelector('.hud-telemetry').hidden && document.querySelector('.hud-telemetry').getClientRects().length > 0 && document.querySelector('.chat-panel:not([hidden])')`,
+      `!document.querySelector('.hud-panels').hidden && !document.querySelector('.hud-telemetry').hidden && document.querySelector('.hud-telemetry').getClientRects().length > 0 && document.querySelector('.chat-panel:not([hidden])')`,
       'resuming restores chat and enabled telemetry without toggling it again',
     );
     await pressKey('v', { repeat: true });
@@ -1832,11 +1827,13 @@ checkUi: try {
 
     const worldSeed = Number(process.env.WORLD_SEED || 25);
 
-    const startingSectorName = (
-      await exportSectorMap({
-        worldSeed: Math.min(0xffffffff, Math.max(0, worldSeed)) >>> 0,
-      })
-    ).sectors.find(({ id }) => id === startingSectorId)!.name;
+    const galaxy = await exportSectorMap({
+      worldSeed: Math.min(0xffffffff, Math.max(0, worldSeed)) >>> 0,
+    });
+
+    const startingSectorName = galaxy.sectors.find(
+      ({ id }) => id === startingSectorId,
+    )!.name;
 
     assert(
       await check(
@@ -1886,11 +1883,41 @@ checkUi: try {
       })()`),
       'the first Sector Map is painted',
     );
+    const neighbor = galaxy.links
+      .find(
+        ({ sectors }) =>
+          sectors.includes(startingSectorId) &&
+          sectors.every((id) => galaxy.enabled.includes(id)),
+      )!
+      .sectors.find((id) => id !== startingSectorId);
+
+    await check(`(() => {
+      const dot = [...document.querySelectorAll('.sector-map-dots button')]
+        .find(button => button.value === ${JSON.stringify(neighbor)});
+      dot.click();
+    })()`);
+    await capture('selected-route');
     await pressKey('m');
     await waitFor(
       '!document.querySelector(".sector-map-screen")',
       'M closes the Sector Map',
     );
+    await check(`(() => {
+      const prototype = CanvasRenderingContext2D.prototype;
+      const stroke = prototype.stroke;
+      prototype.stroke = function (...args) {
+        if (this.lineJoin === 'bevel' && this.strokeStyle === '#ffaa33' && args[0] instanceof Path2D) {
+          window.routeIndicatorDrawn = true;
+          prototype.stroke = stroke;
+        }
+        return stroke.apply(this, args);
+      };
+    })()`);
+    await waitFor(
+      'window.routeIndicatorDrawn',
+      'the selected gate has an orange flight indicator',
+    );
+    await capture('route-indicator');
 
     await check(`addEventListener('keydown', (event) => {
       if (event.key !== 'm' || !event.isTrusted) return;
@@ -1917,7 +1944,7 @@ checkUi: try {
 
     assert(
       await check(`(() => {
-        const root = document.querySelector('.hud-overlay');
+        const root = document.querySelector('.hud-panels');
         return root.parentElement === document.querySelector('.hud') && document.querySelectorAll('.hud').length === 1 && !document.querySelector('#ui-root') &&
           !document.querySelector('.hud-instruments') &&
           ['.hud-modules', '.hud-stores', '.hud-credits', '.hud-target', '.hud-sector', '.hud-map'].every(selector => document.querySelector(selector).parentElement === root) &&
@@ -2069,7 +2096,8 @@ checkUi: try {
 
       assert(
         await check(`(() => {
-          return Array.from(document.querySelectorAll('.hud-stores [role="meter"]')).every(bar => {
+          const bars = document.querySelectorAll('.hud-stores .ui-power-track');
+          return bars.length === 3 && Array.from(bars).every(bar => {
             const store = bar.closest('[data-store]').getBoundingClientRect();
             return bar.getBoundingClientRect().right <= store.right;
           });
@@ -2598,9 +2626,9 @@ checkUi: try {
 
   await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
   const previousVisibility = await check(`(() => {
-    const overlay = document.querySelector('.hud-overlay');
-    const previous = [overlay.hidden, localStorage.getItem('unicorn-hide-ui') === 'true'];
-    overlay.hidden = true;
+    const panels = document.querySelector('.hud-panels');
+    const previous = [panels.hidden, localStorage.getItem('unicorn-hide-ui') === 'true'];
+    panels.hidden = true;
     fixture.saveHideUi(false);
     return previous;
   })()`);
@@ -2668,7 +2696,7 @@ checkUi: try {
       const box = button.getBoundingClientRect();
       const x = box.left + box.width / 2;
       const y = box.top + box.height / 2;
-      return document.querySelector('.hud-overlay').hidden &&
+      return document.querySelector('.hud-panels').hidden &&
         document.elementFromPoint(x, y)?.closest('button') === button &&
         [oldest, middle, newest].every(card => card.width === newest.width && card.border.every(width => width === '2px')) &&
         Math.abs(newest.x + newest.width / 2 - innerWidth / 2) < 1 &&
@@ -2795,7 +2823,7 @@ checkUi: try {
     })()`),
     'resetting notifications removes both placements and cancels their countdowns',
   );
-  await check(`document.querySelector('.hud-overlay').hidden = ${previousVisibility[0]};
+  await check(`document.querySelector('.hud-panels').hidden = ${previousVisibility[0]};
     fixture.saveHideUi(${previousVisibility[1]});`);
 
   const unitLigatures = await check(`(async () => {
@@ -2958,25 +2986,19 @@ checkUi: try {
 
     await check(`fixture.showHudLayout(7)`);
     assert(
-      await check(
-        `document.querySelector('[data-map-toggle]').getAttribute('aria-expanded') === 'false'`,
-      ),
+      await check(`document.querySelector('.hud-map canvas').width === 300`),
       'the minimap stays visible while sector markers load',
     );
     await check(`fixture.completeHudMap()`);
     assert(
-      await check(
-        `document.querySelector('[data-map-toggle]').getAttribute('aria-expanded') === 'true'`,
-      ),
+      await check(`document.querySelector('.hud-map canvas').width === 600`),
       'the requested map opens as soon as its sector snapshot arrives',
     );
     await check(`fixture.showHudLayout(7)`);
     await check(`document.querySelector('[data-map-toggle]').click()`);
     await check(`fixture.completeHudMap()`);
     assert(
-      await check(
-        `document.querySelector('[data-map-toggle]').getAttribute('aria-expanded') === 'false'`,
-      ),
+      await check(`document.querySelector('.hud-map canvas').width === 300`),
       'a second press cancels a pending map request',
     );
 
@@ -3062,17 +3084,17 @@ checkUi: try {
           await check(`(() => {
           const panel = document.querySelector('.hud-map');
           const map = panel.getBoundingClientRect();
-          const overlay = document.querySelector('.hud-overlay').getBoundingClientRect();
+          const panels = document.querySelector('.hud-panels').getBoundingClientRect();
           const button = panel.querySelector('[data-map-toggle]').getBoundingClientRect();
           const canvas = panel.querySelector('canvas');
           const ctx = canvas.getContext('2d');
           const radius = Math.min(canvas.width, canvas.height) / 2;
           const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
           const circular = getComputedStyle(panel).borderTopLeftRadius === '50%';
-          const cornerButton = Math.abs(map.right - overlay.right) < 0.1 &&
-            Math.abs(map.bottom - overlay.bottom) < 0.1 &&
-            button.right <= overlay.right && button.bottom <= overlay.bottom &&
-            button.right >= overlay.right - 4 && button.bottom >= overlay.bottom - 4;
+          const cornerButton = Math.abs(map.right - panels.right) < 0.1 &&
+            Math.abs(map.bottom - panels.bottom) < 0.1 &&
+            button.right <= panels.right && button.bottom <= panels.bottom &&
+            button.right >= panels.right - 4 && button.bottom >= panels.bottom - 4;
           for (let y = 0; y < canvas.height; y++) {
             for (let x = 0; x < canvas.width; x++) {
               if (Math.hypot(x + 0.5 - radius, y + 0.5 - radius) > radius + 1 &&
@@ -3081,7 +3103,7 @@ checkUi: try {
           }
           return circular && cornerButton;
         })()`),
-          'both map sizes are circular and their map and button fit the HUD overlay corner',
+          'both map sizes are circular and their map and button fit the corner of the HUD',
         );
       }
 
@@ -3091,7 +3113,7 @@ checkUi: try {
             const button = document.querySelector('[data-map-toggle]');
             return button.classList.contains('ui-control') &&
               button.querySelector('kbd').textContent === 'Tab' &&
-              button.children.length === 1 && button.getAttribute('aria-label') === 'Toggle Mini Map' &&
+              button.children.length === 1 &&
               button.getAttribute('aria-pressed') === 'false';
           })()`),
           'the map toggle uses the shared key control and displays its shortcut',
@@ -3697,8 +3719,11 @@ checkUi: try {
   assert(
     await check(`(() => {
       const legend = document.querySelector('.dock-energy-legend .text-orange');
-      const bar = document.querySelector('.dock-energy .ui-power-part[title^="Horn Drill:"]');
-      return bar && getComputedStyle(legend).color === getComputedStyle(bar).backgroundColor;
+      const bars = [...document.querySelectorAll('.dock-energy .ui-power-part')];
+      const highlighted = bars.filter(bar => getComputedStyle(bar).opacity === '1');
+      return highlighted.length === 2 && highlighted.every(bar =>
+        getComputedStyle(legend).color === getComputedStyle(bar).backgroundColor
+      );
     })()`),
     'the offense legend and Horn Drill power bar use the same category color',
   );
@@ -4297,7 +4322,7 @@ checkUi: try {
     '[data-tab="overview"]',
     '[data-stock-items] button',
     '[data-trade-items] button',
-    '[data-description]',
+    '.dock-detail [data-description]',
     '[data-launch]',
   ]) {
     await hover(selector);
@@ -4513,7 +4538,7 @@ checkUi: try {
       await checkTradeActionVisibility(ammoStock, 'BUY');
       assert(
         await check(
-          `document.querySelector('[data-title]').textContent === 'Projectile ammo' && !!document.querySelector('[data-description]').textContent.trim()`,
+          `document.querySelector('[data-title]').textContent === 'Projectile ammo' && !!document.querySelector('.dock-detail [data-description]').textContent.trim()`,
         ),
         'buying from a surviving stack retains its inspector and full ammunition description',
       );
@@ -4540,9 +4565,9 @@ checkUi: try {
       );
       assert(
         await check(
-          `document.querySelector('${row}').getAttribute('aria-label').startsWith('Sell one ')`,
+          `document.querySelector('${row} .dock-trade-name').getAttribute('data-trade-action') === 'SELL'`,
         ),
-        'the accessible sale label describes one item',
+        'the cargo row offers the Sell action',
       );
 
       for (let remaining = 1; remaining >= 0; remaining--) {
@@ -6594,7 +6619,7 @@ checkUi: try {
     for (const content of [
       '[data-location]',
       '[data-title]',
-      '[data-description]',
+      '.dock-detail [data-description]',
     ]) {
       if (
         !(await check(
@@ -6731,9 +6756,9 @@ checkUi: try {
   );
   assert(
     await check(
-      `Array.from(document.querySelectorAll('.dock-screen svg')).every(el=>el.getAttribute('aria-hidden')==='true' && el.getAttribute('fill')==='none' && el.getAttribute('stroke')==='currentColor' && (!el.getClientRects().length || [el.getBoundingClientRect().width, el.getBoundingClientRect().height].every(size => size === (el.closest('.dock-station-icon') ? 48 : 16))))`,
+      `Array.from(document.querySelectorAll('.dock-screen svg')).every(el=>el.getAttribute('fill')==='none' && el.getAttribute('stroke')==='currentColor' && (!el.getClientRects().length || [el.getBoundingClientRect().width, el.getBoundingClientRect().height].every(size => size === (el.closest('.dock-station-icon') ? 48 : 16))))`,
     ),
-    'icons use current-color strokes and are hidden from assistive technology',
+    'icons use current-color strokes at the expected sizes',
   );
   assert(
     await check(`(() => {
@@ -7059,28 +7084,25 @@ checkUi: try {
     assert(
       await check(`document.querySelector('[data-ship-rename-dialog]').open`),
     );
-    await check(
-      `document.querySelector('#ship-name').value = 'a'.repeat(17); document.querySelector('#ship-name').dispatchEvent(new Event('input'))`,
-    );
-    await click('[data-confirm-ship-name]');
-    assert(
-      await check(`document.querySelector('[data-ship-rename-dialog]').open`),
-      'invalid rename stays open',
-    );
-    await check(
-      `document.querySelector('#ship-name').value = '<b> & Ship'; document.querySelector('#ship-name').dispatchEvent(new Event('input'))`,
-    );
+
+    for (const name of ['', 'a'.repeat(17), '   ', 'A_B', 'é', '<b> & Ship']) {
+      await check(
+        `document.querySelector('#ship-name').value = ${JSON.stringify(name)}`,
+      );
+      await click('[data-confirm-ship-name]');
+      assert(
+        await check(`document.querySelector('[data-ship-rename-dialog]').open`),
+        `invalid ship name ${JSON.stringify(name)} stays in the dialog`,
+      );
+    }
+
+    await check(`document.querySelector('#ship-name').value = 'Blue Finch-42'`);
     await click('[data-confirm-ship-name]');
     assert.equal(
       await check(
         `document.querySelector('[data-owned-ships] button .dock-row-text').textContent`,
       ),
-      '<b> & Ship',
-    );
-    assert.equal(
-      await check(`document.querySelector('[data-owned-ships] b')`),
-      null,
-      'ship names are rendered as text, not markup',
+      'Blue Finch-42',
     );
     const beforeCancel = await check('fixture.hangarTestState()');
 
@@ -7102,7 +7124,7 @@ checkUi: try {
 
     assert.equal(
       breakdown[0],
-      'Are you sure you want to sell <b> & Ship, including all cargo and fitted modules?',
+      'Are you sure you want to sell Blue Finch-42, including all cargo and fitted modules?',
     );
     assert.deepEqual(breakdown[1], [
       'Ship',
@@ -7278,7 +7300,7 @@ checkUi: try {
 
     assert(
       await check(`document.querySelector('[data-key="owned:${firstOwned[1]}"]').getAttribute('aria-pressed') === 'true'
-        && document.querySelector('[data-description]').textContent === 'Currently piloting this ship.'
+        && document.querySelector('.dock-detail [data-description]').textContent === 'Currently piloting this ship.'
         && document.querySelector('[data-hangar-command="BUY"]').hidden
         && !document.querySelector('[data-hangar-command="SELL"]').hidden`),
       'buying immediately selects the new owned ship and shows its management panel',

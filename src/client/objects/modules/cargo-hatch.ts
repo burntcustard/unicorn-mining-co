@@ -86,16 +86,17 @@ class CargoHatchModule extends Module {
             }: {
               activationProgress: number;
               mount: Mount;
-            }) =>
-              cargoHatchGeometry.doorShapeOutline({
+            }) => {
+              const pairedSide = index === 0 ? -1 : 1;
+
+              return cargoHatchGeometry.doorShapeOutline({
                 progress: activationProgress,
                 side: geometry.paired
-                  ? index === 0
-                    ? -1
-                    : 1
+                  ? pairedSide
                   : Math.sign(mount.localPosition.y),
                 geometry,
-              }),
+              });
+            },
             radius: () => geometry.doorRadius,
             wreckage: { color: part.color, fillShade: part.fillShade },
           },
@@ -114,14 +115,16 @@ class CargoHatchModule extends Module {
     world: SimulationWorld;
   }) {
     const { collider, other } = contact;
-    const throat =
-      collider.segment?.module === this && collider.segment.catches
-        ? collider
-        : other.segment?.module === this && other.segment.catches
-          ? other
-          : undefined;
+    let throat: Collider;
 
-    if (!throat) return;
+    if (collider.segment?.module === this && collider.segment.catches) {
+      throat = collider;
+    } else if (other.segment?.module === this && other.segment.catches) {
+      throat = other;
+    } else {
+      return;
+    }
+
     const pickup = throat === collider ? other : collider;
     const item = pickup.owner;
 

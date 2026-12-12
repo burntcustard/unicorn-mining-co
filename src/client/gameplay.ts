@@ -118,17 +118,6 @@ const presentItemPickup = ({
   showNotification({ heading: `${name} collected`, type: 'info' });
 };
 
-const telemetry = createTelemetry({
-  element: ui.hudElement,
-  readSample: () => ({
-    world: network.world,
-    shipId: network.shipId,
-    targetId: targeting.target?.id,
-    connected: network.connected,
-    snapshotReceivedAt: network.snapshotReceivedAt,
-  }),
-});
-
 const updateTargetInput = () => {
   const targetId = targeting.target?.id;
 
@@ -172,7 +161,19 @@ const hud = createHud({
   },
 });
 
+const telemetry = createTelemetry({
+  element: hud.element,
+  readSample: () => ({
+    world: network.world,
+    shipId: network.shipId,
+    targetId: targeting.target?.id,
+    connected: network.connected,
+    snapshotReceivedAt: network.snapshotReceivedAt,
+  }),
+});
+
 const chat = createChat({
+  element: hud.element,
   network,
   onCargoRelease: cargoRelease,
   onTyping: (typing) => setMenuInput(typing || Boolean(ui.current)),
@@ -231,7 +232,7 @@ const clearPointer = () => {
 };
 
 const syncNavigation = () => {
-  ui.hudElement.hidden = Boolean(ui.current);
+  hud.element.hidden = Boolean(ui.current);
   setMenuInput(Boolean(ui.current));
 
   if (ui.current) clearPointer();
@@ -596,6 +597,13 @@ const gameLoop = GameLoop({
       : undefined;
 
     if (!network.shipDestroyed || observedShip) {
+      let pullDuration: number | undefined;
+
+      if (transitPortal) {
+        pullDuration =
+          renderedShip.transitTime > 0 ? 0 : portalSpec.pullDuration / 1000;
+      }
+
       followTarget(
         game,
         {
@@ -603,11 +611,7 @@ const gameLoop = GameLoop({
           dockedTo: transitPortal?.id || viewShip.dockedTo,
         },
         dt,
-        transitPortal
-          ? renderedShip.transitTime > 0
-            ? 0
-            : portalSpec.pullDuration / 1000
-          : undefined,
+        pullDuration,
       );
     }
 
@@ -642,17 +646,20 @@ const gameLoop = GameLoop({
       }
 
       const { position } = remotePoses.get(object.id) || object;
-      const radius =
-        object instanceof Station
-          ? Math.max(
-              object.radius + (glowBlur * 2) / scale,
-              object.localMovementRadius || 0,
-            )
-          : (object instanceof Projectile
-              ? object.renderRadius
-              : object instanceof Item
-                ? object.radius * 2
-                : object.radius) + 3;
+      let radius: number;
+
+      if (object instanceof Station) {
+        radius = Math.max(
+          object.radius + (glowBlur * 2) / scale,
+          object.localMovementRadius || 0,
+        );
+      } else if (object instanceof Projectile) {
+        radius = object.renderRadius + 3;
+      } else if (object instanceof Item) {
+        radius = object.radius * 2 + 3;
+      } else {
+        radius = object.radius + 3;
+      }
 
       return (
         position.x + radius >= camera.x &&
@@ -864,6 +871,7 @@ const gameLoop = GameLoop({
       });
 
       renderUI(view, stationMarkers, {
+        nextPortal: sectorMap?.nextPortal(network.mapMarkers),
         shipDestroyed: network.shipDestroyed && !observedShip,
         shipStranded: network.shipStranded,
       });

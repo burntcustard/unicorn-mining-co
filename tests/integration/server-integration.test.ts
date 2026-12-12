@@ -45,10 +45,15 @@ const bundle = await rolldown({
           const message = decodeServerControl(packet);
           if (message.type === 'welcome') return [message.playerNumber, message.shipId, message.playerId, message.credits];
         };
-        export const mapShips = packet => {
+        export const mapContacts = packet => {
           const message = decodeServerControl(packet);
           if (message.type === 'sectorMap') {
-            return message.mapMarkers.filter(marker => marker.kind === 'ship').map(marker => marker.id);
+            const markers = message.mapMarkers;
+            return [
+              markers.filter(marker => marker.kind === 'ship').map(marker => marker.id),
+              markers.filter(marker => marker.kind === 'jumpGate').map(marker => marker.definitionId),
+              markers.filter(marker => marker.kind === 'wormhole').map(marker => marker.definitionId),
+            ];
           }
         };
         export const galacticMapSummary = packet => {
@@ -93,7 +98,7 @@ const codec: {
   galacticMapRequest(): Bytes;
   ack(sequence: number): Bytes;
   welcome(packet: Bytes): [number, number, string, number] | undefined;
-  mapShips(packet: Bytes): number[] | undefined;
+  mapContacts(packet: Bytes): [number[], string[], string[]] | undefined;
   galacticMapSummary(
     packet: Bytes,
   ): [number, number, number, number, string] | undefined;
@@ -268,14 +273,23 @@ try {
   const observer = await join({ deferred: true });
   const [playerNumber, shipId, playerId, credits] = actor.pilot;
   const mapped = receive(actor, 'the sector map', (packet) =>
-    packet[1] === 0x43 ? codec.mapShips(packet) : undefined,
+    packet[1] === 0x43 ? codec.mapContacts(packet) : undefined,
   );
 
   actor.socket.send(codec.map());
-  const shipIds = await mapped;
+  const [shipIds, gates, holes] = await mapped;
 
   assert(shipIds.includes(shipId), 'map includes the requesting player');
   assert(shipIds.includes(observer.pilot[1]), 'map includes another player');
+
+  assert(
+    gates.length && gates.every(Boolean),
+    'gates identify their destination sectors',
+  );
+  assert(
+    holes.every((id) => !id),
+    'undiscovered wormholes hide their destinations',
+  );
 
   const galaxy = receive(actor, 'the galaxy map', (packet) =>
     packet[1] === 0x43 ? codec.galacticMapSummary(packet) : undefined,

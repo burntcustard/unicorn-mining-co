@@ -83,7 +83,8 @@ export const renderSurface = ({
   }
 
   const matrix = ctx.getTransform();
-  const layer = floor ? 0 : light ? 2 : 1;
+  const worldLayer = light ? 2 : 1;
+  const layer = floor ? 0 : worldLayer;
   const software = Boolean(cache) && !floor;
   let group = surfaces.get(key);
 
@@ -132,8 +133,6 @@ export const renderSurface = ({
     } else {
       const canvas = document.createElement('canvas');
 
-      canvas.setAttribute('aria-hidden', 'true');
-
       surface = {
         group,
         layer,
@@ -147,10 +146,16 @@ export const renderSurface = ({
 
     const { canvas } = surface;
 
-    canvas.className =
-      'world-surface' +
-      (light ? ' world-light' : floor ? ' world-floor' : '') +
-      (additive ? ' world-spectrum' : '');
+    let className = 'world-surface';
+
+    if (light) {
+      className += ' world-light';
+    } else if (floor) {
+      className += ' world-floor';
+    }
+
+    if (additive) className += ' world-spectrum';
+    canvas.className = className;
     group.set(layer, surface);
   } else if (!surface.seen) {
     const pool = pools.get(layer * 2 + +surface.software);

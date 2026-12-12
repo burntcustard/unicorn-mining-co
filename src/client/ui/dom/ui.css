@@ -94,14 +94,6 @@
     }
   }
 
-  .hud-overlay {
-    display: grid;
-    grid-area: 1 / 1 / -1 / -1;
-    grid-template-columns: subgrid;
-    grid-template-rows: subgrid;
-    gap: inherit;
-  }
-
   .hud > :is(.ui-main, .ui-backdrop) {
     position: absolute;
     inset: 0;
@@ -330,7 +322,8 @@
       grid-area: 1 / 1;
     }
 
-    & > [aria-hidden='true'] {
+    &[aria-pressed='true'] > :first-child,
+    &[aria-pressed='false'] > :last-child {
       opacity: 0;
     }
   }

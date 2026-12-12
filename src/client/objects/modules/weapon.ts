@@ -246,15 +246,18 @@ export class Weapon extends Module {
         ...part,
         // Function-based points have no automatic bounds. Cover both ends of
         // the deployment slide; mirroring preserves distance from the mount.
-        radius: (segment: Segment) =>
-          spec.telescoping
-            ? radius
-            : segment.mount?.retractionDistance === undefined
-              ? defaultRadius
-              : Math.max(
-                  radius,
-                  radiusOf(part.points, [retractionDistance(segment), 0]),
-                ),
+        radius: (segment: Segment) => {
+          if (spec.telescoping) return radius;
+
+          if (segment.mount?.retractionDistance === undefined) {
+            return defaultRadius;
+          }
+
+          return Math.max(
+            radius,
+            radiusOf(part.points, [retractionDistance(segment), 0]),
+          );
+        },
         points: (segment: Segment) => {
           const distance =
             retractionDistance(segment) * (1 - progressOf(segment));

@@ -422,11 +422,11 @@ Reflect.set(window, 'perf-capture', async action => {
   if(action==='/measure'){
     const shieldActiveAtCaptureStart=twoShipDestructions ? player.ship.moduleActive({module:m8.ShieldGeneratorXs}) : undefined;
     const result=await (${measureGameplay({ milliseconds: seconds === undefined ? undefined : seconds * 1000, trace }).replaceAll('window.perfFixture', 'perfFixture')});
-    const overlay = document.querySelector('.hud > .hud-overlay');
+    const panelGroup = document.querySelector('.hud > .hud-panels');
     const selectors = ['.hud-modules', '.hud-stores', '.hud-sector', '.hud-credits', '.hud-target', '.hud-map'];
     let hudPanels = 0;
     const panels = Object.fromEntries(selectors.map(selector => {
-      const element = overlay?.querySelector(selector);
+      const element = panelGroup?.querySelector(selector);
       hudPanels += Number(Boolean(element));
       const style = element && getComputedStyle(element);
       return [selector.slice(5), Boolean(element && element.getClientRects().length && style.visibility !== 'hidden' && Number(style.opacity) > 0)];
@@ -446,7 +446,7 @@ Reflect.set(window, 'perf-capture', async action => {
       ['audio-state',Reflect.get(window,'perf-audio-context')?.state || 'absent'],
       ['browser-errors',Reflect.get(window,'perf-errors')],
       ['hud-panels',hudPanels],['hud-visible',Object.values(panels).filter(Boolean).length],['hud-panel-visibility',panels],
-      ['hud-overlay-visible',Boolean(overlay && Number(getComputedStyle(overlay).opacity) > 0)],
+      ['hud-overlay-visible',Boolean(panelGroup && Number(getComputedStyle(panelGroup).opacity) > 0)],
       ['scene-surfaces',document.querySelectorAll('.world-surface').length],
       ['surface-style-errors',[...document.querySelectorAll('.world-surface')].filter(element=>!element.style.cssText.includes('matrix(') || element.style.cssText.includes('NaN')).length],
       ['background-style-errors',[...document.querySelectorAll('.background-layer')].filter(element=>!element.style.cssText.includes('translate(')).length],

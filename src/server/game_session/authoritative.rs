@@ -758,6 +758,14 @@ impl AuthoritativeSession {
                 id: portal.object.id,
                 position: portal.object.position,
                 name: portal.object.name.clone(),
+                radius: portal.object.radius,
+                definition_id: if portal.gate.is_some()
+                    || account.traversed_wormholes.contains(&portal.connection_id)
+                {
+                    portal.destination_sector.clone()
+                } else {
+                    String::new()
+                },
                 ..MapMarker::default()
             })
         }));

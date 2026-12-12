@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
+import { buildPrePlugin } from '../../plugins/build-plugins.ts';
 
 const noop = () => {};
 
@@ -135,6 +136,7 @@ Object.assign(globalThis, {
 
 const server = await createServer({
   configFile: false,
+  plugins: [buildPrePlugin({ DEBUG: true })],
   server: { middlewareMode: true, ws: false, watch: null },
   optimizeDeps: { noDiscovery: true, include: [] },
   appType: 'custom',

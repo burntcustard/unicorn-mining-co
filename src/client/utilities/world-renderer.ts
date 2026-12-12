@@ -603,13 +603,14 @@ export class WorldRenderer {
     g.uniform4fv(this.uniforms.get('u_axis')!, axis);
   }
   blend(bounds: number[]) {
-    const g = this.gl,
-      mode =
-        this.globalCompositeOperation === 'lighten'
-          ? 2
-          : this.globalCompositeOperation === 'lighter'
-            ? 1
-            : 0;
+    const g = this.gl;
+    let mode = 0;
+
+    if (this.globalCompositeOperation === 'lighten') {
+      mode = 2;
+    } else if (this.globalCompositeOperation === 'lighter') {
+      mode = 1;
+    }
 
     g.uniform1i(this.uniforms.get('u_blend')!, mode);
     g.uniform1f(this.uniforms.get('u_alpha')!, this.globalAlpha);

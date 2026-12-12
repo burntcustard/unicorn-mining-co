@@ -1,56 +1,50 @@
-import { type GalacticMap } from '../protocol/network';
+import { type GalacticMap, type MapMarker } from '../protocol/network';
 
-export const findSectorRoute = ({
+export type Route = [link: number, sector: number][];
+
+export const sectorRoutes = ({
   map,
-  destination,
   currentSector = map.currentSector,
 }: {
   map: GalacticMap;
-  destination: number;
   currentSector?: number;
 }) => {
-  const route: [linkIndex: number, sectorIndex: number][] = [];
+  const routes = new Map<number, Route>();
 
-  if (
-    currentSector === destination ||
-    !map.sectors[currentSector] ||
-    !map.sectors[destination]
-  ) {
-    return route;
-  }
+  if (!map.sectors[currentSector]) return routes;
 
-  const neighbors = map.sectors.map(() => [] as [number, number][]);
+  const neighbors = map.sectors.map((): Route => []);
 
   [...map.links, ...map.wormholeLinks].forEach(([from, to], link) => {
-    neighbors[from].push([to, link]);
-    neighbors[to].push([from, link]);
+    neighbors[from].push([link, to]);
+    neighbors[to].push([link, from]);
   });
 
-  // Insertion order lets the predecessor map double as the breadth-first queue.
-  const previous = new Map<number, [sector: number, link: number]>([
-    [currentSector, [currentSector, -1]],
-  ]);
+  // Map insertion order gives us a breadth-first queue.
+  routes.set(currentSector, []);
 
-  for (const sector of previous.keys()) {
-    if (sector === destination) break;
-
-    for (const [neighbor, link] of neighbors[sector]) {
-      if (!previous.has(neighbor)) previous.set(neighbor, [sector, link]);
+  for (const [sector, route] of routes) {
+    for (const jump of neighbors[sector]) {
+      if (!routes.has(jump[1])) routes.set(jump[1], [...route, jump]);
     }
   }
 
-  let sector = destination;
+  return routes;
+};
 
-  while (sector !== currentSector) {
-    const step = previous.get(sector);
+export const portalForRoute = ({
+  map,
+  route,
+}: {
+  map: GalacticMap;
+  route: Route;
+}) => {
+  if (!route.length) return;
 
-    if (!step) break;
+  const [link, sector] = route[0];
+  const kind = link < map.links.length ? 'jumpGate' : 'wormhole';
+  const destination = map.sectors[sector].id;
 
-    const [origin, link] = step;
-
-    route.push([link, sector]);
-    sector = origin;
-  }
-
-  return route.reverse();
+  return (marker: Pick<MapMarker, 'kind' | 'definitionId'>) =>
+    marker.kind === kind && marker.definitionId === destination;
 };

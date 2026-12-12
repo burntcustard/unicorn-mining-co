@@ -132,7 +132,7 @@ export class GameObject {
     this.dead = true;
     const resident: GameObject | undefined = this.world?.entities.get(this.id);
 
-    if (resident === this) this.world?.entities.delete(this.id);
+    if (resident === this) this.world.entities.delete(this.id);
 
     // Registries are shared by their members, so preserve the array identity.
     this.collections.forEach((list) => {

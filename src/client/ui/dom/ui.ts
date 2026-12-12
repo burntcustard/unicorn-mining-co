@@ -1,3 +1,4 @@
+import { elementFromHtml } from '../components/element';
 import './ui.css';
 import './notifications.css';
 import { backdropBlur, hideUi } from './graphics';
@@ -26,10 +27,7 @@ export type Screen = {
 };
 
 export const createScreen = (html: string) => {
-  const template = document.createElement('template');
-
-  template.innerHTML = html;
-  const element = template.content.firstElementChild as HTMLElement;
+  const element = elementFromHtml(html);
   const controller = new AbortController();
 
   return {
@@ -117,6 +115,11 @@ export const menuRowFilter = (selector: string) => {
   };
 };
 
+const verticalDirection = (key: string) => {
+  if (key === 'ArrowUp') return -1;
+  return key === 'ArrowDown' ? 1 : 0;
+};
+
 export const focusMenuTarget = (
   target: HTMLElement | undefined,
   key: string,
@@ -124,7 +127,7 @@ export const focusMenuTarget = (
   if (!target || target === document.activeElement) return;
 
   const play = () => {
-    playNavigationSound(key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0);
+    playNavigationSound(verticalDirection(key));
   };
 
   // Focus confirms the move before the docked focusin handler renders details.
@@ -138,17 +141,12 @@ const root =
 
 root.className = 'hud ui-surface';
 
-const hudElement = document.createElement('div');
-
-hudElement.className = 'hud-overlay';
-root.append(hudElement);
-
 if (!root.isConnected) document.body.append(root);
 
 mountNotifications(root);
 
 const updateGraphics = () => {
-  hudElement.style.opacity = hideUi ? '0' : '';
+  root.style.setProperty('--hud-opacity', hideUi ? '0' : '');
   setToastNotificationsHidden(hideUi);
   root.style.setProperty(
     '--ui-backdrop-filter',
@@ -299,16 +297,19 @@ export const ui = (() => {
       return;
     }
 
-    const direction = ['ArrowRight', 'ArrowDown'].includes(event.key)
-      ? 1
-      : ['ArrowLeft', 'ArrowUp'].includes(event.key)
-        ? -1
-        : 0;
+    const vertical = verticalDirection(event.key);
+    let direction = vertical;
+
+    if (event.key === 'ArrowRight') {
+      direction = 1;
+    } else if (event.key === 'ArrowLeft') {
+      direction = -1;
+    }
+
     const screen = stack.at(-1)?.element;
 
     if (!direction || !screen) return;
     const focused = screen.querySelector<HTMLElement>(':focus');
-    const vertical = ['ArrowUp', 'ArrowDown'].includes(event.key);
 
     if (
       focused?.matches('select') &&
@@ -361,7 +362,6 @@ export const ui = (() => {
 
   return {
     element,
-    hudElement,
     push,
     back,
     clear,

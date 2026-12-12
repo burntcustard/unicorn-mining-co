@@ -7,11 +7,15 @@ export const withAlpha = ({
 }: {
   color: string;
   alpha?: number;
-}) =>
-  alpha === 1
-    ? color
-    : `${color.length === 4 ? color.replace(/[\da-f]/gi, (digit) => digit + digit) : color}${Math.round(
-        alpha * 255,
-      )
-        .toString(16)
-        .padStart(2, '0')}`;
+}) => {
+  if (alpha === 1) return color;
+  const hex =
+    color.length === 4
+      ? color.replace(/[\da-f]/gi, (digit) => digit + digit)
+      : color;
+  const opacity = Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, '0');
+
+  return `${hex}${opacity}`;
+};

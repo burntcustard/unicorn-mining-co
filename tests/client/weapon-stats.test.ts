@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { Autogun, Laser } from '../../src/client/objects/modules';
-import {
-  moduleWeaponDps,
-  moduleWeaponMarkup,
-} from '../../src/client/ui/dom/module-details';
+import { WeaponStats } from '../../src/client/ui/components/dock/weapon-stats';
+import { moduleWeaponDps } from '../../src/client/ui/module-stats';
 import { exampleWeapon } from '../../src/specs/modules/offense/example-weapon';
 
 const displayed = (markup: string, label: string) =>
@@ -19,7 +17,7 @@ const weapon = new Autogun({
   projectile: { ...exampleWeapon.projectile, explosion: blast },
 });
 
-const details = moduleWeaponMarkup(weapon);
+const details = WeaponStats({ module: weapon });
 
 assert.equal(displayed(details, 'Damage'), '7.12');
 assert.equal(displayed(details, 'DPS'), undefined);
@@ -28,7 +26,7 @@ assert.equal(displayed(details, 'ROF'), '0.33/s');
 assert.equal(displayed(details, 'AOE'), '18 m');
 
 const beam = new Laser({ damage: 0.15 });
-const beamDetails = moduleWeaponMarkup(beam);
+const beamDetails = WeaponStats({ module: beam });
 
 assert.equal(displayed(beamDetails, 'Damage'), undefined);
 assert.equal(displayed(beamDetails, 'DPS'), '4.5');

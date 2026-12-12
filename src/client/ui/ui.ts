@@ -9,9 +9,14 @@ export const renderUI = (
   game: GameState,
   stations: Array<{ position: Vec.Value; radius: number }>,
   {
+    nextPortal,
     shipDestroyed,
     shipStranded,
-  }: { shipDestroyed: boolean; shipStranded: boolean },
+  }: {
+    nextPortal?: (typeof stations)[number];
+    shipDestroyed: boolean;
+    shipStranded: boolean;
+  },
 ) => {
   if (!shipDestroyed && !shipStranded && !game.uiVisible) return;
 
@@ -19,11 +24,13 @@ export const renderUI = (
   game.ctx.globalAlpha = 1;
 
   if (shipDestroyed || shipStranded) {
-    const message = shipDestroyed
-      ? 'YOU DIED - PRESS ANY KEY TO RESPAWN'
-      : player.ship.fuel <= 0
-        ? 'OUT OF FUEL - PRESS R TO RESPAWN'
-        : 'NO THRUSTER - PRESS R TO RESPAWN';
+    let message = 'YOU DIED - PRESS ANY KEY TO RESPAWN';
+
+    if (!shipDestroyed) {
+      const reason = player.ship.fuel <= 0 ? 'OUT OF FUEL' : 'NO THRUSTER';
+
+      message = `${reason} - PRESS R TO RESPAWN`;
+    }
 
     renderText({
       game,
@@ -41,6 +48,10 @@ export const renderUI = (
   }
 
   renderIndicators(game, stations, colors.green[2], 10000);
+
+  if (nextPortal) {
+    renderIndicators(game, [nextPortal], colors.orange[2], Infinity);
+  }
 
   renderFps({ game, x: game.uiWidth / 2 - 40, y: game.uiHeight - 65 });
 

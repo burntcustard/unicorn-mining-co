@@ -9,6 +9,15 @@
     grid-template-rows: var(--hud-heading-height) auto minmax(0, 1fr) auto auto;
   }
 
+  .hud-panels {
+    display: grid;
+    grid-area: 1 / 1 / -1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    gap: inherit;
+    opacity: var(--hud-opacity, 1);
+  }
+
   .hud-telemetry {
     pointer-events: auto;
     min-width: 300px;

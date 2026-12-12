@@ -15,5 +15,11 @@
     "unicorn/no-empty-file": "off",
     "typescript/no-floating-promises": "off",
     "typescript/no-useless-default-assignment": "off"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/client/**/*.{ts,tsx}"],
+      "rules": { "eslint/no-nested-ternary": "error" }
+    }
+  ]
 }

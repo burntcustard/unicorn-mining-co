@@ -68,7 +68,7 @@ export const mergeModuleStates = (
 
     const before = previous?.modules?.[index];
 
-    if (!before || previous?.modules?.length !== modules.length) {
+    if (!before || previous.modules.length !== modules.length) {
       throw new Error('Missing module baseline');
     }
 
@@ -221,6 +221,10 @@ export function decodeBinarySnapshot(
   };
 
   const vector = () => Vec.create(number() as number, number() as number);
+  const motionVector = (packed: boolean) =>
+    packed ? Vec.create(motionNumber(2), motionNumber(2)) : vector();
+  const angularMotion = (packed: boolean) =>
+    packed ? motionNumber(3) : number();
 
   const control = () => {
     const code = byte();
@@ -636,11 +640,7 @@ export function decodeBinarySnapshot(
           break;
 
         case BinaryField.position:
-          entity.position = clear
-            ? null
-            : packedMotion
-              ? Vec.create(motionNumber(2), motionNumber(2))
-              : vector();
+          entity.position = clear ? null : motionVector(packedMotion);
           break;
 
         case BinaryField.radius:
@@ -656,19 +656,11 @@ export function decodeBinarySnapshot(
           break;
 
         case BinaryField.rotation:
-          entity.rotation = clear
-            ? null
-            : packedMotion
-              ? motionNumber(3)
-              : number();
+          entity.rotation = clear ? null : angularMotion(packedMotion);
           break;
 
         case BinaryField.spin:
-          entity.spin = clear
-            ? null
-            : packedMotion
-              ? motionNumber(3)
-              : number();
+          entity.spin = clear ? null : angularMotion(packedMotion);
           break;
 
         case BinaryField.segments:
@@ -684,11 +676,7 @@ export function decodeBinarySnapshot(
           break;
 
         case BinaryField.velocity:
-          entity.velocity = clear
-            ? null
-            : packedMotion
-              ? Vec.create(motionNumber(2), motionNumber(2))
-              : vector();
+          entity.velocity = clear ? null : motionVector(packedMotion);
           break;
 
         case BinaryField.storedPower:

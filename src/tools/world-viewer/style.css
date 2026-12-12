@@ -31,37 +31,38 @@ fieldset label {
   align-items: center;
 }
 
-.legend i {
+.legend li::before {
+  content: '';
   width: 0.6rem;
   height: 0.6rem;
   border-radius: 50%;
 }
 
-.mixed {
+.legend .mixed::before {
   background: #8fb7ba;
 }
 
-.gold {
+.legend .gold::before {
   background: #ffd54a;
 }
 
-.amethyst {
+.legend .amethyst::before {
   background: #c86cff;
 }
 
-.station {
+.legend .station::before {
   background: #fff;
 }
 
-.wreck {
+.legend .wreck::before {
   background: #ff9966;
 }
 
-.gate {
+.legend .gate::before {
   background: #45d6c5;
 }
 
-.wormhole {
+.legend .wormhole::before {
   background: #b89aff;
 }
 

@@ -1,4 +1,4 @@
-import html from './main-menu.html?raw';
+import { MainMenu } from '../components/main-menu';
 import { createScreen, query } from './ui';
 import { playerIdStorageKey, verifyIdentity, type Identity } from './identity';
 import { version } from '../../../../package.json';
@@ -18,7 +18,7 @@ export const createMainMenu = ({
   onPrepare: () => Promise<unknown>;
   onNavigate: (destination: string) => Promise<void>;
 }) => {
-  const screen = createScreen(html);
+  const screen = createScreen(MainMenu());
   const play = query<HTMLButtonElement>(screen.element, '[data-action="play"]');
 
   query(screen.element, '.ui-version').textContent = `v${version}`;

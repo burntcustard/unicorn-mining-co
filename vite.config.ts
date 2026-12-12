@@ -1,3 +1,4 @@
+import { pagePlugin } from './plugins/page.ts';
 import {
   viteBackground,
   buildHtmlPlugin,
@@ -31,8 +32,8 @@ export default defineConfig(
               ? [
                   purgeCSS({
                     content: [
-                      'index.html',
-                      'src/client/**/*.{html,ts,svg}',
+                      'index.tsx',
+                      'src/client/**/*.{ts,tsx,svg}',
                       'src/specs/**/*.ts',
                     ],
                     // Interaction states are supplied by the browser, not markup.
@@ -64,6 +65,7 @@ export default defineConfig(
         },
       },
       plugins: [
+        pagePlugin(),
         buildHtmlPlugin(),
         buildPrePlugin(flags),
         viteBackground(flags),

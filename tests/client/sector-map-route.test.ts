@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { type GalacticMap } from '../../src/client/protocol/network';
-import { findSectorRoute } from '../../src/client/ui/sector-map-route';
+import {
+  portalForRoute,
+  sectorRoutes,
+} from '../../src/client/ui/sector-map-route';
 
 const map: GalacticMap = {
   sectors: Array.from({ length: 6 }, (_, index) => ({
@@ -20,13 +23,16 @@ const map: GalacticMap = {
   enabledCount: 6,
 };
 
-assert.deepEqual(findSectorRoute({ map, destination: 3 }), [
+const routes = sectorRoutes({ map });
+
+assert.deepEqual(routes.get(3), [
   [3, 4],
   [4, 3],
 ]);
-assert.deepEqual(findSectorRoute({ map, destination: 5 }), []);
-assert.deepEqual(findSectorRoute({ map, destination: 8 }), []);
-assert.deepEqual(findSectorRoute({ map, destination: 0 }), []);
+assert(!routes.has(5));
+assert(!routes.has(8));
+assert.deepEqual(routes.get(0), []);
+assert.equal(sectorRoutes({ map, currentSector: 8 }).size, 0);
 
 const discovered: GalacticMap = {
   ...map,
@@ -36,18 +42,29 @@ const discovered: GalacticMap = {
   ],
 };
 
+const fromStart = sectorRoutes({ map: discovered });
+const fromSector3 = sectorRoutes({ map: discovered, currentSector: 3 });
+
 assert.deepEqual(
-  findSectorRoute({ map: discovered, destination: 3 }),
+  fromStart.get(2),
+  [
+    [0, 1],
+    [1, 2],
+  ],
+  'the first route in link order wins a tie with a wormhole route',
+);
+assert.deepEqual(
+  fromStart.get(3),
   [[5, 3]],
   'a discovered wormhole can shorten the route in either direction',
 );
 assert.deepEqual(
-  findSectorRoute({ map: discovered, currentSector: 3, destination: 0 }),
+  fromSector3.get(0),
   [[5, 0]],
   'an updated current sector can route over the painted map',
 );
 assert.deepEqual(
-  findSectorRoute({ map: discovered, currentSector: 3, destination: 5 }),
+  fromSector3.get(5),
   [
     [2, 2],
     [6, 5],
@@ -55,10 +72,25 @@ assert.deepEqual(
   'each jump identifies its combined link index and the sector reached next',
 );
 assert.deepEqual(
-  findSectorRoute({ map: discovered, currentSector: 5, destination: 3 }),
+  sectorRoutes({ map: discovered, currentSector: 5 }).get(3),
   [
     [6, 2],
     [2, 3],
   ],
   'traveling the opposite way reverses the edge order and flips each endpoint',
 );
+
+const gate = portalForRoute({ map: discovered, route: fromSector3.get(5)! });
+
+const wormhole = portalForRoute({
+  map: discovered,
+  route: sectorRoutes({ map: discovered, currentSector: 2 }).get(5)!,
+});
+
+assert(gate && wormhole);
+assert(gate({ kind: 'jumpGate', definitionId: '2' }));
+assert(!gate({ kind: 'jumpGate', definitionId: '5' }));
+assert(!gate({ kind: 'wormhole', definitionId: '2' }));
+assert(wormhole({ kind: 'wormhole', definitionId: '5' }));
+assert(!wormhole({ kind: 'wormhole', definitionId: '' }));
+assert.equal(portalForRoute({ map, route: routes.get(0)! }), undefined);

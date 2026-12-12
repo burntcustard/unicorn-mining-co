@@ -1,4 +1,4 @@
-import html from './profile.html?raw';
+import { ProfileScreen } from '../components/profile-screen';
 import { createScreen, query, ui } from './ui';
 
 export const createProfile = ({
@@ -6,7 +6,7 @@ export const createProfile = ({
 }: {
   onSave: (displayName: string) => Promise<void>;
 }) => {
-  const screen = createScreen(html);
+  const screen = createScreen(ProfileScreen());
   const input = query<HTMLInputElement>(screen.element, 'input');
   const status = query(screen.element, '.ui-status');
   const form = query<HTMLFormElement>(screen.element, 'form');
