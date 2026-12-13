@@ -41,15 +41,20 @@ export const reconcileRows = (element: HTMLElement, html: string) => {
 
     for (const child of source.childNodes) {
       const key = child instanceof Element && child.getAttribute('data-key');
-      const matching = key
-        ? rows.get(key)
-        : cursor?.nodeType === child.nodeType &&
-            (!(child instanceof Element) ||
-              (cursor instanceof Element &&
-                cursor.localName === child.localName &&
-                !cursor.hasAttribute('data-key')))
-          ? cursor
-          : undefined;
+      let matching: ChildNode | undefined;
+
+      if (key) {
+        matching = rows.get(key);
+      } else if (
+        cursor?.nodeType === child.nodeType &&
+        (!(child instanceof Element) ||
+          (cursor instanceof Element &&
+            cursor.localName === child.localName &&
+            !cursor.hasAttribute('data-key')))
+      ) {
+        matching = cursor;
+      }
+
       const node = matching || child.cloneNode(false);
 
       if (node !== cursor) {

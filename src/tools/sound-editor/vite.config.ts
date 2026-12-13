@@ -1,3 +1,4 @@
+import { pagePlugin } from '../../../plugins/page.ts';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
@@ -23,6 +24,7 @@ export default defineConfig(({ command }) => {
     root: fileURLToPath(new URL('.', import.meta.url)),
     server: { port: 3100 },
     plugins: [
+      pagePlugin(),
       {
         name: 'sound-editor-data',
         configureServer(server) {

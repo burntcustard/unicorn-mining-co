@@ -1,3 +1,4 @@
+import { pagePlugin } from '../../../plugins/page.ts';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { buildPrePlugin } from '../../../plugins/build-plugins.ts';
@@ -11,6 +12,7 @@ export default defineConfig(({ command }) => {
     root: fileURLToPath(new URL('.', import.meta.url)),
     server: { port: 3100 },
     plugins: [
+      pagePlugin(),
       buildPrePlugin({ DEBUG: true }),
       {
         name: 'viewer-sources',

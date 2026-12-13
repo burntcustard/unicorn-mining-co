@@ -46,11 +46,25 @@ const isolated = fitSectorMap({
 assert.equal(isolated.labels.length, 1);
 assert(Math.abs(isolated.labels[0].gap - options.radius - 8) < 0.000001);
 
-for (const wormholes of [[], options.wormholes]) {
-  const result = fitSectorMap({ ...options, wormholes });
-  const links = [...options.gates, ...wormholes];
+// Fitting all five labels here requires moving a neighbor of the blocked marker.
+const crowded = {
+  ...options,
+  width: 310,
+  height: 106,
+  points: [
+    Vec.create(55, 50),
+    Vec.create(125, 55),
+    Vec.create(195, 48),
+    Vec.create(260, 52),
+    Vec.create(290, 91),
+  ],
+};
 
-  assert.equal(result.labels.length, options.points.length);
+for (const map of [{ ...options, wormholes: [] }, options, crowded]) {
+  const result = fitSectorMap(map);
+  const links = [...map.gates, ...map.wormholes];
+
+  assert.equal(result.labels.length, map.points.length);
 
   for (const [from, to] of links) {
     const { x, y } = Vec.subtract(result.points[from], result.points[to]);
@@ -64,19 +78,24 @@ for (const wormholes of [[], options.wormholes]) {
 
   for (const [index, label] of result.labels.entries()) {
     const { left, top, right, bottom } = label.box;
-    const bounds = options.labelBounds(label.index);
+    const bounds = map.labelBounds(label.index);
     const gapToBox = (x: number, y: number) =>
       Math.hypot(
         Math.max(0, left - x, x - right),
         Math.max(0, top - y, y - bottom),
       );
 
+    assert(
+      left >= 3 &&
+        top >= 3 &&
+        right <= map.width - 3 &&
+        bottom <= map.height - 3,
+    );
     assert(Math.abs(left - (label.position.x + bounds[0])) < 0.000001);
     assert(Math.abs(top - (label.position.y + bounds[1])) < 0.000001);
 
     result.points.forEach(({ x, y }, sector) => {
-      const radius =
-        sector === label.index ? options.radius : options.selectionExtent;
+      const radius = sector === label.index ? map.radius : map.selectionExtent;
       const gap = gapToBox(x, y) - radius;
 
       if (label.index === sector) {
@@ -94,7 +113,7 @@ for (const wormholes of [[], options.wormholes]) {
       const end = result.points[to];
       const samples = Math.ceil(Vec.distance(start, end) * 4);
       const related = label.index === from || label.index === to;
-      const minimum = (related ? 4 : 24) + options.linkWidth / 2;
+      const minimum = (related ? 4 : 24) + map.linkWidth / 2;
 
       for (let step = 0; step <= samples; step++) {
         const x = start.x + ((end.x - start.x) * step) / samples;

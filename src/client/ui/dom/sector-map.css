@@ -68,14 +68,14 @@
     padding-top: 1rem;
   }
 
-  .sector-map-sample {
-    display: inline-block;
+  .sector-map-sample::before {
+    content: '';
     width: 1.6rem;
     border-bottom: 0.2rem solid var(--ui-line);
+  }
 
-    &.sector-map-wormhole {
-      border-bottom-style: dashed;
-    }
+  .sector-map-wormhole::before {
+    border-bottom-style: dashed;
   }
 
   .sector-map-current {

@@ -108,12 +108,15 @@ export const renderMinimap = ({
     const pose = poses.get(object.id) || object;
     const offset = offsetAt(pose.position);
 
-    const markerRadius =
-      object.id === target?.id
-        ? 14 * displayScale + iconStrokeWidth
-        : object.kind === 'asteroid' || object.kind === 'item'
-          ? asteroidRadius + iconStrokeWidth
-          : iconRadius + iconStrokeWidth * 1.5;
+    let markerRadius: number;
+
+    if (object.id === target?.id) {
+      markerRadius = 14 * displayScale + iconStrokeWidth;
+    } else if (object.kind === 'asteroid' || object.kind === 'item') {
+      markerRadius = asteroidRadius + iconStrokeWidth;
+    } else {
+      markerRadius = iconRadius + iconStrokeWidth * 1.5;
+    }
 
     if (Vec.lengthSquared(offset) > (148 + markerRadius) ** 2) return;
 

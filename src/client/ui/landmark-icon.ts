@@ -32,7 +32,8 @@ export const renderLandmarkIcon = ({
     return false;
   }
 
-  const sides = kind === 'jumpGate' ? 8 : definitionId === 'corral-6' ? 6 : 5;
+  const stationSides = definitionId === 'corral-6' ? 6 : 5;
+  const sides = kind === 'jumpGate' ? 8 : stationSides;
   const ringRadius = radius * (kind === 'jumpGate' ? 0.45 : 0.75);
 
   const ring = (color: string, start: number, end: number) => {

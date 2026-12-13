@@ -1,3 +1,4 @@
+import { pagePlugin } from '../../../plugins/page.ts';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { exportSectorMapJson } from './export-sector-map.ts';
@@ -15,6 +16,7 @@ export default defineConfig(({ command }) => {
     root: fileURLToPath(new URL('.', import.meta.url)),
     server: { port: 3100, watch: { ignored: ['**/target/**'] } },
     plugins: [
+      pagePlugin(),
       {
         name: 'world-viewer-sources',
         configureServer(server) {

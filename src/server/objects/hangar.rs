@@ -1,6 +1,6 @@
 //! Hangar prices and services shared by active and stored ships.
 
-use crate::protocol::{DockAction, valid_display_name};
+use crate::protocol::DockAction;
 use crate::specs::Catalog;
 
 use super::ship::Ship;
@@ -50,11 +50,16 @@ impl Station {
 
 impl Ship {
     pub fn rename_in_hangar(&mut self, name: &str) -> Result<(), &'static str> {
-        let name = name.trim();
-        if name.is_empty() || !valid_display_name(name) || name.chars().any(char::is_control) {
-            return Err("Enter a ship name from 1 to 16 characters.");
+        let trimmed = name.trim();
+        if trimmed.is_empty()
+            || name.len() > 16
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-'))
+        {
+            return Err("Use 1 to 16 letters (A-Z, a-z), digits (0-9), spaces or hyphens.");
         }
-        self.craft.object.name = name.to_owned();
+        self.craft.object.name = trimmed.to_owned();
         Ok(())
     }
 

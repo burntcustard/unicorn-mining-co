@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
 import { rolldown } from 'rolldown';
+import page from '../../index.tsx';
+import { CreditsScreen } from '../../src/client/ui/components/credits-screen';
+import { DockedScreen } from '../../src/client/ui/components/dock/docked-screen';
+import { MainMenu } from '../../src/client/ui/components/main-menu';
+import { ProfileScreen } from '../../src/client/ui/components/profile-screen';
 import {
   buildHtmlPlugin,
   viteBackground,
@@ -242,31 +247,16 @@ assert.equal(
   'HTML minification removes layout whitespace but preserves prose and preformatted text',
 );
 
-for (const file of readdirSync('src/client/ui/dom').filter((file) =>
-  file.endsWith('.html'),
-)) {
-  const code = await htmlPlugin.load(
-    resolve('src/client/ui/dom', file) + '?raw',
-  );
-
-  assert(code, `${file} is minified as a raw HTML module`);
-
-  const { default: fragment } = await import(
-    `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-  );
-
+for (const screen of [CreditsScreen, DockedScreen, MainMenu, ProfileScreen]) {
   assert.doesNotMatch(
-    fragment,
+    screen(),
     />\s+</,
-    `${file} has no inter-element whitespace`,
+    `${screen.name} has no inter-element whitespace`,
   );
 }
 
 // The inline boot renderer is built independently of the mangled main chunk.
-const html = await viteBackground().transformIndexHtml.handler(
-  await readFile('index.html', 'utf8'),
-  {},
-);
+const html = await viteBackground().transformIndexHtml.handler(page, {});
 const compactHtml = await htmlPlugin.transformIndexHtml.handler(html);
 const boot = compactHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 

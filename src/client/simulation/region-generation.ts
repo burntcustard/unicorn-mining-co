@@ -144,12 +144,14 @@ const featureCandidate = ({
 
   if (kind === fieldFeature) {
     const roll = random.next();
-    const resource =
-      roll < specification.richFieldAmethystChance
-        ? 1
-        : roll < specification.richFieldGoldChance
-          ? 2
-          : 4;
+    let resource = 4;
+
+    if (roll < specification.richFieldAmethystChance) {
+      resource = 1;
+    } else if (roll < specification.richFieldGoldChance) {
+      resource = 2;
+    }
+
     const radius =
       (specification.fieldRadius +
         random.next() * specification.fieldRadiusRange) /
@@ -363,25 +365,31 @@ export const makeAsteroid = ({
 }): AsteroidDescription => {
   const spikes = resource === 1;
   const gold = resource === 2;
-  const radius = round(
-    specification.asteroidBaseRadius +
-      (spikes
-        ? specification.asteroidAmethystRadius +
-          random.next() * specification.asteroidAmethystRange
-        : gold
-          ? specification.asteroidGoldRadius +
-            random.next() * specification.asteroidGoldRange
-          : specification.asteroidMixedRadius +
-            random.next() * specification.asteroidMixedRange),
-  );
+  const roll = random.next();
+  let extraRadius: number;
+
+  if (spikes) {
+    extraRadius =
+      specification.asteroidAmethystRadius +
+      roll * specification.asteroidAmethystRange;
+  } else if (gold) {
+    extraRadius =
+      specification.asteroidGoldRadius + roll * specification.asteroidGoldRange;
+  } else {
+    extraRadius =
+      specification.asteroidMixedRadius +
+      roll * specification.asteroidMixedRange;
+  }
+
+  const radius = round(specification.asteroidBaseRadius + extraRadius);
   const capacity = Math.round((radius / 50) ** 2);
-  const itemCount =
-    random.next() <
-    (resource > 3 ? specification.mixedItemChance : capacity / (capacity + 1))
-      ? spikes
-        ? 1
-        : 1 + Math.floor(random.next() * capacity)
-      : 0;
+  const itemChance =
+    resource > 3 ? specification.mixedItemChance : capacity / (capacity + 1);
+  let itemCount = 0;
+
+  if (random.next() < itemChance) {
+    itemCount = spikes ? 1 : 1 + Math.floor(random.next() * capacity);
+  }
 
   const contents = Array.from({ length: itemCount }, () =>
     resource > 3 ? randomResource({ random }) : resource,
@@ -466,12 +474,13 @@ const generateCandidates = ({
     const seed = mix(regionSeed({ worldSeed, sector, region }) ^ field.id);
     const random = createRandom(seed);
     // Rich gold fields stay sparser; small amethyst pockets hold short spikes.
-    const count =
-      field.resource === 1
-        ? specification.asteroidCounts.amethyst
-        : field.resource === 2
-          ? specification.asteroidCounts.gold
-          : specification.asteroidCounts.mixed;
+    let count: number = specification.asteroidCounts.mixed;
+
+    if (field.resource === 1) {
+      count = specification.asteroidCounts.amethyst;
+    } else if (field.resource === 2) {
+      count = specification.asteroidCounts.gold;
+    }
 
     return Array.from({ length: count }, (_, index) =>
       makeAsteroid({ seed, index, random, region, resource: field.resource }),

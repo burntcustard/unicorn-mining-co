@@ -1,3 +1,4 @@
+import { pagePlugin } from '../../../plugins/page.ts';
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -51,6 +52,7 @@ export default defineConfig(async ({ command }) => {
     root: fileURLToPath(new URL('.', import.meta.url)),
     server: { port: 3100 },
     plugins: [
+      pagePlugin(),
       {
         name: 'gemetric-font-preview',
         configureServer(server) {

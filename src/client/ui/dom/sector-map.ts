@@ -1,13 +1,14 @@
+import { SectorMapScreen } from '../components/sector-map-screen';
 import './sector-map.css';
 import { colors } from '../../../specs/colors';
 import { bindingLabel, defaultKeybindings } from '../../input/keybindings';
-import { type GalacticMap } from '../../protocol/network';
+import { type GalacticMap, type MapMarker } from '../../protocol/network';
 import { withAlpha } from '../../utilities/color';
 import { sinCos } from '../../utilities/sin-cos';
 import * as Vec from '../../utilities/vector';
 import { rotateInto } from '../../utilities/vector-math';
 import { cornerHexagonPath } from '../path-outline';
-import { findSectorRoute } from '../sector-map-route';
+import { portalForRoute, sectorRoutes, type Route } from '../sector-map-route';
 import {
   type SectorLabelMetrics,
   type SectorMapRequest,
@@ -49,28 +50,22 @@ const sameSectors = (left: GalacticMap, right: GalacticMap) =>
     );
   });
 
-const sameLayout = (left: GalacticMap, right: GalacticMap) =>
-  sameLinks(left.links, right.links) &&
-  sameLinks(left.wormholeLinks, right.wormholeLinks) &&
-  sameSectors(left, right);
+const sameGeometry = (left: GalacticMap, right: GalacticMap) =>
+  sameLinks(left.links, right.links) && sameSectors(left, right);
 
 type MapPlot = {
   map: GalacticMap;
   measurements: SectorLabelMetrics[];
   result: SectorMapResult;
-  request: SectorMapRequest;
+  request: (wormholes: GalacticMap['wormholeLinks']) => SectorMapRequest;
 };
-
-type Route = ReturnType<typeof findSectorRoute>;
 
 type NavigationPaint = {
   currentSector: number;
   hoveredSector: number;
   waypoint: number;
-  waypointLinks: Set<number>;
-  waypointSectors: Set<number>;
+  waypointRoute: Route;
   route: Route;
-  progress: number;
 };
 
 const fitPointsToPlot = (
@@ -105,7 +100,7 @@ const preparePlot = ({
   map: GalacticMap;
   worldSeed: number;
 }): MapPlot => {
-  const { sectors, links, enabledCount, wormholeLinks } = map;
+  const { sectors, links, enabledCount } = map;
   const cells = sectors.map(({ id, cell }): [string, [number, number]] => [
     id,
     cell,
@@ -153,16 +148,19 @@ const preparePlot = ({
     ];
   });
 
+  const key = JSON.stringify([worldSeed, enabledCount, sectors, links]);
+  const grid = cells.map(([, cell]) => cell);
+
   return {
     map,
     measurements,
     result: [points, []],
-    request: [
-      JSON.stringify([worldSeed, enabledCount, sectors, links]),
+    request: (wormholes) => [
+      key,
       points,
-      cells.map(([, cell]) => cell),
+      grid,
       links,
-      wormholeLinks,
+      wormholes,
       enabledCount,
       [plotWidth, plotHeight],
       [radius, selectionExtent, linkWidth],
@@ -172,7 +170,7 @@ const preparePlot = ({
   };
 };
 
-const paintPlot = (
+const createPlotPainter = (
   ctx: CanvasRenderingContext2D,
   { map, result: [points, labels] }: MapPlot,
   linkColor: string,
@@ -181,30 +179,28 @@ const paintPlot = (
     currentSector,
     hoveredSector,
     waypoint,
-    waypointLinks,
-    waypointSectors,
+    waypointRoute,
     route,
-    progress,
   }: NavigationPaint,
 ) => {
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, plotWidth, plotHeight);
-
   const mutedColor = colors.gray[2];
   const brightColor = colors.white[2];
-  const waypointColor = colors.green[2];
-  const reached = route.slice(0, Math.floor(progress));
-  const brightLinks = new Set(reached.map(([link]) => link));
-  const brightSectors = new Set(reached.map(([, sector]) => sector));
-  const wholeJumps = reached.length;
-  const [activeLink, nextSector] = route[wholeJumps] ?? [];
-  const fraction = progress - wholeJumps;
-  const isGlowing = (index: number) =>
-    brightSectors.has(index) || (!route.length && index === hoveredSector);
+  const waypointColor = colors.orange[2];
+  const links = [...map.links, ...map.wormholeLinks];
+  const waypointLinks = new Set(waypointRoute.map(([link]) => link));
+  const waypointSectors = new Set(waypointRoute.map(([, sector]) => sector));
+  const linkSteps = new Map(route.map(([link], i) => [link, i + 1]));
+  const sectorSteps = new Map(route.map(([, sector], i) => [sector, i + 1]));
 
-  ctx.lineWidth = linkWidth;
-  ctx.lineCap = 'round';
-  ctx.shadowBlur = 8 * ratio;
+  waypointSectors.add(waypoint);
+
+  const path =
+    points[waypoint] &&
+    cornerHexagonPath({
+      center: Vec.create(...points[waypoint]),
+      reach: ringRadius,
+      cornerLength: Math.sqrt(radius),
+    });
 
   const strokeLink = (
     start: [number, number],
@@ -220,141 +216,121 @@ const paintPlot = (
     ctx.stroke();
   };
 
-  [...map.links, ...map.wormholeLinks].forEach(([from, to], index) => {
-    const highlighted = brightLinks.has(index);
-    const isWaypoint = waypointLinks.has(index);
-    const dashed = index >= map.links.length;
-    const color = isWaypoint
-      ? waypointColor
-      : highlighted
-        ? brightColor
-        : linkColor;
+  return (progress: number) => {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, plotWidth, plotHeight);
+    ctx.lineWidth = linkWidth;
+    ctx.lineCap = 'round';
+    ctx.shadowBlur = 8 * ratio;
 
-    ctx.setLineDash(dashed ? [linkWidth * 1.6, linkWidth * 1.7] : []);
-    strokeLink(points[from], points[to], color, highlighted);
+    const wholeJumps = Math.floor(progress);
+    const [activeLink, nextSector] = route[wholeJumps] ?? [];
+    const fraction = progress - wholeJumps;
+    const isGlowing = (index: number) =>
+      (sectorSteps.get(index) ?? Infinity) <= progress ||
+      (!route.length && index === hoveredSector);
 
-    if (index !== activeLink || fraction <= 0) return;
+    links.forEach(([from, to], index) => {
+      const highlighted = (linkSteps.get(index) ?? Infinity) <= progress;
+      const isWaypoint = waypointLinks.has(index);
+      const dashed = index >= map.links.length;
+      const activeColor = isWaypoint ? waypointColor : brightColor;
+      const color = isWaypoint || highlighted ? activeColor : linkColor;
 
-    const reverse = nextSector === from;
-    const start = points[reverse ? to : from];
-    const end = points[reverse ? from : to];
-    const head: [number, number] = [
-      start[0] + (end[0] - start[0]) * fraction,
-      start[1] + (end[1] - start[1]) * fraction,
-    ];
+      if (index === map.links.length) {
+        ctx.setLineDash([linkWidth * 1.6, linkWidth * 1.7]);
+      }
 
-    // Keep a reversed wormhole's dashes aligned with the underlying stroke.
-    if (reverse && dashed) {
-      ctx.lineDashOffset = Math.hypot(head[0] - end[0], head[1] - end[1]);
-    }
+      strokeLink(points[from], points[to], color, highlighted);
 
-    strokeLink(
-      reverse ? head : start,
-      reverse ? start : head,
-      isWaypoint ? waypointColor : brightColor,
-      true,
-    );
-    ctx.lineDashOffset = 0;
-  });
+      if (index !== activeLink || fraction <= 0) return;
 
-  ctx.setLineDash([]);
+      const reverse = nextSector === from;
+      const start = points[reverse ? to : from];
+      const end = points[reverse ? from : to];
+      const head: [number, number] = [
+        start[0] + (end[0] - start[0]) * fraction,
+        start[1] + (end[1] - start[1]) * fraction,
+      ];
 
-  points.forEach(([x, y], i) => {
-    const current = i === currentSector;
-    const glowing = isGlowing(i);
-    const color = current
-      ? colors.violet[glowing ? 2 : 1]
-      : waypointSectors.has(i)
-        ? waypointColor
-        : glowing
-          ? brightColor
-          : mutedColor;
+      // Keep a reversed wormhole's dashes aligned with the underlying stroke.
+      if (reverse && dashed) {
+        ctx.lineDashOffset = Math.hypot(head[0] - end[0], head[1] - end[1]);
+      }
 
-    ctx.fillStyle = color;
-    ctx.shadowColor = glowing ? glowColor(color) : 'transparent';
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, 2 * Math.PI);
-    ctx.fill();
-
-    if (current) {
-      ctx.beginPath();
-      ctx.arc(x, y, ringRadius, 0, 2 * Math.PI);
-      ctx.lineWidth = ringWidth;
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.stroke();
-    }
-  });
-
-  if (points[waypoint]) {
-    const [x, y] = points[waypoint];
-
-    const path = cornerHexagonPath({
-      center: Vec.create(x, y),
-      reach: ringRadius,
-      cornerLength: Math.sqrt(radius),
+      strokeLink(
+        reverse ? head : start,
+        reverse ? start : head,
+        activeColor,
+        true,
+      );
+      ctx.lineDashOffset = 0;
     });
 
-    ctx.shadowColor = isGlowing(waypoint)
-      ? glowColor(waypointColor)
-      : 'transparent';
-    ctx.strokeStyle = waypointColor;
-    ctx.lineWidth = ringWidth;
-    ctx.lineJoin = 'bevel';
-    ctx.stroke(path);
-  }
+    ctx.setLineDash([]);
 
-  ctx.shadowColor = 'transparent';
-  ctx.font = labelFont;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = labelOutline;
+    points.forEach(([x, y], i) => {
+      const current = i === currentSector;
+      const glowing = isGlowing(i);
+      let color: string = glowing ? brightColor : mutedColor;
 
-  labels.forEach(([index, x, y]) => {
-    const { name } = map.sectors[index];
-    const glowing = isGlowing(index);
+      if (current) {
+        color = colors.violet[glowing ? 2 : 1];
+      } else if (waypointSectors.has(i)) {
+        color = waypointColor;
+      }
+
+      ctx.fillStyle = color;
+      ctx.shadowColor = glowing ? glowColor(color) : 'transparent';
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.fill();
+
+      if (current) {
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, 0, 2 * Math.PI);
+        ctx.lineWidth = ringWidth;
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.stroke();
+      }
+    });
+
+    if (path) {
+      ctx.shadowColor = isGlowing(waypoint)
+        ? glowColor(waypointColor)
+        : 'transparent';
+      ctx.strokeStyle = waypointColor;
+      ctx.lineWidth = ringWidth;
+      ctx.lineJoin = 'bevel';
+      ctx.stroke(path);
+    }
 
     ctx.shadowColor = 'transparent';
-    ctx.strokeText(name, x, y);
-    ctx.fillStyle =
-      index === currentSector || glowing || waypointSectors.has(index)
-        ? brightColor
-        : mutedColor;
-    ctx.shadowColor = glowing ? glowColor(brightColor) : 'transparent';
-    ctx.fillText(name, x, y);
-  });
+    ctx.font = labelFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = labelOutline;
+
+    labels.forEach(([index, x, y]) => {
+      const { name } = map.sectors[index];
+      const glowing = isGlowing(index);
+
+      ctx.shadowColor = 'transparent';
+      ctx.strokeText(name, x, y);
+      ctx.fillStyle =
+        index === currentSector || glowing || waypointSectors.has(index)
+          ? brightColor
+          : mutedColor;
+      ctx.shadowColor = glowing ? glowColor(brightColor) : 'transparent';
+      ctx.fillText(name, x, y);
+    });
+  };
 };
 
 const createSectorMap = () => {
-  const view = createScreen(`
-    <section class="sector-map-screen ui-surface ui-backdrop h-full grid px-10 pt-7 pb-4" role="dialog" aria-modal="true" aria-labelledby="sector-map-title">
-      <header class="sector-map-header flex items-center justify-between gap-6 uppercase">
-        <h1 class="text-lg" id="sector-map-title">Sector Map</h1>
-        <div class="ui-heading-pair grid text-right" data-current-sector hidden>
-          <span class="text-muted text-sm">Current sector</span>
-          <strong class="sector-map-current text-outline text-lg"></strong>
-        </div>
-      </header>
-      <div class="sector-map-plot">
-        <div class="sector-map-layout">
-          <canvas role="img" aria-label="Sectors and their connections"></canvas>
-          <div class="sector-map-dots" role="group" aria-label="Sector waypoints"></div>
-        </div>
-        <p role="status">Loading sector map…</p>
-      </div>
-      <footer class="sector-map-footer flex flex-wrap items-center justify-between gap-3 text-muted text-sm uppercase">
-        <button type="button" class="ui-control uppercase" data-close-sector-map>
-          <kbd></kbd>
-          <span>Close</span>
-        </button>
-        <div class="flex flex-wrap items-center gap-6">
-          <span class="flex items-center gap-2"><i class="sector-map-sample" aria-hidden="true"></i>Jump Gate</span>
-          <span class="flex items-center gap-2"><i class="sector-map-sample sector-map-wormhole" aria-hidden="true"></i>Discovered Wormhole</span>
-        </div>
-      </footer>
-    </section>
-  `);
+  const view = createScreen(SectorMapScreen());
   const { element, signal } = view;
   const header = query(element, '.sector-map-header');
   const plotArea = query(element, '.sector-map-plot');
@@ -385,16 +361,10 @@ const createSectorMap = () => {
   let ratio = 0;
   let linkColor = '';
 
-  let preview:
-    | {
-        map: GalacticMap;
-        currentSector: number;
-        destination: number;
-        route: Route;
-        startedAt: number;
-      }
-    | undefined;
-
+  let routes: Map<number, Route> | undefined;
+  let matchesPortal: ReturnType<typeof portalForRoute>;
+  let preview: Route | undefined;
+  let startedAt = 0;
   let animationFrame = 0;
 
   let worker: Worker | undefined;
@@ -402,41 +372,27 @@ const createSectorMap = () => {
 
   let restoreFocus: (() => void) | undefined;
 
-  const syncDotStates = () => {
-    const currentId = map?.sectors[map.currentSector]?.id;
-
-    for (const button of buttons) {
-      if (button.value === currentId) {
-        button.setAttribute('aria-current', 'location');
-        button.removeAttribute('aria-pressed');
-      } else {
-        button.removeAttribute('aria-current');
-        button.setAttribute('aria-pressed', String(button.value === waypoint));
-      }
-    }
-  };
-
   const showPlot = (plot: MapPlot) => {
     const {
       map: { sectors },
       result: [points, labels],
     } = plot;
 
+    if (painted !== plot) routes = undefined;
     painted = plot;
     buttons.slice(sectors.length).forEach((button) => button.remove());
 
-    buttons = sectors.map(({ id, name }, index) => {
+    buttons = sectors.map(({ id }, index) => {
+      const [x, y] = points[index];
+      // Keep the same focusable button when the plot geometry changes.
       const button =
         buttons[index] || dots.appendChild(document.createElement('button'));
-      const [x, y] = points[index];
 
       button.type = 'button';
       button.value = id;
       button.style.left = `${x}px`;
       button.style.top = `${y}px`;
       button.style.removeProperty('--sector-label-inset');
-      button.setAttribute('aria-label', name);
-
       return button;
     });
 
@@ -462,7 +418,6 @@ const createSectorMap = () => {
       );
     }
 
-    syncDotStates();
     repaint();
   };
 
@@ -480,53 +435,36 @@ const createSectorMap = () => {
     const destination = sectors.findIndex(({ id }) => id === hoveredId);
     const waypointIndex = sectors.findIndex(({ id }) => id === waypoint);
 
-    if (
-      preview?.map !== plot.map ||
-      preview.currentSector !== currentSector ||
-      preview.destination !== destination
-    ) {
-      preview = {
-        map: plot.map,
-        currentSector,
-        destination,
-        route: findSectorRoute({ map: plot.map, currentSector, destination }),
-        startedAt: performance.now(),
-      };
+    // While a discovery is being fitted, route over the links still on screen.
+    routes ??= sectorRoutes({ map: plot.map, currentSector });
+    const route = routes.get(destination) ?? [];
+
+    if (route !== preview) {
+      preview = route;
+      startedAt = performance.now();
     }
 
-    const { route, startedAt } = preview;
+    const waypointRoute = routes.get(waypointIndex) ?? [];
 
-    const waypointRoute =
-      waypointIndex === destination
-        ? route
-        : findSectorRoute({
-            map: plot.map,
-            currentSector,
-            destination: waypointIndex,
-          });
+    matchesPortal = portalForRoute({ map: plot.map, route: waypointRoute });
 
-    const navigation: NavigationPaint = {
+    const paint = createPlotPainter(ctx, plot, linkColor, ratio, {
       currentSector,
       hoveredSector: destination,
       waypoint: waypointIndex,
       route,
-      waypointLinks: new Set(waypointRoute.map(([link]) => link)),
-      waypointSectors: new Set([
-        waypointIndex,
-        ...waypointRoute.map(([, sector]) => sector),
-      ]),
-      progress: 0,
-    };
+      waypointRoute,
+    });
 
     const draw = (now: number) => {
       animationFrame = 0;
-      navigation.progress = reducedMotion.matches
+      const progress = reducedMotion.matches
         ? route.length
         : Math.min(route.length, Math.max(0, now - startedAt) / jumpDuration);
 
-      paintPlot(ctx, plot, linkColor, ratio, navigation);
+      paint(progress);
 
-      if (navigation.progress < route.length && ui.current === screen) {
+      if (progress < route.length && ui.current === screen) {
         animationFrame = requestAnimationFrame(draw);
       }
     };
@@ -560,7 +498,6 @@ const createSectorMap = () => {
     }
 
     waypoint = sector;
-    syncDotStates();
     repaint();
   };
 
@@ -587,7 +524,8 @@ const createSectorMap = () => {
           if (
             !painted ||
             data[1].length >= painted.result[1].length ||
-            !sameLayout(painted.map, input.map)
+            !sameGeometry(painted.map, input.map) ||
+            !sameLinks(painted.map.wormholeLinks, input.map.wormholeLinks)
           ) {
             input.result = data;
             showPlot(input);
@@ -598,7 +536,7 @@ const createSectorMap = () => {
       };
 
       worker.onerror = stopWorker;
-      worker.postMessage(input.request);
+      worker.postMessage(input.request(input.map.wormholeLinks));
       fitting = true;
     } catch {
       stopWorker();
@@ -644,7 +582,8 @@ const createSectorMap = () => {
     if (!sameWorld) waypoint = undefined;
 
     if (!sameWorld || !map?.sectors.length) {
-      plot = painted = preview = undefined;
+      matchesPortal = undefined;
+      plot = painted = preview = routes = undefined;
       hovered = undefined;
       cancelAnimationFrame(animationFrame);
       dots.replaceChildren();
@@ -665,9 +604,11 @@ const createSectorMap = () => {
 
     if (!ctx || !map?.sectors.length) return;
 
-    if (plot && sameLayout(plot.map, map)) {
-      plot.map = map;
-    } else {
+    const moved = previous?.currentSector !== map.currentSector;
+
+    if (moved) routes = undefined;
+
+    if (!plot || !sameGeometry(plot.map, map)) {
       // Canvas returns empty text bounds when the prepared screen is detached.
       const detached = !element.isConnected;
 
@@ -683,15 +624,16 @@ const createSectorMap = () => {
 
       if (detached) measure.remove();
 
-      if (!painted || !sameSectors(painted.map, map)) showPlot(plot);
+      fitLatest();
 
+      if (!painted || !sameSectors(painted.map, map)) return showPlot(plot);
+    } else if (!sameLinks(plot.map.wormholeLinks, map.wormholeLinks)) {
+      // Keep the painted graph intact and give the worker a new request identity.
+      plot = { ...plot, map };
       fitLatest();
     }
 
-    if (previous?.currentSector !== map.currentSector) {
-      syncDotStates();
-      repaint();
-    }
+    if (moved) repaint();
   };
 
   const screen: Screen = {
@@ -748,7 +690,14 @@ const createSectorMap = () => {
     { signal },
   );
   dots.addEventListener('focusin', repaint, { signal });
-  dots.addEventListener('focusout', () => queueMicrotask(repaint), { signal });
+
+  dots.addEventListener(
+    'focusout',
+    ({ relatedTarget }) => {
+      if (!sectorOf(relatedTarget)) queueMicrotask(repaint);
+    },
+    { signal },
+  );
 
   dots.addEventListener(
     'ui-press',
@@ -770,7 +719,10 @@ const createSectorMap = () => {
     measure.remove();
   };
 
-  return { prepare, open, screen, dispose };
+  const nextPortal = (markers: MapMarker[]) =>
+    matchesPortal && markers.find(matchesPortal);
+
+  return { prepare, open, screen, dispose, nextPortal };
 };
 
 export default { createSectorMap };

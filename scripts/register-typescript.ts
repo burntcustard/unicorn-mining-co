@@ -1,3 +1,4 @@
+import { compileUi } from '../plugins/ui-tsx.ts';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { extname } from 'node:path';
@@ -23,7 +24,7 @@ registerHooks({
         throw error;
       }
 
-      for (const suffix of ['.ts', '/index.ts']) {
+      for (const suffix of ['.ts', '.tsx', '/index.ts']) {
         try {
           return nextResolve(specifier + suffix, context);
         } catch (fallbackError) {
@@ -41,12 +42,15 @@ registerHooks({
   },
 
   load(url, context, nextLoad) {
-    if (!url.startsWith('file:') || !url.endsWith('.ts')) {
+    if (!url.startsWith('file:') || !/\.tsx?$/.test(url)) {
       return nextLoad(url, context);
     }
 
     const path = new URL(url);
-    const source = readFileSync(path, 'utf8');
+    const input = readFileSync(path, 'utf8');
+    const source = url.endsWith('.tsx')
+      ? compileUi(input, path.pathname)
+      : input;
 
     const { outputText } = ts.transpileModule(source, {
       fileName: path.pathname,

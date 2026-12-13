@@ -28,7 +28,6 @@ export const hudContext = () => {
   if (!hud) {
     hud = document.createElement('canvas');
     hud.className = 'foreground-hud';
-    hud.setAttribute('aria-hidden', 'true');
     canvas.after(hud);
   }
 

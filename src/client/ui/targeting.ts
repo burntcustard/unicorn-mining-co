@@ -56,14 +56,17 @@ export class Targeting {
     const index = ordered.findIndex(
       ({ object }) => object.id === this.targetId,
     );
-    const next =
-      index < 0
-        ? reverse
-          ? ordered.length - 1
-          : 0
-        : (index + (reverse ? -1 : 1) + ordered.length) % ordered.length;
 
-    this.selectTarget(ordered[next]);
+    if (index < 0) {
+      this.selectTarget(ordered.at(reverse ? -1 : 0));
+      return;
+    }
+
+    const direction = reverse ? -1 : 1;
+
+    this.selectTarget(
+      ordered[(index + direction + ordered.length) % ordered.length],
+    );
   }
 
   private selectTarget(view?: TargetView) {

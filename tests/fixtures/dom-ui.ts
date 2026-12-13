@@ -1,3 +1,4 @@
+import { moduleCategoryIds } from '../../src/specs/modules/categories';
 import { createHud } from '../../src/client/ui/dom/hud';
 import { createPlayerShip } from '../../src/client/objects/create-ship';
 import {
@@ -97,6 +98,8 @@ const checkGateBeams = () => {
   };
 };
 
+const dockHud = createHud();
+
 export const checkChat = () => {
   const restoreDialog = Object.entries(jumpGateDialog).map(([name, lines]) => {
     const length = lines.length;
@@ -141,6 +144,7 @@ export const checkChat = () => {
   let releasing = false;
 
   const chat = createChat({
+    element: dockHud.element,
     network,
     onTyping: (value) => typing.push(value),
     onCargoRelease: (active) => {
@@ -197,8 +201,8 @@ export const checkChat = () => {
   }
 
   const gridPlacement =
-    panel.parentElement === ui.hudElement &&
-    getComputedStyle(ui.hudElement).display === 'grid' &&
+    panel.parentElement === dockHud.element &&
+    getComputedStyle(dockHud.element).display === 'grid' &&
     getComputedStyle(panel).getPropertyValue(' position '.trim()) === 'static';
   const release = panel.querySelector<HTMLButtonElement>('.cargo-release')!;
   const releaseRequiresCargo = release.disabled;
@@ -511,7 +515,7 @@ export const checkChat = () => {
     log.querySelectorAll('.chat-contact').length === 2;
   const originalAccessKeys = defaultKeybindings.requestGateAccess.keys;
   const moduleStyle =
-    retryAccess.classList.contains('flex') &&
+    getComputedStyle(retryAccess).display === 'flex' &&
     retryAccess.classList.contains('ui-control') &&
     retryAccess.querySelector('kbd')!.textContent ===
       originalAccessKeys.join(' / ');
@@ -621,7 +625,11 @@ export const checkChat = () => {
     log.querySelectorAll('.chat-contact').length === 6 &&
     log.querySelectorAll('.chat-contact button:enabled').length === 1;
 
-  const observerChat = createChat({ network, onTyping: () => {} });
+  const observerChat = createChat({
+    element: dockHud.element,
+    network,
+    onTyping: () => {},
+  });
 
   const observerPanel = [...document.querySelectorAll('.chat-panel')].at(-1)!;
 
@@ -721,7 +729,7 @@ export const checkChat = () => {
     !panel.getClientRects().length &&
     document.activeElement !== input;
 
-  panel.parentNode!.removeChild(panel);
+  dockHud.destroy();
   restoreDialog.forEach((restore) => restore());
 
   return Object.fromEntries([
@@ -2207,7 +2215,7 @@ export const checkHud = () => {
     },
   });
 
-  const element = ui.hudElement;
+  const { element } = hud;
   const panels = Array.from(
     element.querySelectorAll<HTMLElement>(
       ':scope > :is(.hud-modules, .hud-stores, .hud-sector, .hud-credits, .hud-target, .hud-map)',
@@ -2393,13 +2401,11 @@ export const checkHud = () => {
   );
 
   const storeTooltips =
-    element.querySelector('[aria-label="Power"] > [aria-hidden]')
-      ?.textContent === '🗲' &&
+    element.querySelector('[data-store="power"] button > span')?.textContent ===
+      '🗲' &&
     Array.from(element.querySelectorAll('.hud-stores button')).every(
       (button) => {
-        const tooltip = element.querySelector(
-          '#' + button.getAttribute('aria-describedby'),
-        );
+        const tooltip = button.querySelector('.ui-tooltip-content');
 
         return Boolean(
           tooltip?.textContent && tooltip.classList.contains('ui-card'),
@@ -2513,35 +2519,44 @@ export const checkHud = () => {
 
   ship.storedPower = storedPower;
   update(options);
-  const consumption = Number(meter.getAttribute('aria-valuenow'));
-  const powerScale = meter.getAttribute('aria-valuemax');
+  const consumption = Number(usageReadout.textContent);
   const generated = ship.mounts.reduce(
     (sum, { module, health }) =>
       sum + (health >= 1 && module ? module.powerGenerated || 0 : 0),
     0,
   );
 
-  const proportionalPower =
-    Number(powerScale) === generated * 1.5 &&
-    Array.from(meter.children).every((part) => {
-      const value = Number(
-        part.getAttribute('title')!.match(/: ([\d.]+) MW$/)![1],
-      );
+  const powerScale = generated * 1.5;
 
-      return (
-        Math.abs(
-          parseFloat((part as HTMLElement).style.width) -
-            (value / (generated * 1.5)) * 100,
-        ) < 0.1
-      );
-    });
+  const matchesPowerScale = () => {
+    const entries = ship.powerEntries.sort(
+      (a, b) =>
+        moduleCategoryIds.indexOf(a.module.category) -
+        moduleCategoryIds.indexOf(b.module.category),
+    );
+
+    return (
+      meter.children.length === entries.length &&
+      entries.every(({ value }, index) => {
+        const part = meter.children[index] as HTMLElement;
+
+        return (
+          !part.hasAttribute('title') &&
+          Math.abs(parseFloat(part.style.width) - (value / powerScale) * 100) <
+            0.1
+        );
+      })
+    );
+  };
+
+  const proportionalPower = matchesPowerScale();
 
   const fuelBar = element.querySelector<HTMLElement>(
     '[data-store="fuel"] .ui-power-track',
   )!;
   const filledFuelSegments = () => fuelBar.querySelectorAll('.filled').length;
   const noCargoBar = !element.querySelector(
-    '[data-store="cargo"] [role="meter"], .ui-segmented-bar',
+    '[data-store="cargo"] .ui-power-track, .ui-segmented-bar',
   );
   const storeDisplay =
     fuelBar.children.length === 8 && filledFuelSegments() === 8 && noCargoBar;
@@ -2638,11 +2653,9 @@ export const checkHud = () => {
       `Fuel: ${Math.round(ship.fuel)} / ${fuelCapacity} L` &&
     text('#hud-cargo-tooltip') === `Cargo: 0 / ${cargoCapacity} slots` &&
     Boolean(text('#hud-power-tooltip')?.includes(generated.toFixed(1)));
+  const meters = [...element.querySelectorAll('.ui-power-track')];
   const groupedMeters =
-    Array.from(element.querySelectorAll('[role="meter"]')).length === 3 &&
-    Array.from(element.querySelectorAll('[role="meter"]')).every((bar) =>
-      bar.closest('.hud-stores'),
-    );
+    meters.length === 3 && meters.every((bar) => bar.closest('.hud-stores'));
 
   const originalFuel = ship.fuel;
 
@@ -2689,7 +2702,7 @@ export const checkHud = () => {
   ship.fly(1, 0);
   update(options);
   const constantThrusterPower =
-    Number(meter.getAttribute('aria-valuenow')) === consumption;
+    Number(usageReadout.textContent) === consumption;
 
   ship.fly(0, 0);
 
@@ -2776,13 +2789,12 @@ export const checkHud = () => {
   const activation = Boolean(
     element.querySelector('.hud-modules > button[aria-pressed="true"]'),
   );
-  const powerChanges =
-    Number(meter.getAttribute('aria-valuenow')) > consumption;
-  const powerScaleStable = meter.getAttribute('aria-valuemax') === powerScale;
+  const powerChanges = Number(usageReadout.textContent) > consumption;
+  const powerScaleStable = matchesPowerScale();
   const meterWidth = meter.getBoundingClientRect().width;
   const enginePower = ship.engine.powerActivated;
 
-  ship.engine.powerActivated = Number(powerScale) * 3;
+  ship.engine.powerActivated = powerScale * 3;
   update(options);
   meter
     .getAnimations({ subtree: true })
@@ -2792,8 +2804,8 @@ export const checkHud = () => {
   const marker = getComputedStyle(meter, '::after');
   const markerX = meterBox.left + parseFloat(marker.left) - 1;
   const clippedPower =
-    Number(meter.getAttribute('aria-valuenow')) > Number(powerScale) &&
-    meter.getAttribute('aria-valuemax') === powerScale &&
+    Number(usageReadout.textContent) > powerScale &&
+    matchesPowerScale() &&
     meterBox.width > 0 &&
     meterBox.width <= meterWidth &&
     stores.getBoundingClientRect().width === storesWidth &&
@@ -2927,16 +2939,17 @@ export const checkHud = () => {
   updateMap(5000, true);
   const expandedMapRequestsImmediately = mapRequests.length === 3;
   const mapCanvas =
-    element.querySelector<HTMLCanvasElement>('.hud-map canvas')!;
-  const mapRangeLabel = mapCanvas.getAttribute('aria-label');
+    mapHud.element.querySelector<HTMLCanvasElement>('.hud-map canvas')!;
+  const originalMap = mapCanvas.toDataURL();
 
   mapHud.zoomMap(1);
-  const zoomedMapLabel = mapCanvas.getAttribute('aria-label');
+  const zoomedMap = mapCanvas.toDataURL();
 
-  element.querySelector<HTMLButtonElement>('[data-map-zoom-out]')!.click();
+  mapHud.element
+    .querySelector<HTMLButtonElement>('[data-map-zoom-out]')!
+    .click();
   const mapZoomWorks =
-    zoomedMapLabel !== mapRangeLabel &&
-    mapCanvas.getAttribute('aria-label') === mapRangeLabel;
+    zoomedMap !== originalMap && mapCanvas.toDataURL() === originalMap;
 
   updateMap(5066, true);
   const expandedMapWaits = mapRequests.length === 3;

@@ -290,62 +290,63 @@ const makeEntity = ({
     throw new Error('Unknown replicated entity kind');
   }
 
-  const ship = Object.assign(
-    wreckage
-      ? createWreckage({
-          properties: {
-            ...common,
-            world,
-            decay: entity.decay,
-            health: entity.health,
-          },
-          segments: wreckage,
-        })
-      : previous instanceof Craft &&
-          previous.definitionId === entity.definitionId &&
-          !previous.decay &&
-          ((entity.kind === 'navBeacon' && previous instanceof NavBeacon) ||
-            (entity.kind === 'station' && previous instanceof Station) ||
-            (entity.kind === 'ship' && previous instanceof Ship))
-        ? previous
-        : entity.kind === 'navBeacon'
-          ? new NavBeacon({ ...common, world })
-          : entity.kind === 'station'
-            ? new Station({
-                ...common,
-                stationType: entity.definitionId as StationId,
-                world,
-                ...(entity.shades && { shades: entity.shades }),
-              })
-            : createShip(world, {
-                ...common,
-                shipType:
-                  entity.definitionId as import('../../specs/ships').ShipId,
-                shades: entity.shades,
-              }),
-    common,
-    {
-      ...(entity.fuel !== undefined && { fuel: entity.fuel }),
-      ...(entity.storedPower !== undefined && {
-        storedPower: entity.storedPower,
-      }),
-      dockedTo: entity.dockedTo,
-      health: entity.health ?? 100,
-      ...(!wreckage && {
-        ...(entity.hullHealth && { hullHealth: entity.hullHealth }),
-      }),
-      launching: entity.launching,
-      transitTime: entity.transitTime || 0,
-      transitGate: entity.transitGate || 0,
-      firing: !!entity.firing,
-      hostile: !!entity.hostile,
-      npcState: entity.npcState,
-      paint: entity.paint,
-      playerNumber: entity.playerNumber,
-      thrust: entity.thrust ?? 0,
-      turn: entity.turn ?? 0,
-    },
-  );
+  let craft: Craft;
+
+  if (wreckage) {
+    craft = createWreckage({
+      properties: {
+        ...common,
+        world,
+        decay: entity.decay,
+        health: entity.health,
+      },
+      segments: wreckage,
+    });
+  } else if (
+    previous instanceof Craft &&
+    previous.definitionId === entity.definitionId &&
+    !previous.decay &&
+    ((entity.kind === 'navBeacon' && previous instanceof NavBeacon) ||
+      (entity.kind === 'station' && previous instanceof Station) ||
+      (entity.kind === 'ship' && previous instanceof Ship))
+  ) {
+    craft = previous;
+  } else if (entity.kind === 'navBeacon') {
+    craft = new NavBeacon({ ...common, world });
+  } else if (entity.kind === 'station') {
+    craft = new Station({
+      ...common,
+      stationType: entity.definitionId as StationId,
+      world,
+      ...(entity.shades && { shades: entity.shades }),
+    });
+  } else {
+    craft = createShip(world, {
+      ...common,
+      shipType: entity.definitionId as import('../../specs/ships').ShipId,
+      shades: entity.shades,
+    });
+  }
+
+  const ship = Object.assign(craft, common, {
+    ...(entity.fuel !== undefined && { fuel: entity.fuel }),
+    ...(entity.storedPower !== undefined && {
+      storedPower: entity.storedPower,
+    }),
+    dockedTo: entity.dockedTo,
+    health: entity.health ?? 100,
+    ...(!wreckage && entity.hullHealth && { hullHealth: entity.hullHealth }),
+    launching: entity.launching,
+    transitTime: entity.transitTime || 0,
+    transitGate: entity.transitGate || 0,
+    firing: !!entity.firing,
+    hostile: !!entity.hostile,
+    npcState: entity.npcState,
+    paint: entity.paint,
+    playerNumber: entity.playerNumber,
+    thrust: entity.thrust ?? 0,
+    turn: entity.turn ?? 0,
+  });
 
   if (ship instanceof Station) {
     const spec = stationSpecsById.get(
@@ -656,10 +657,9 @@ export class NetworkClient {
       snapshotDeltas &&
       this.movementCapable &&
       typeof RTCPeerConnection !== 'undefined';
+    const movementQuery = movementCapable ? '&movement=1' : '';
     const socket = new WebSocket(
-      snapshotDeltas
-        ? `${url}?${snapshotDeltaQuery}${movementCapable ? '&movement=1' : ''}`
-        : url,
+      snapshotDeltas ? `${url}?${snapshotDeltaQuery}${movementQuery}` : url,
     );
     let movement: MovementChannel | undefined;
     let opened = false;
@@ -1430,13 +1430,19 @@ export class NetworkClient {
       return id;
     };
 
-    return action.action === 'sell' || action.action === 'buyStock'
-      ? { ...action, objectIds: action.objectIds.map(resolve) }
-      : 'moduleId' in action &&
-          action.moduleId !== undefined &&
-          action.action !== 'buy'
-        ? { ...action, moduleId: resolve(action.moduleId) }
-        : action;
+    if (action.action === 'sell' || action.action === 'buyStock') {
+      return { ...action, objectIds: action.objectIds.map(resolve) };
+    }
+
+    if (
+      'moduleId' in action &&
+      action.moduleId !== undefined &&
+      action.action !== 'buy'
+    ) {
+      return { ...action, moduleId: resolve(action.moduleId) };
+    }
+
+    return action;
   }
 
   applyCraftAction(
@@ -1607,12 +1613,12 @@ export class NetworkClient {
 
     before?.forEach((pose, id) => {
       const entity =
-        predictedBefore?.entities.get(id) || this.world.entities.get(id);
+        predictedBefore.entities.get(id) || this.world.entities.get(id);
 
       Object.assign(pose, {
-        dockedTo: entity?.dockedTo,
-        kind: entity?.kind,
-        shapeOutline: entity?.shapeOutline,
+        dockedTo: entity.dockedTo,
+        kind: entity.kind,
+        shapeOutline: entity.shapeOutline,
       });
     });
 

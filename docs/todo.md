@@ -161,6 +161,7 @@
 ## Big future things
 
 [ ] New UI v2
+[ ] Add tooltips
 [ ] Roads
 [ ] New ships, some with reverse thrusters
 [x] New space stations, with more than 1 docking bay

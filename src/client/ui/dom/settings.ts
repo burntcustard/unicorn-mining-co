@@ -1,10 +1,12 @@
-import html from './settings.html?raw';
+import { BindingRow } from '../components/settings/binding-row';
+import { elementFromHtml } from '../components/element';
+import { SettingsPanel } from '../components/settings/settings-panel';
+
 import { createScreen, query, ui } from './ui';
 import {
   bindingEntries,
   defaultKeybindings,
   bindingModes,
-  bindingModeLabel,
   hasBindingMode,
   type KeyBinding,
   bindingLabel,
@@ -25,7 +27,7 @@ import {
 } from './graphics';
 
 export const createSettings = () => {
-  const screen = createScreen(html);
+  const screen = createScreen(SettingsPanel());
   const status = query(screen.element, '.ui-status');
   const dialog = query<HTMLDialogElement>(
     screen.element,
@@ -44,16 +46,9 @@ export const createSettings = () => {
   }[] = [];
 
   const buttons = bindingEntries.map(([label, binding], i) => {
-    const row = document.createElement('div');
-
-    row.className = 'flex items-center justify-between gap-6 py-2 uppercase';
-    row.setAttribute('data-action-group', '');
-    const text = document.createElement('span');
-
-    text.textContent = label;
-    const button = document.createElement('button');
-
-    button.className = 'ui-button text-center';
+    const hasModes = hasBindingMode(binding);
+    const row = elementFromHtml(BindingRow({ label, hasModes }));
+    const button = query<HTMLButtonElement>(row, '[data-binding]');
 
     button.addEventListener(
       'ui-press',
@@ -67,26 +62,13 @@ export const createSettings = () => {
       { signal: screen.signal },
     );
 
-    const controls = document.createElement('div');
+    if (hasModes) {
+      const choices = row.querySelectorAll<HTMLButtonElement>(
+        '.ui-binding-modes button',
+      );
 
-    controls.className = 'flex items-center gap-4';
-
-    if (hasBindingMode(binding)) {
-      const modes = document.createElement('div');
-
-      modes.className = 'ui-binding-modes flex';
-      modes.setAttribute('role', 'group');
-      modes.setAttribute('aria-label', `${label} activation mode`);
-
-      bindingModes.forEach((mode) => {
-        const choice = document.createElement('button');
-
-        choice.className = 'ui-button';
-        choice.textContent = bindingModeLabel(mode);
-        choice.title =
-          mode === 'hold'
-            ? 'Active while held; shared keys wait 0.5 seconds'
-            : 'Press to toggle on or off';
+      bindingModes.forEach((mode, at) => {
+        const choice = choices[at];
 
         choice.addEventListener(
           'ui-press',
@@ -99,15 +81,10 @@ export const createSettings = () => {
         );
 
         modeButtons.push({ button: choice, binding, mode });
-        modes.append(choice);
       });
-
-      controls.append(modes);
     }
 
-    controls.append(button);
-    row.append(text, controls);
-    (hasBindingMode(binding) || binding === defaultKeybindings.thrustBoost
+    (hasModes || binding === defaultKeybindings.thrustBoost
       ? moduleBindings
       : bindings
     ).append(row);

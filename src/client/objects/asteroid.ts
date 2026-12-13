@@ -115,22 +115,27 @@ const segmentsOf = ({
   random: () => number;
 }) => {
   const inset = radiusEven && shapeOutline.filter((_, index) => !(index % 2));
-  const triangles = inset
-    ? [
-        inset,
-        ...inset.map((point, index) => [
-          point,
-          shapeOutline[index * 2 + 1],
-          inset[(index + 1) % inset.length],
-        ]),
-      ]
-    : shapeOutline[3]
-      ? shapeOutline.map((point, index) => [
-          [0, 0],
-          point,
-          shapeOutline[(index + 1) % shapeOutline.length],
-        ])
-      : [shapeOutline];
+  let triangles: number[][][];
+
+  if (inset) {
+    triangles = [
+      inset,
+      ...inset.map((point, index) => [
+        point,
+        shapeOutline[index * 2 + 1],
+        inset[(index + 1) % inset.length],
+      ]),
+    ];
+  } else if (shapeOutline[3]) {
+    triangles = shapeOutline.map((point, index) => [
+      [0, 0],
+      point,
+      shapeOutline[(index + 1) % shapeOutline.length],
+    ]);
+  } else {
+    triangles = [shapeOutline];
+  }
+
   const segmentsPerFace = inset ? 1 : 4;
   const leaves = triangles.map(
     inset ? (triangle) => [triangle] : splitTriangle,

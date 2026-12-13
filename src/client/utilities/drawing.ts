@@ -126,11 +126,13 @@ export const drawSegment = ({
   const lineJoin = ctx.lineJoin;
 
   if (segment.lineJoin) ctx.lineJoin = segment.lineJoin;
-  const path = points?.length
-    ? shapePath(points, segment.unclosed)
-    : segment.radius
-      ? circlePath(segment.radius(segment))
-      : undefined;
+  let path: Path2D | undefined;
+
+  if (points?.length) {
+    path = shapePath(points, segment.unclosed);
+  } else if (segment.radius) {
+    path = circlePath(segment.radius(segment));
+  }
 
   if (path) {
     ctx.fill(path);

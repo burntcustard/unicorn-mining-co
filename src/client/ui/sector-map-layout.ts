@@ -290,9 +290,14 @@ const labelPass = (
     edges.filter((edge) => edge.includes(index)),
   );
   const labels = new Map<number, Label>();
-  const linkPadding = linkWidth / 2 + clearance;
+  const linkPadding = precise ? linkWidth / 2 + clearance : clearance + 2;
+  const connectedPadding = precise ? linkWidth / 2 + connectedLineClearance : 3;
+  const linkMargin = Math.max(linkPadding, connectedPadding) + 1;
   const pointPadding = (gap: number) =>
     selectionExtent + Math.max(clearance, gap - radius + 4);
+  const minimumGap = innerGap - 0.25;
+  const maximumGap = precise ? innerGap + gaps.at(-1)! : radius + 36;
+  const pointMargin = pointPadding(maximumGap) + 1;
   const localOrigin = Vec.create();
 
   const rects = points.map((_, index) => {
@@ -333,7 +338,6 @@ const labelPass = (
           const distance = Math.sqrt(pointDistanceSquared(localOrigin, box));
 
           return {
-            center,
             position: Vec.subtract(center, anchor),
             box,
             gap: distance,
@@ -341,29 +345,19 @@ const labelPass = (
           };
         }),
       )
-      .filter(({ gap }) => gap >= innerGap - 0.25 && gap <= radius + 36)
+      .filter(({ gap }) => gap >= minimumGap && gap <= radius + 36)
       .sort((a, b) => a.cost - b.cost);
 
-    const pointExtent = Vec.create();
-    const linkExtent = Vec.create();
+    // A candidate reaches at most one full label width or height past its gap.
+    const extent = Vec.create(
+      2 * halfWidth + maximumGap,
+      2 * halfHeight + maximumGap,
+    );
 
-    // Bound all candidates in local coordinates before scanning their obstacles.
-    for (const { center, gap } of choices) {
-      const x = Math.abs(center.x);
-      const y = Math.abs(center.y);
-      const margin = pointPadding(gap);
-
-      pointExtent.x = Math.max(pointExtent.x, x + halfWidth + margin);
-      pointExtent.y = Math.max(pointExtent.y, y + halfHeight + margin);
-      linkExtent.x = Math.max(linkExtent.x, x + halfWidth);
-      linkExtent.y = Math.max(linkExtent.y, y + halfHeight);
-    }
-
-    return { choices, pointExtent, linkExtent };
+    return { choices, extent };
   });
 
-  const clearsPoint = (label: Label, index: number, point: Vec.Value) =>
-    label.index === index ||
+  const clearsPoint = (label: Label, point: Vec.Value) =>
     pointDistanceSquared(point, label.box) >= square(pointPadding(label.gap));
 
   const clearsLink = (label: Label, edge: Edge) =>
@@ -371,41 +365,36 @@ const labelPass = (
       points[edge[0]],
       points[edge[1]],
       label.box,
-      precise
-        ? edge.includes(label.index)
-          ? linkWidth / 2 + connectedLineClearance
-          : linkPadding
-        : edge.includes(label.index)
-          ? 3
-          : clearance + 2,
+      edge.includes(label.index) ? connectedPadding : linkPadding,
     );
 
-  function* candidates(index: number) {
+  const clearsMove = (label: Label, moved: number) =>
+    clearsPoint(label, points[moved]) &&
+    changedLinks[moved].every((edge) => clearsLink(label, edge));
+
+  function* candidates(index: number, ignore?: number) {
     const origin = points[index];
-    const { choices, pointExtent, linkExtent } = rects[index];
-    const closePoints: number[] = [];
-
-    for (const [other, point] of points.entries()) {
-      if (
+    const { choices, extent } = rects[index];
+    const closePoints = points.filter(
+      (point, other) =>
         other !== index &&
-        Math.abs(point.x - origin.x) <= pointExtent.x + 1 &&
-        Math.abs(point.y - origin.y) <= pointExtent.y + 1
-      ) {
-        closePoints.push(other);
-      }
-    }
-
-    const padding = (precise ? linkPadding : Math.max(3, clearance + 2)) + 1;
+        other !== ignore &&
+        Math.abs(point.x - origin.x) <= extent.x + pointMargin &&
+        Math.abs(point.y - origin.y) <= extent.y + pointMargin,
+    );
 
     const linkBounds = {
-      left: origin.x - linkExtent.x - padding,
-      right: origin.x + linkExtent.x + padding,
-      top: origin.y - linkExtent.y - padding,
-      bottom: origin.y + linkExtent.y + padding,
+      left: origin.x - extent.x - linkMargin,
+      right: origin.x + extent.x + linkMargin,
+      top: origin.y - extent.y - linkMargin,
+      bottom: origin.y + extent.y + linkMargin,
     };
 
-    const closeLines = edges.filter(([from, to]) =>
-      lineOverlapsBox(points[from], points[to], linkBounds),
+    const closeLines = edges.filter(
+      ([from, to]) =>
+        from !== ignore &&
+        to !== ignore &&
+        lineOverlapsBox(points[from], points[to], linkBounds),
     );
 
     for (const option of choices) {
@@ -418,19 +407,14 @@ const labelPass = (
 
       const position = Vec.add(origin, option.position);
 
-      const candidate = {
-        index,
-        position,
-        box,
-        gap: option.gap,
-      };
+      const candidate = { index, position, box, gap: option.gap };
 
       if (
         box.left >= 3 &&
         box.top >= 3 &&
         box.right <= width - 3 &&
         box.bottom <= height - 3 &&
-        closePoints.every((i) => clearsPoint(candidate, i, points[i])) &&
+        closePoints.every((point) => clearsPoint(candidate, point)) &&
         closeLines.every((edge) => clearsLink(candidate, edge))
       ) {
         yield candidate;
@@ -449,31 +433,46 @@ const labelPass = (
       : label.gap;
   };
 
-  const choose = (index: number, excluded: number[] = [], fixed?: Label) => {
-    const obstacles = [...labels.values()].filter(
-      (label) => !excluded.includes(label.index),
-    );
-
+  const choose = (
+    choices: Iterable<Label>,
+    obstacles: Label[],
+    fixed?: Label,
+  ) => {
     let best: Label | undefined;
 
-    for (const label of candidates(index)) {
+    for (const label of choices) {
       if (
+        (mode !== 'align' || score(label) < score(best)) &&
         (!fixed || separated(label, fixed)) &&
         obstacles.every((other) => separated(label, other))
       ) {
         if (mode !== 'align') return label;
 
-        if (score(label) < score(best)) best = label;
+        best = label;
       }
     }
 
     return best;
   };
 
-  const place = () => {
+  // During repair only the trial marker and its links vary. A full placement
+  // starts a new search from the accepted positions.
+  const stable: Label[][][] = [];
+
+  const place = (moved?: number) => {
     labels.clear();
 
-    const domains = points.map((_, index) => [...candidates(index)]);
+    if (moved === undefined) stable.length = 0;
+
+    const domains = points.map((_, index) => {
+      if (moved === undefined || index === moved) return [...candidates(index)];
+
+      const cache = (stable[moved] ??= []);
+      const choices = (cache[index] ??= [...candidates(index, moved)]);
+
+      return choices.filter((label) => clearsMove(label, moved));
+    });
+
     const order = points
       .map((_, index) => index)
       .sort(
@@ -516,7 +515,10 @@ const labelPass = (
       const placed = [...labels.values()].sort((a, b) => score(b) - score(a));
 
       for (const label of placed) {
-        const better = choose(label.index, [label.index]);
+        const better = choose(
+          domains[label.index],
+          [...labels.values()].filter((other) => other !== label),
+        );
 
         if (better && score(better) < score(label)) {
           labels.set(label.index, better);
@@ -530,10 +532,10 @@ const labelPass = (
   return {
     labels,
     changedLinks,
+    minimumScore: mode === 'align' ? 0 : minimumGap,
     choose,
     score,
-    clearsPoint,
-    clearsLink,
+    clearsMove,
     place,
     candidates,
   };
@@ -555,17 +557,24 @@ const fitSectorGeometry = (
   const expansion = mode !== 'lattice';
   const allEdges = precise ? gates : latticeEdges(cells);
   const spacious = width >= 1400 && height >= 700;
-  const maximumSeedClearance = expansion ? 6 : spacious ? labelClearance : 10;
+  const targetLimit = spacious ? 12 : 6;
+  const latticeClearance = spacious ? labelClearance : 10;
+  const maximumSeedClearance = expansion ? 6 : latticeClearance;
   const stages = precise
     ? [targetClearance]
     : seedClearances.filter((clearance) => clearance <= maximumSeedClearance);
-  const shiftLengths = precise
-    ? align
+  let shiftLengths: number[];
+
+  if (precise) {
+    shiftLengths = align
       ? [4, 8, 12, 16, 24, 32]
-      : [4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 72, 84, 96]
-    : expansion
+      : [4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 72, 84, 96];
+  } else {
+    shiftLengths = expansion
       ? [8, 16, 24, 32, 40, 48, 56, 64]
       : [8, 16, 24, 32, 40];
+  }
+
   const directions = precise
     ? preciseBearings.filter((_, index) => index % 3 === 0)
     : shiftDirections;
@@ -601,11 +610,12 @@ const fitSectorGeometry = (
     const order = points
       .map((_, index) => index)
       .sort((a, b) => cost(b) - cost(a));
-
-    const targetLimit = precise && !align ? order.length : spacious ? 12 : 6;
     const moveTargets = order
       .filter((index) => cost(index) > threshold)
-      .filter((index, rank) => rank < targetLimit || axisCost(index) > 0);
+      .filter(
+        (index, rank) =>
+          mode === 'strict' || rank < targetLimit || axisCost(index) > 0,
+      );
 
     for (const index of moveTargets) {
       const oldCost = cost(index);
@@ -655,33 +665,29 @@ const fitSectorGeometry = (
 
           points[moved] = position;
 
+          const nextAxisCost = axisCost(moved);
+          const moveCost = (own: number, other: number) =>
+            own +
+            (moved === index ? 0 : other - oldLabelCost) +
+            movementCost +
+            previousAxisCost +
+            nextAxisCost -
+            oldAxisCost;
+
           if (
-            fixed.every(
-              (label) =>
-                pass.clearsPoint(label, moved, position) &&
-                pass.changedLinks[moved].every((edge) =>
-                  pass.clearsLink(label, edge),
-                ),
-            )
+            moveCost(pass.minimumScore, pass.minimumScore) < bestCost &&
+            fixed.every((label) => pass.clearsMove(label, moved))
           ) {
-            const excluded = [index, moved];
-            const label = pass.choose(index, excluded);
+            const label = pass.choose(pass.candidates(index), fixed);
             const other =
               label && moved !== index
-                ? pass.choose(moved, excluded, label)
+                ? pass.choose(pass.candidates(moved), fixed, label)
                 : undefined;
-            const neighborCost =
-              moved === index ? 0 : pass.score(other) - oldLabelCost;
-            const cost =
-              pass.score(label) +
-              neighborCost +
-              movementCost +
-              previousAxisCost +
-              axisCost(moved) -
-              oldAxisCost;
+            const cost = moveCost(pass.score(label), pass.score(other));
 
+            // A moved neighbor cannot keep its old label at the old position.
             const keepsLabels =
-              !align || moved === index || other || !pass.labels.has(moved);
+              moved === index || other || !pass.labels.has(moved);
 
             if (keepsLabels && label && cost < bestCost) {
               winner = { moved, position, label, other };
@@ -781,7 +787,7 @@ const repairLabelSpacing = (options: FitOptions, points: Vec.Value[]) => {
           points[neighbor] = moved;
 
           if (!pass.candidates(index).next().done) {
-            pass.place();
+            pass.place(neighbor);
 
             if (pass.labels.size > count) break repair;
           }
@@ -803,7 +809,6 @@ export const fitSectorMap = (
   expandedPoints?: Vec.Value[],
 ) => {
   const lattice = previous?.lattice ?? fitSectorGeometry(options);
-  const previousPoints = previous?.points ?? lattice.points;
 
   const visible = {
     ...options,
@@ -816,11 +821,11 @@ export const fitSectorMap = (
     return points.every((point, index) => legalMove(index, point));
   };
 
-  const start = valid(previousPoints)
-    ? previousPoints
-    : valid(lattice.points)
-      ? lattice.points
-      : options.points;
+  let start = previous?.points;
+
+  if (!start || !valid(start)) {
+    start = valid(lattice.points) ? lattice.points : options.points;
+  }
 
   const finish = (points: Vec.Value[], labels: Label[]) => {
     // Reuse the feasible layout when another link is discovered.

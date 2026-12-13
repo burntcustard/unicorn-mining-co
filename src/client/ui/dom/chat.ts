@@ -1,8 +1,8 @@
+import { ChatPanel } from '../components/hud/chat-panel';
 import { senderColor } from '../sender-color';
 import { playSound } from '../../audio/sound-loader';
 import './chat.css';
-import html from './chat.html?raw';
-import { createScreen, query, ui } from './ui';
+import { createScreen, query } from './ui';
 import { type NetworkClient } from '../../network/network';
 import { JumpGate } from '../../objects/jump-gate';
 import { type GameObject } from '../../objects/game-object';
@@ -21,10 +21,12 @@ import * as Vec from '../../utilities/vector';
  * All player text is inserted as text nodes, never interpreted as markup.
  */
 export const createChat = ({
+  element,
   network,
   onTyping,
   onCargoRelease = () => {},
 }: {
+  element: HTMLElement;
   network: Pick<
     NetworkClient,
     | 'displayName'
@@ -38,7 +40,7 @@ export const createChat = ({
   onTyping: (typing: boolean) => void;
   onCargoRelease?: (active: boolean) => void;
 }) => {
-  const { element: panel } = createScreen(html);
+  const { element: panel } = createScreen(ChatPanel());
   const log = query(panel, '.chat-log');
   const cargoAction = query(panel, '[data-cargo-release]');
   const release = query<HTMLButtonElement>(panel, '.cargo-release');
@@ -123,7 +125,7 @@ export const createChat = ({
     });
   });
 
-  ui.hudElement.append(panel);
+  element.append(panel);
   input.addEventListener('focus', () => onTyping(true));
   input.addEventListener('blur', () => onTyping(false));
 
@@ -202,7 +204,7 @@ export const createChat = ({
         const sender = document.createElement('strong');
 
         sender.textContent = `${message.sender}: `;
-        line.append(sender, document.createTextNode(message.text));
+        line.append(sender, message.text);
         entries.push({ message, channel: message.channel, element: line });
       });
 
@@ -223,7 +225,7 @@ export const createChat = ({
       if (cargoAction.hidden !== cargoHidden) cargoAction.hidden = cargoHidden;
       const releaseDisabled =
         cargoHidden ||
-        !ship?.cargoContents?.some(
+        !ship.cargoContents.some(
           (object: GameObject) =>
             object.item &&
             (object.rounds === undefined ||

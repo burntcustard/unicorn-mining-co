@@ -62,10 +62,7 @@ export const fitsOf = (ship: Ship, mount: Mount) => {
           (!module.mount || module.mount === mount),
       );
 
-      return owned.length
-        ? owned
-        : stationModuleIds.includes(type.definitionId)
-          ? [type]
-          : [];
+      if (owned.length) return owned;
+      return stationModuleIds.includes(type.definitionId) ? [type] : [];
     });
 };

@@ -1,12 +1,34 @@
-import { powerParts } from './power';
-import { shipStats } from './ship-stats';
+import { DockedScreen } from '../components/dock/docked-screen';
+import { LaunchDialog } from '../components/dialogs/launch-dialog';
+import { ShipSaleDialog } from '../components/dialogs/ship-sale-dialog';
+import { RenameDialog } from '../components/dialogs/rename-dialog';
+import { PaintSwatch } from '../components/dock/paint-swatch';
+import { PowerLegend } from '../components/dock/power-legend';
+import { elementFromHtml } from '../components/element';
+import { PowerBar } from '../components/dock/power-bar';
+import { TradeList } from '../components/dock/trade-list';
+import { ShipStats } from '../components/dock/ship-stats';
+import { ShipRow } from '../components/dock/ship-row';
+import { OwnedShips } from '../components/dock/owned-ships';
+import { CandidateRow } from '../components/dock/candidate-row';
+import { HullGroup } from '../components/dock/hull-group';
 import {
-  modulePowerMarkup,
-  moduleThrusterMarkup,
-  moduleWeaponDps,
-  moduleWeaponMarkup,
-} from './module-details';
-import html from './docked.html?raw';
+  buyLabel,
+  money,
+  formatHealth,
+  hullNumber,
+  itemKey,
+  tradeKey,
+} from '../components/dock/format';
+import {
+  comparePowerEntries,
+  type PowerEntry,
+} from '../components/power-parts';
+import { shipStats } from './ship-stats';
+import { PowerStats } from '../components/dock/power-stats';
+import { ThrusterStats } from '../components/dock/thruster-stats';
+import { WeaponStats } from '../components/dock/weapon-stats';
+import { moduleWeaponDps } from '../module-stats';
 import './docked.css';
 import pentagon from '../icons/corral-5.svg?raw';
 import hexagon from '../icons/corral-6.svg?raw';
@@ -22,7 +44,6 @@ import { showNotification } from './notifications';
 import { player, paintUnlocked, unlockPaint } from '../../player';
 import { paintColors } from '../../../specs/colors';
 import { type Craft } from '../../objects/craft';
-import { type ItemSpec } from '../../../specs/items/types';
 import { Module, moduleMaximumHealth } from '../../objects/modules/module';
 import { moduleTypes, SearchLight } from '../../objects/modules';
 import { fitsOf, cargoMenuEntriesOf } from '../docked-model';
@@ -36,9 +57,10 @@ import shipPreview from './ship-preview';
 import {
   moduleCategories,
   moduleCategoryIds,
+  type ModuleCategory,
 } from '../../../specs/modules/categories';
-import { icons } from '../icons';
-import { type Mount, type Shades } from '../../types';
+import type { ItemSpec } from '../../../specs/items/types';
+import { type Shades } from '../../types';
 import { reconcileRows } from '../../utilities/reconcile-rows';
 import { playNavigationSound } from '../../audio/sound-loader';
 import { applyHangarAction, hangarState } from '../../network/hangar-actions';
@@ -80,9 +102,6 @@ const tabContent = new Map([
   ],
 ]);
 
-const buyLabel = (price = 0, label = 'Buy') =>
-  player.credits < price ? `${label} (insufficient funds)` : label;
-
 const notifyTrade = (trade: {
   heading: string;
   surtitle: string;
@@ -90,8 +109,10 @@ const notifyTrade = (trade: {
 }) => showNotification({ ...trade, type: 'success' });
 
 const createDocked = () => {
-  const screen = createScreen(html);
+  const screen = createScreen(DockedScreen());
   const root = screen.element;
+
+  root.insertAdjacentHTML('beforeend', LaunchDialog() + RenameDialog());
   const preview = shipPreview.createShipPreview(
     query<HTMLCanvasElement>(root, '.dock-preview'),
   );
@@ -126,7 +147,6 @@ const createDocked = () => {
         | undefined)
     | undefined;
 
-  const saleDialog = query<HTMLDialogElement>(root, '[data-ship-sale-dialog]');
   const renameDialog = query<HTMLDialogElement>(
     root,
     '[data-ship-rename-dialog]',
@@ -187,14 +207,6 @@ const createDocked = () => {
     query(root, selector).textContent = value;
   };
 
-  const money = (value: number) => `${value.toLocaleString('en-US')}$`;
-  const health = (value: number, maximum: number) =>
-    `${Math.floor(value)}/${maximum}`;
-  const number = (value: number) => String(value + 1).padStart(2, '0');
-  const itemKey = (item: Module | typeof Module) =>
-    item instanceof Module ? `owned-${item.id}` : `shop-${item.definitionId}`;
-  const tradeKey = (item: Module | ItemSpec) =>
-    item instanceof Module ? `module-${item.id}` : `item-${item.resource}`;
   const markup = new WeakMap<HTMLElement, string>();
 
   const setHtml = (element: HTMLElement, value: string) => {
@@ -294,74 +306,19 @@ const createDocked = () => {
   thumbnailObserver.observe(launchIcon);
   thumbnailObserver.observe(query(root, '[data-hangar]'));
 
-  const moduleRow = ({ mount, index }: { mount: Mount; index: number }) => {
-    const module = mount.module;
-    const color = module ? moduleCategories.get(module.category).color : '#bbc';
-    const icon = icons.get(module ? module.icon : './empty.svg');
-    const condition = module
-      ? `<small class="dock-row-text ml-auto">${health(mount.health, moduleMaximumHealth(module))}</small>`
-      : '';
-
-    return `<button class="ui-button dock-row flex items-center gap-2${module ? '' : ' dock-empty'}" data-key="mount:${index}" style="--ui-color:${color}">
-      <span>${icon}</span><span class="dock-row-text">${module ? module.name : 'Empty slot'}</span>${condition}
-    </button>`;
-  };
-
-  const hullRow = ({
-    index,
-    current,
-    maximum,
-    modules,
-  }: {
-    index: number;
-    current: number;
-    maximum: number;
-    modules: string;
-  }) => `<div class="dock-group mb-2">
-    <button class="ui-button dock-row flex items-center gap-2" data-key="hull:${index}">
-      <canvas data-hull="${index}" aria-hidden="true"></canvas>
-      <span class="dock-row-text">Hull ${number(index)}</span>
-      <small class="dock-row-text ml-auto">${health(current, maximum)}</small>
-    </button>${modules}
-  </div>`;
-
   const actions = [
     ...root.querySelectorAll<HTMLButtonElement>('[data-command]'),
   ];
 
-  const legendClasses = new Map([
-    ['core', 'text-violet'],
-    ['offense', 'text-orange'],
-    ['utility', 'text-green'],
-  ]);
+  const legendPanel = query(root, '.dock-energy-legend');
 
-  const legend = new Map(
-    [...moduleCategories].map(([category, { name }]) => {
-      const element = document.createElement('span');
+  legendPanel.innerHTML = PowerLegend();
+  const paints = query(root, '[data-paints]');
 
-      element.className = legendClasses.get(category) || '';
-      element.textContent = name;
-      query(root, '.dock-energy-legend').append(element);
-      return [category, element];
-    }),
-  );
-
-  const swatches = paintColors.map((shades, index) => {
-    const element = document.createElement('button');
-
-    element.innerHTML = '<span></span>';
-    element.className = 'ui-button';
-    element.style.setProperty('--paint', shades[2]);
-    element.setAttribute(
-      'aria-label',
-      ['Red', 'Orange', 'Yellow', 'Green', 'Cyan', 'Violet', 'White', 'Gray'][
-        index
-      ] + ' paint',
-    );
-    element.setAttribute('data-paint', String(index));
-    query(root, '[data-paints]').append(element);
-    return element;
-  });
+  paints.innerHTML = paintColors
+    .map((shades, index) => PaintSwatch({ index, color: shades[2] }))
+    .join('');
+  const swatches = [...paints.querySelectorAll('button')];
 
   const updateHangar = (station: Craft) => {
     const offers = hangarState.shipsForSale || [];
@@ -381,30 +338,9 @@ const createDocked = () => {
 
     if (offer) ship = showroomShip(offer.ship);
 
-    const rows = (entries: { key: string; ship: Ship; label: string }[]) =>
-      entries
-        .map(({ key, ship, label }) => {
-          const name = document.createElement('span');
-
-          name.className = 'dock-row-text';
-          name.textContent = ship.name;
-          return `<button class="ui-button dock-row flex items-center gap-2" data-key="${key}" aria-pressed="${selection.key === key}">
-          <canvas data-ship-thumbnail aria-hidden="true"></canvas>${name.outerHTML}<small class="dock-row-text ml-auto">${label}</small>
-        </button>`;
-        })
-        .join('');
-
     setRows(
       query(root, '[data-owned-ships]'),
-      player.ships.length
-        ? `<div class="dock-group uppercase text-sm">${rows(
-            player.ships.map((ship) => ({
-              key: `owned:${ship.id}`,
-              ship,
-              label: ship.id === player.ship.id ? 'PILOTING' : '',
-            })),
-          )}</div>`
-        : '<p class="text-muted mt-4">You do not own any ships.</p>',
+      OwnedShips({ selected: selection.key }),
     );
 
     setRows(
@@ -415,16 +351,35 @@ const createDocked = () => {
 
           showroomShip(offer.ship);
 
-          return `<button class="ui-button dock-row flex items-center gap-2" data-key="offer:${offer.ship}" aria-pressed="${selection.key === `offer:${offer.ship}`}">
-        <canvas data-ship-thumbnail aria-hidden="true"></canvas><span class="dock-row-text">${name}</span>${special && offer.ship === 'mustang' ? '<span class="dock-row-text ml-auto"><span class="dock-offer">SPECIAL OFFER</span>!</span>' : `<small class="dock-row-text ml-auto">${money(offer.price)}</small>`}
-      </button>`;
+          return ShipRow({
+            id: `offer:${offer.ship}`,
+            name,
+            selected: selection.key,
+            label: money(offer.price),
+            special: special && offer.ship === 'mustang',
+          });
         })
         .join(''),
     );
 
     detail.hidden = false;
     detail.style.setProperty('--ui-color', '#eef');
-    text('[data-location]', ship ? (owned ? 'Your ships' : station.name) : '');
+    let location = '';
+    let description = '';
+
+    if (!ship) {
+      description = tabContent.get('hangar').description;
+    } else if (owned) {
+      location = 'Your ships';
+      description =
+        ship.id === player.ship.id
+          ? 'Currently piloting this ship.'
+          : 'Available to pilot at any station.';
+    } else {
+      location = station.name;
+    }
+
+    text('[data-location]', location);
     query(root, '[data-location]').parentElement.hidden = !ship;
     text(
       '[data-category]',
@@ -434,16 +389,7 @@ const createDocked = () => {
     );
     text('[data-title]', ship?.name || 'Hangar');
     query(root, '[data-title]').hidden = false;
-    text(
-      '[data-description]',
-      ship
-        ? owned
-          ? ship.id === player.ship.id
-            ? 'Currently piloting this ship.'
-            : 'Available to pilot at any station.'
-          : ''
-        : tabContent.get('hangar').description,
-    );
+    text('[data-description]', description);
     query(root, '[data-description]').hidden = Boolean(offer);
     const status =
       hangarState.error ||
@@ -454,12 +400,7 @@ const createDocked = () => {
     query(root, '[data-hangar-stats]').hidden = !ship;
     setHtml(
       query(root, '[data-hangar-stats]'),
-      ship
-        ? `<dt>Hull</dt><dd>${health(ship.hullHealthTotal, ship.hullMaxHealth)}</dd>
-        <dt>Modules fitted</dt><dd>${ship.mounts.filter((mount) => mount.module).length}/${ship.mounts.length}</dd>
-        <dt>Cargo</dt><dd>${ship.cargoContents.length}/${ship.cargoSpace}</dd>
-        <dt>Fuel</dt><dd>${Math.round(ship.fuel)}/${ship.fuelCapacity} L</dd>`
-        : '',
+      ship ? ShipStats({ ship }) : '',
     );
 
     [
@@ -489,12 +430,15 @@ const createDocked = () => {
       .forEach((button) => {
         const command = button.getAttribute('data-hangar-command');
 
-        button.hidden =
-          command === 'SPECIAL'
-            ? !special || offer?.ship !== 'mustang'
-            : command === 'BUY'
-              ? !offer
-              : !owned || (command === 'PILOT' && owned.id === player.ship.id);
+        if (command === 'SPECIAL') {
+          button.hidden = !special || offer?.ship !== 'mustang';
+        } else if (command === 'BUY') {
+          button.hidden = !offer;
+        } else {
+          button.hidden =
+            !owned || (command === 'PILOT' && owned.id === player.ship.id);
+        }
+
         button.disabled =
           hangarState.busy ||
           (command === 'BUY' && player.credits < offer?.price) ||
@@ -648,11 +592,9 @@ const createDocked = () => {
     if (previousView === view) return;
     const focused = root.querySelector<HTMLButtonElement>('button:focus');
     const focusGroup =
-      focused?.closest('[data-trade-items]') ||
       focused?.closest(
         '[data-trade-items], [data-stock-items], nav, [data-action-group]',
-      ) ||
-      inspector;
+      ) || inspector;
     const focusIndex = focused ? buttons(focusGroup).indexOf(focused) : -1;
     const focusKey = focused?.getAttribute('data-key');
 
@@ -668,13 +610,19 @@ const createDocked = () => {
     ).disabled;
 
     const hullIndexOf = (mountIndex: number) =>
-      ship.hullSegments.indexOf(mounts[mountIndex]?.hull.module);
+      ship.hullSegments.indexOf(mounts[mountIndex].hull.module);
 
     currentKey = trading ? selection.inspected || selection.key : selection.key;
     const [kind, indexText] = currentKey.split(':');
     const index = Number(indexText);
     const mount = kind === 'mount' ? mounts[index] : undefined;
-    const hullIndex = kind === 'hull' ? index : mount ? hullIndexOf(index) : -1;
+
+    const selectedHull = (kind: string, index: number) => {
+      if (kind === 'hull') return index;
+      return kind === 'mount' && mounts[index] ? hullIndexOf(index) : -1;
+    };
+
+    const hullIndex = selectedHull(kind, index);
     const candidates = mount && !mount.module ? fitsOf(ship, mount) : [];
 
     const selectedCandidate = candidates.find(
@@ -700,9 +648,9 @@ const createDocked = () => {
       item && (item instanceof Module || typeof item === 'function')
         ? item
         : undefined;
-    const color = moduleCategories.get(module?.category)?.color || '#eef';
+    const category = module && moduleCategories.get(module.category);
 
-    detail.style.setProperty('--ui-color', color);
+    detail.style.setProperty('--ui-color', category?.color ?? '#eef');
 
     const stationName = station.name;
 
@@ -747,7 +695,10 @@ const createDocked = () => {
       '[data-cargo-total]',
       `${ship.cargoContents.length}/${ship.cargoSpace}`,
     );
-    text('[data-hull-total]', health(ship.hullHealthTotal, ship.hullMaxHealth));
+    text(
+      '[data-hull-total]',
+      formatHealth(ship.hullHealthTotal, ship.hullMaxHealth),
+    );
     text('[data-ship-mass]', `${ship.mass.toLocaleString('en-US')} kg`);
     text(
       '[data-power-storage]',
@@ -819,17 +770,12 @@ const createDocked = () => {
         loadout,
         ship.hullSegments
           .map((plan, hull) =>
-            hullRow({
+            HullGroup({
               index: hull,
               current: hullHealth[hull],
               maximum: plan.health,
-              modules: mounts
-                .flatMap((mount, index) =>
-                  hullIndexOf(index) === hull
-                    ? [moduleRow({ mount, index })]
-                    : [],
-                )
-                .join(''),
+              mounts,
+              hullIndexOf,
             }),
           )
           .join(''),
@@ -846,16 +792,7 @@ const createDocked = () => {
       );
     setRows(
       candidateList,
-      candidates
-        .map(
-          (entry) =>
-            `<button class="ui-button dock-row flex items-center gap-2" data-key="${itemKey(entry)}"
-            style="--ui-color:${moduleCategories.get(entry.category).color}">
-            <span>${icons.get(entry.icon)}</span><span class="dock-row-text">${entry.name}</span>
-            <small class="dock-row-text ml-auto">${entry instanceof Module ? 'IN CARGO' : money(entry.price)}</small>
-          </button>`,
-        )
-        .join(''),
+      candidates.map((entry) => CandidateRow({ entry })).join(''),
     );
     candidateList
       .querySelectorAll('button')
@@ -866,62 +803,13 @@ const createDocked = () => {
         ),
       );
 
-    const tradeRows = (entries: typeof cargo, kind: 'cargo' | 'shop') =>
-      entries
-        .map(
-          ([entry, count]) =>
-            `<button class="ui-button dock-row dock-trade-row" ${!player.ships.length ? 'disabled' : ''} data-key="${kind}:${tradeKey(entry)}"
-              style="--ui-color:${entry instanceof Module ? moduleCategories.get(entry.category).color : '#eef'}"
-              aria-disabled="${!player.ships.length || (kind === 'shop' && (ship.cargoContents.length >= ship.cargoSpace || player.credits < entry.price))}"
-              aria-label="${kind === 'cargo' ? 'Sell' : buyLabel(entry.price)} one ${entry.name} for ${money(entry.price || 0)}, supply ${count}">
-              <span class="px-3 dock-trade-name flex gap-2" data-trade-action="${kind === 'cargo' ? 'SELL' : buyLabel(entry.price, 'BUY')}"><span class="dock-row-text">${entry.name}</span></span>
-              <small class="px-3 text-right dock-trade-supply grid" aria-hidden="true"><span class="dock-row-text">${count.toLocaleString('en-US')}</span></small>
-              <small class="px-3 text-right dock-trade-price grid" aria-hidden="true"><span class="dock-row-text">${money(entry.price || 0)}</span></small>
-            </button>`,
-        )
-        .join('');
-
-    const tradeTables = (entries: typeof cargo, kind: 'cargo' | 'shop') =>
-      (
-        [
-          [
-            'Items',
-            entries.filter(
-              ([entry]) => !(entry instanceof Module) && !entry.rounds,
-            ),
-          ],
-          ['Modules', entries.filter(([entry]) => entry instanceof Module)],
-          [
-            'Ammunition',
-            entries.filter(
-              ([entry]) => !(entry instanceof Module) && entry.rounds,
-            ),
-          ],
-        ] as const
-      )
-        .filter(([, entries]) => entries.length)
-        .map(
-          ([name, entries]) =>
-            `<div class="dock-trade-table grid uppercase text-sm" data-trade-group="${name.toLowerCase()}">
-              <div class="dock-trade-heading text-muted">
-                <h3 class="px-3">${name}</h3><span class="px-3 text-right">Supply</span><span class="px-3 text-right">${kind === 'cargo' ? 'Sell' : 'Buy'}</span>
-              </div>
-              <div class="dock-group">${tradeRows(entries, kind)}</div>
-            </div>`,
-        )
-        .join('');
-
     setRows(
       query(root, '[data-trade-items]'),
-      cargo.length
-        ? tradeTables(cargo, 'cargo')
-        : '<p class="text-muted mt-4">No cargo to sell.</p>',
+      TradeList({ entries: cargo, kind: 'cargo' }),
     );
     setRows(
       query(root, '[data-stock-items]'),
-      stock.length
-        ? tradeTables(stock, 'shop')
-        : '<p class="text-muted mt-4">No stock available.</p>',
+      TradeList({ entries: stock, kind: 'shop' }),
     );
 
     const paintHull = selection.key === 'paint';
@@ -932,130 +820,131 @@ const createDocked = () => {
     );
     const overview = !currentKey || (trading && !item);
 
-    text(
-      '[data-location]',
-      item && (trading || selectedCandidate)
-        ? kind === 'cargo' || selectedCandidate instanceof Module
+    let location = '';
+
+    if (item && (trading || selectedCandidate)) {
+      location =
+        kind === 'cargo' || selectedCandidate instanceof Module
           ? 'Cargo'
-          : stationName
-        : hullIndex >= 0
-          ? `Hull ${number(hullIndex)}`
-          : '',
-    );
-    text(
-      '[data-category]',
-      moduleCategories.get(module?.category)?.name || (item ? 'Item' : ''),
-    );
+          : stationName;
+    } else if (hullIndex >= 0) {
+      location = `Hull ${hullNumber(hullIndex)}`;
+    }
+
+    text('[data-location]', location);
+    text('[data-category]', category?.name ?? (item ? 'Item' : ''));
     const heading = query(root, '[data-location]').parentElement;
 
     heading.hidden = !heading.textContent.trim();
-    text(
-      '[data-title]',
-      paintHull
-        ? 'Hull paint'
-        : module
-          ? selection.tab === 'outfitting' && module.ammo
-            ? `${module.name} (AMMO:${ship.cargoContents.reduce(
-                (sum, entry) =>
-                  entry instanceof Item &&
-                  entry.resource === module.ammo.resource
-                    ? sum + (entry.rounds || 0)
-                    : sum,
-                0,
-              )})`
-            : module.name
-          : item
-            ? item.name
-            : kind === 'hull'
-              ? ''
-              : overview
-                ? tabContent.get(selection.tab).title
-                : 'Empty slot',
-    );
-    query(root, '[data-title]').hidden = !query(root, '[data-title]')
-      .textContent;
-    text(
-      '[data-description]',
-      !player.ships.length && selection.tab === 'outfitting'
-        ? 'No ship to outfit.'
-        : paintHull
-          ? 'Choose a color for the entire hull.'
-          : item
-            ? item.description || ''
-            : kind === 'hull'
-              ? ''
-              : overview
-                ? tabContent.get(selection.tab).description
-                : 'Fit a compatible module from cargo or buy one from the station.',
-    );
-    query(root, '[data-description]').hidden = !query(
-      root,
-      '[data-description]',
-    ).textContent;
+    let title = '';
+    let description = '';
+
+    if (paintHull) {
+      title = 'Hull paint';
+      description = 'Choose a color for the entire hull.';
+    } else if (item) {
+      title = item.name;
+      description = item.description || '';
+
+      if (selection.tab === 'outfitting' && module?.ammo) {
+        const rounds = ship.cargoContents.reduce((sum, entry) => {
+          if (
+            entry instanceof Item &&
+            entry.resource === module.ammo.resource
+          ) {
+            return sum + (entry.rounds || 0);
+          }
+
+          return sum;
+        }, 0);
+
+        title += ` (AMMO:${rounds})`;
+      }
+    } else if (kind !== 'hull') {
+      if (overview) {
+        ({ title, description } = tabContent.get(selection.tab));
+      } else {
+        title = 'Empty slot';
+        description =
+          'Fit a compatible module from cargo or buy one from the station.';
+      }
+    }
+
+    if (!player.ships.length && selection.tab === 'outfitting') {
+      description = 'No ship to outfit.';
+    }
+
+    text('[data-title]', title);
+    query(root, '[data-title]').hidden = !title;
+    text('[data-description]', description);
+    query(root, '[data-description]').hidden = !description;
     detailPreview.hidden =
       kind !== 'hull' && (!trading || !item || module?.behavior === 'thruster');
     query(root, '[data-candidate-panel]').hidden = !candidates.length;
-    const maximum =
-      kind === 'hull'
-        ? ship.hullSegments[index].health
-        : module
-          ? moduleMaximumHealth(module)
-          : 0;
-    const currentHealth =
-      kind === 'hull'
-        ? hullHealth[index]
-        : mount?.module
-          ? mount.health
-          : item instanceof Module
-            ? item.health ||
-              ((item.constructor as typeof Module).health === 0
-                ? item.healthActivated
-                : 0)
-            : maximum;
+    let maximum: number;
+    let currentHealth: number;
+    let repairCost = 0;
+
+    if (kind === 'hull') {
+      maximum = ship.hullSegments[index].health;
+      currentHealth = hullHealth[index];
+      repairCost = maximum - Math.floor(currentHealth);
+    } else {
+      maximum = module ? moduleMaximumHealth(module) : 0;
+      currentHealth = maximum;
+
+      if (mount?.module) {
+        currentHealth = mount.health;
+        repairCost = ship.repairCost(mount);
+      } else if (item instanceof Module) {
+        const activated = (item.constructor as typeof Module).health === 0;
+
+        currentHealth = item.health || (activated ? item.healthActivated : 0);
+      }
+    }
 
     query(root, '[data-health-panel]').hidden = trading || !maximum;
-    text('[data-health]', health(currentHealth || 0, maximum));
-    const repairCost =
-      kind === 'hull'
-        ? maximum - Math.floor(currentHealth)
-        : mount?.module
-          ? ship.repairCost(mount)
-          : 0;
+    text('[data-health]', formatHealth(currentHealth || 0, maximum));
 
-    const weaponMarkup = module ? moduleWeaponMarkup(module) : '';
+    const weaponMarkup = module ? WeaponStats({ module }) : '';
 
     setHtml(query(root, '[data-weapon-stats]'), weaponMarkup);
     query(root, '[data-weapon-stats]').hidden = !weaponMarkup;
     setHtml(
       query(root, '[data-module-power]'),
-      module && !trading ? modulePowerMarkup(module) : '',
+      module && !trading ? PowerStats({ module }) : '',
     );
 
     query(root, '[data-module-power]').hidden =
       !module || trading || Boolean(module.forwardThrust);
     const dps =
       module && module.behavior !== 'beam' ? moduleWeaponDps(module) : '';
+
     const projectedMass = module?.forwardThrust
-      ? ship.mounts.reduce(
-          (mass, mount) =>
-            mount.fits.some((Type: typeof Module) => Type.forwardThrust)
-              ? mass + module.mass - (mount.module ? mount.module.mass : 0)
-              : mass,
-          ship.mass,
-        )
+      ? ship.mounts.reduce((mass, mount) => {
+          if (!mount.fits.some((Type: typeof Module) => Type.forwardThrust)) {
+            return mass;
+          }
+
+          const currentMass = mount.module ? mount.module.mass : 0;
+
+          return mass + module.mass - currentMass;
+        }, ship.mass)
       : ship.mass;
 
     query(root, '[data-weapon-dps]').hidden = !dps;
     text('[data-dps]', dps);
+
     setHtml(
       query(root, '[data-thruster-stats]'),
       module
-        ? moduleThrusterMarkup(
+        ? ThrusterStats({
             module,
-            (ship.turnRate * ship.angularThrust) / projectedMass,
-          )
+            turnRate: (ship.turnRate * ship.angularThrust) / projectedMass,
+          })
         : '',
     );
+
     query(root, '[data-thruster-stats]').hidden = !module?.forwardThrust;
     query(root, '[data-mass-panel]').hidden = !module || trading;
     text('[data-mass]', module ? `${module.mass} KG` : '');
@@ -1063,37 +952,54 @@ const createDocked = () => {
     const ammo = module?.ammo;
     const equipped = Boolean(mount?.module);
     const hasSpace = ship.cargoContents.length < ship.cargoSpace;
-    const available = trading
-      ? []
-      : [
-          ...(kind === 'hull' || equipped ? ['FIX'] : []),
-          ...(equipped ? ['REMOVE'] : []),
-          ...(owned || kind === 'cargo' ? ['SELL'] : []),
-          ...(ammo ? ['BUY_AMMO'] : []),
-          ...(item && !owned && kind !== 'cargo' ? ['BUY'] : []),
-          ...(owned && mount && !equipped ? ['EQUIP'] : []),
-        ];
-
-    query(root, '[data-actions]').hidden = !available.length;
+    let hasActions = false;
 
     actions.forEach((element) => {
       const action = element.getAttribute('data-command');
+      let visible = false;
+      let disabled = false;
 
-      element.hidden = !available.includes(action);
-      element.disabled =
-        action === 'FIX'
-          ? !repairCost || player.credits < repairCost
-          : action === 'BUY' || action === 'BUY_AMMO'
-            ? (!hasSpace && (action === 'BUY_AMMO' || !mount || equipped)) ||
-              (action === 'BUY_AMMO' &&
-                !stock.some(([entry]) => entry.resource === ammo?.resource)) ||
-              player.credits <
-                (action === 'BUY_AMMO' ? ammo?.price : item?.price)
-            : action === 'REMOVE'
-              ? !hasSpace
-              : false;
+      switch (action) {
+        case 'FIX':
+          visible = kind === 'hull' || equipped;
+          disabled = !repairCost || player.credits < repairCost;
+          break;
+
+        case 'REMOVE':
+          visible = equipped;
+          disabled = !hasSpace;
+          break;
+
+        case 'SELL':
+          visible = owned || kind === 'cargo';
+          break;
+
+        case 'BUY_AMMO':
+          visible = Boolean(ammo);
+          disabled =
+            !hasSpace ||
+            !stock.some(([entry]) => entry.resource === ammo?.resource) ||
+            player.credits < ammo?.price;
+          break;
+
+        case 'BUY':
+          visible = item && !owned && kind !== 'cargo';
+          disabled =
+            (!hasSpace && (!mount || equipped)) || player.credits < item?.price;
+          break;
+
+        case 'EQUIP':
+          visible = owned && mount && !equipped;
+          break;
+      }
+
+      element.hidden = trading || !visible;
+      element.disabled = disabled;
+
+      if (!element.hidden) hasActions = true;
     });
 
+    query(root, '[data-actions]').hidden = !hasActions;
     text('[data-repair]', money(repairCost));
     text('[data-buy-label]', buyLabel(item?.price));
     text('[data-buy-ammo-label]', buyLabel(ammo?.price, 'Buy ammo'));
@@ -1128,12 +1034,7 @@ const createDocked = () => {
     const previewIndex = Number(previewIndexText);
     const previewMount =
       previewKind === 'mount' ? mounts[previewIndex] : undefined;
-    const previewHull =
-      previewKind === 'hull'
-        ? previewIndex
-        : previewMount
-          ? hullIndexOf(previewIndex)
-          : -1;
+    const previewHull = selectedHull(previewKind, previewIndex);
     const previewCandidate =
       selection.inspected === selection.key
         ? candidates.find((item) => itemKey(item) === inspectedCandidate) ||
@@ -1152,99 +1053,71 @@ const createDocked = () => {
       '[data-instrument-storage]',
       `${stats.powerCapacity.toLocaleString('en-US')} MJ`,
     );
-    const consumers = mounts.flatMap((entry, at) =>
-      entry.module ? [{ module: entry.module, at }] : [],
-    );
+
+    const consumers = mounts.flatMap<{
+      module: Module | typeof Module;
+      at: number;
+    }>(({ module }, at) => (module ? [{ module, at }] : []));
 
     if (previewCandidate) {
-      consumers.push({ module: previewCandidate as Module, at: index });
+      consumers.push({ module: previewCandidate, at: index });
     }
 
-    consumers.sort(
-      (a, b) =>
-        moduleCategoryIds.indexOf(a.module.category) -
-        moduleCategoryIds.indexOf(b.module.category),
-    );
-    const idle = consumers.reduce(
-      (sum, entry) => sum + (entry.module.power ?? 0),
-      0,
-    );
-    const active = consumers.reduce(
-      (sum, entry) =>
-        sum +
-        Math.max(
-          entry.module.powerActivated ?? 0,
-          entry.module.powerFiring ?? 0,
-        ),
-      0,
-    );
-    const output = consumers.reduce(
-      (sum, entry) => sum + (entry.module.powerGenerated || 0),
-      0,
-    );
-    const scale = Math.max(active, output, 1);
+    const highlightedCategories = new Set<ModuleCategory>();
+    const idle: PowerEntry[] = [];
+    const active: PowerEntry[] = [];
+    let output = 0;
 
-    const powerBar = ({
-      label,
-      total,
-      active = false,
-    }: {
-      label: string;
-      total: number;
-      active?: boolean;
-    }) => {
-      const parts = powerParts({
-        scale,
-        entries: consumers.map(({ module, at }) => ({
-          module,
-          value: active
-            ? Math.max(module.powerActivated ?? 0, module.powerFiring ?? 0)
-            : (module.power ?? 0),
-          highlighted:
-            previewHull < 0 ||
-            (previewMount
-              ? at === previewIndex
-              : hullIndexOf(at) === previewHull),
-        })),
+    for (const { module, at } of consumers.sort(comparePowerEntries)) {
+      const selected = previewMount
+        ? at === previewIndex
+        : hullIndexOf(at) === previewHull;
+      const highlighted = previewHull < 0 || selected;
+
+      if (selected) highlightedCategories.add(module.category);
+      output += module.powerGenerated ?? 0;
+      idle.push({ module, highlighted, value: module.power ?? 0 });
+
+      active.push({
+        module,
+        highlighted,
+        value: Math.max(module.powerActivated ?? 0, module.powerFiring ?? 0),
       });
+    }
 
-      const generation = output
-        ? `<span class="ui-power-marker" title="Output: ${output.toFixed(1)} MW"
-            style="left:${(output / scale) * 100}%"></span>`
-        : '';
-
-      return `<div class="dock-power-label flex items-center justify-between gap-3 mt-4 mb-2">
-        <span class="uppercase text-muted">${label}</span><span>${total.toFixed(1)} MW</span>
-      </div><div class="ui-power-track">${parts}${generation}</div>`;
-    };
+    const total = (entries: PowerEntry[]) =>
+      entries.reduce((sum, { value }) => sum + value, 0);
+    const activeTotal = total(active);
+    const scale = Math.max(activeTotal, output, 1);
 
     query(root, '[data-fitting-preview]').hidden = !previewCandidate;
     text('[data-generation]', `${output.toFixed(1)} MW`);
     text('[data-output]', `${output.toFixed(1)} MW`);
 
     energy.classList.toggle('dock-inspecting', previewHull >= 0);
-    const highlightedCategories = new Set(
-      consumers
-        .filter(({ at }) =>
-          previewMount ? at === previewIndex : hullIndexOf(at) === previewHull,
-        )
-        .map(({ module }) => module.category),
-    );
 
-    for (const [category, element] of legend) {
-      element.classList.toggle(
+    moduleCategoryIds.forEach((category, index) => {
+      legendPanel.children[index].classList.toggle(
         'dock-energy-highlight',
         highlightedCategories.has(category),
       );
-    }
+    });
 
     setRows(
       query(root, '[data-power-bars]'),
-      powerBar({ label: 'Idle', total: idle }) +
-        powerBar({
+      PowerBar({
+        label: 'Idle',
+        entries: idle,
+        total: total(idle),
+        output,
+        scale,
+      }) +
+        PowerBar({
           label: 'Active',
-          total: active,
-          active: true,
+          entries: active,
+          total: activeTotal,
+          output,
+          scale,
         }),
     );
 
@@ -1265,12 +1138,16 @@ const createDocked = () => {
         root.classList.contains('dock-keyboard'))
     ) {
       const available = buttons(focusGroup);
+      let candidateFocus: HTMLElement | undefined;
+
+      if (mount && !mount.module && !selectedCandidate) {
+        candidateFocus = candidates.length
+          ? buttons(candidateList)[0] || candidateList
+          : detailOrigin?.();
+      }
+
       const replacement =
-        (mount && !mount.module && !selectedCandidate
-          ? candidates.length
-            ? buttons(candidateList)[0] || candidateList
-            : detailOrigin?.()
-          : undefined) ||
+        candidateFocus ||
         available.find(
           (button) => focusKey && button.getAttribute('data-key') === focusKey,
         ) ||
@@ -1349,13 +1226,16 @@ const createDocked = () => {
     update();
 
     if (!candidate || event instanceof KeyboardEvent) {
-      (key.startsWith('mount:') && !currentItem
-        ? candidateList.getClientRects().length
-          ? (event instanceof KeyboardEvent && buttons(candidateList)[0]) ||
-            candidateList
-          : element
-        : buttons(detail)[0] || detail
-      ).focus();
+      if (!key.startsWith('mount:') || currentItem) {
+        (buttons(detail)[0] || detail).focus();
+      } else if (candidateList.getClientRects().length) {
+        const first =
+          event instanceof KeyboardEvent && buttons(candidateList)[0];
+
+        (first || candidateList).focus();
+      } else {
+        element.focus();
+      }
     }
 
     if (candidate) detail.scrollTop = 0;
@@ -1446,39 +1326,12 @@ const createDocked = () => {
     });
   };
 
-  const validateShipName = () => {
-    const name = renameInput.value.trim();
-    const valid =
-      Array.from(name).length > 0 &&
-      Array.from(name).length <= 16 &&
-      !Array.from(name).some(
-        (character) =>
-          character.codePointAt(0) < 32 ||
-          (character.codePointAt(0) >= 127 && character.codePointAt(0) <= 159),
-      );
+  const renameForm = renameInput.form!;
 
-    renameInput.setCustomValidity(
-      valid
-        ? ''
-        : 'Use a name from 1 to 16 characters, without control characters.',
-    );
-    return valid;
-  };
-
-  renameInput.addEventListener('input', validateShipName, {
-    signal: screen.signal,
-  });
-
-  query<HTMLFormElement>(root, '[data-ship-rename-form]').addEventListener(
+  renameForm.addEventListener(
     'submit',
     (event) => {
       event.preventDefault();
-
-      if (!validateShipName()) {
-        renameInput.reportValidity();
-        return;
-      }
-
       applyHangarAction('RENAME', dialogShipId, renameInput.value.trim());
       renameDialog.close();
       update();
@@ -1522,15 +1375,17 @@ const createDocked = () => {
           (event.shiftKey ? index === 0 : index === available.length - 1)
         ) {
           event.preventDefault();
-          (focused === detail || focused === candidateList
-            ? event.shiftKey
-              ? buttons(query(root, '[data-trade-stock]')).at(-1) ||
-                buttons(loadout).at(-1)
-              : buttons(inspector)[0] || firstButton('.dock-footer')
-            : event.shiftKey
-              ? available.at(-1)
-              : available[0]
-          )?.focus();
+
+          if (focused !== detail && focused !== candidateList) {
+            available.at(event.shiftKey ? -1 : 0)?.focus();
+          } else if (event.shiftKey) {
+            (
+              buttons(query(root, '[data-trade-stock]')).at(-1) ||
+              buttons(loadout).at(-1)
+            )?.focus();
+          } else {
+            (buttons(inspector)[0] || firstButton('.dock-footer'))?.focus();
+          }
         }
 
         return;
@@ -1786,13 +1641,13 @@ const createDocked = () => {
         }
 
         applyHangarAction('SELL', dialogShipId);
-        saleDialog.close();
+        element.closest('dialog').close();
         update();
         return;
       }
 
       if (element.hasAttribute('data-confirm-ship-name')) {
-        query<HTMLFormElement>(root, '[data-ship-rename-form]').requestSubmit();
+        renameForm.requestSubmit();
         return;
       }
 
@@ -1853,29 +1708,21 @@ const createDocked = () => {
         } else if (owned) {
           if (command === 'SELL') {
             dialogShipId = owned.id;
-            text(
-              '[data-ship-sale-description]',
-              `Are you sure you want to sell ${owned.name}, including all cargo and fitted modules?`,
+
+            const saleDialog = elementFromHtml<HTMLDialogElement>(
+              ShipSaleDialog({
+                name: owned.name,
+                values: saleValues(owned),
+                total: salePrice(owned),
+              }),
             );
-            setHtml(
-              query(root, '[data-ship-sale-values]'),
-              saleValues(owned)
-                .filter(
-                  ([label, value]) =>
-                    value || (label !== 'Repairs' && label !== 'Refueling'),
-                )
-                .map(
-                  ([label, value]) =>
-                    `<dt>${label}</dt><dd class="text-right">${money(value)}</dd>`,
-                )
-                .join('') +
-                `<dt class="dock-sale-total">Total</dt><dd class="dock-sale-total text-right">${money(salePrice(owned))}</dd>`,
-            );
+
+            saleDialog.onclose = () => saleDialog.remove();
+            root.append(saleDialog);
             saleDialog.showModal();
           } else if (command === 'RENAME') {
             dialogShipId = owned.id;
             renameInput.value = owned.name;
-            renameInput.setCustomValidity('');
             renameDialog.showModal();
             renameInput.select();
           } else if (command === 'PAINT') {
@@ -1915,13 +1762,14 @@ const createDocked = () => {
         const index = Number(value),
           mount = kind === 'mount' ? ship.mounts[index] : undefined;
         const item: any = currentItem;
-        const command =
-          element.getAttribute('data-command') ||
-          (element.closest('[data-trade-items]')
-            ? 'SELL'
-            : element.closest('[data-stock-items]')
-              ? 'BUY'
-              : undefined);
+        let command = element.getAttribute('data-command');
+
+        if (!command && element.closest('[data-trade-items]')) {
+          command = 'SELL';
+        } else if (!command && element.closest('[data-stock-items]')) {
+          command = 'BUY';
+        }
+
         const creditsBefore = player.credits;
 
         if (element.hasAttribute('data-paint')) {
@@ -1969,18 +1817,20 @@ const createDocked = () => {
                 : object.item === item,
             );
 
-          const applied = stockObject
-            ? applyCraftAction(ship, {
-                action: 'buyStock',
-                objectIds: [stockObject.id],
-              })
-            : typeof item === 'function'
-              ? applyCraftAction(ship, {
-                  action: 'buy',
-                  module: moduleTypes.indexOf(item),
-                  ...(mount && { mount: index }),
-                })
-              : undefined;
+          let applied: ReturnType<typeof applyCraftAction>;
+
+          if (stockObject) {
+            applied = applyCraftAction(ship, {
+              action: 'buyStock',
+              objectIds: [stockObject.id],
+            });
+          } else if (typeof item === 'function') {
+            applied = applyCraftAction(ship, {
+              action: 'buy',
+              module: moduleTypes.indexOf(item),
+              ...(mount && { mount: index }),
+            });
+          }
 
           if (applied) {
             notifyTrade({

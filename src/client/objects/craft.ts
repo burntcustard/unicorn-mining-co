@@ -130,6 +130,9 @@ const flightStateOf = (craft: Craft) => {
   return state;
 };
 
+const hasBrokenHull = (segment: Segment) =>
+  (segment.hull ? segment : segment.mount.hull).health < 1;
+
 const controllerProgress = (segment: Segment) =>
   segment.mount?.module === segment.module &&
   segment.module.mount === segment.mount &&
@@ -227,14 +230,9 @@ export class Craft extends GameObject {
     events: SimulationEvent[];
   }) {
     contacts.forEach(({ collider, other }) => {
-      const bay =
-        collider.owner === this
-          ? collider
-          : other.owner === this
-            ? other
-            : undefined;
+      const bay = collider.owner === this ? collider : other;
 
-      if (!bay?.dockSegment) return;
+      if (bay.owner !== this || !bay.dockSegment) return;
       const ship = (bay === collider ? other : collider).owner as Ship;
 
       if (
@@ -336,25 +334,28 @@ export class Craft extends GameObject {
           ? (wreckage.points ?? segment.points)
           : segment.points;
       const points = typeof shape === 'function' ? shape(segment) : shape;
+      const emptyRadius = points ? -Infinity : 0;
       const { middle, reach: radius } = points?.length
         ? shapeOutlineExtent(points)
-        : { middle: [0, 0], reach: points ? -Infinity : 0 };
+        : { middle: [0, 0], reach: emptyRadius };
 
       if (wreckage && typeof wreckage === 'object') {
         if (wreckageSegments.length === 1) {
           wreckageMiddle = Vec.create(middle[0], middle[1]);
         }
 
+        let fillShade = wreckage.fillShade ?? undefined;
+
+        if (fillShade === undefined && !wreckage.color) {
+          const health =
+            segment.module.health || segment.module.healthActivated;
+
+          fillShade = (segment.mount || segment).health < health / 2 ? 0 : 1;
+        }
+
         return Object.assign(Object.create(segment), wreckage, {
           points: points?.map(([x, y]) => [x - middle[0], y - middle[1]]),
-          fillShade:
-            wreckage.fillShade ??
-            (wreckage.color
-              ? undefined
-              : (segment.mount || segment).health <
-                  (segment.module.health || segment.module.healthActivated) / 2
-                ? 0
-                : 1),
+          fillShade,
           radius: () => radius,
         });
       }
@@ -443,7 +444,7 @@ export class Craft extends GameObject {
 
       mount.localPosition = Vec.add(
         Vec.create(point.x, point.y),
-        mount.hull?.localPosition || Vec.create(),
+        mount.hull.localPosition,
       );
       this.cargoContents = this.cargoContents.filter(
         (object) => object !== craftModule,
@@ -924,10 +925,7 @@ export class Craft extends GameObject {
     if (
       current.length === values.length &&
       current.every((health, index) => health === values[index]) &&
-      !this.segments.some(
-        (segment) =>
-          (segment.hull ? segment : segment.mount?.hull || segment).health < 1,
-      )
+      !this.segments.some(hasBrokenHull)
     ) {
       return;
     }
@@ -946,10 +944,7 @@ export class Craft extends GameObject {
       }
     });
 
-    this.segments = this.segments.filter(
-      (segment) =>
-        !((segment.hull ? segment : segment.mount?.hull || segment).health < 1),
-    );
+    this.segments = this.segments.filter((segment) => !hasBrokenHull(segment));
     this.cockpit = this.segments.find(
       (segment) => segment.hull && segment.core,
     );
@@ -1306,13 +1301,12 @@ export class Craft extends GameObject {
 
       segment.mounts?.forEach((mount) => {
         const point =
-          mount.mountPoints?.find(
+          mount.mountPoints.find(
             ({ fits }) =>
               mount.module &&
               fits.includes(mount.module.constructor as typeof Module),
-          ) || mount.mountPoints?.[0];
+          ) || mount.mountPoints[0];
 
-        if (!point) return;
         const position = Vec.create(point.x + x, point.y + y);
         const delta = Vec.subtract(position, mount.localPosition);
 
@@ -1470,7 +1464,7 @@ export class Craft extends GameObject {
 
     if (
       active &&
-      module?.rechargeDuration &&
+      module.rechargeDuration &&
       (segment.mount.healthActivated <= 0 ||
         (!segment.active &&
           segment.mount.healthActivated < module.healthActivated - 1e-9))
@@ -1478,16 +1472,19 @@ export class Craft extends GameObject {
       active = 0;
     }
 
-    const duration = module?.dischargeDuration;
+    const duration = module.dischargeDuration;
 
     if (duration && segment.active !== active) {
       const ratio = 1 + duration * segment.rate;
 
-      segment.activationProgress = active
-        ? Math.min(1, segment.activationProgress * ratio)
-        : segment.activationProgress === 1
-          ? 1
-          : segment.activationProgress / ratio;
+      if (active) {
+        segment.activationProgress = Math.min(
+          1,
+          segment.activationProgress * ratio,
+        );
+      } else if (segment.activationProgress !== 1) {
+        segment.activationProgress /= ratio;
+      }
     }
 
     segment.active = active;
@@ -1541,8 +1538,7 @@ export class Craft extends GameObject {
 
     this.segments.forEach((segment) => {
       const target = !((segment.mount || segment).health < 1)
-        ? segment.active *
-          (segment.module ? this.modulePower(segment.module) : 1)
+        ? segment.active * this.modulePower(segment.module)
         : 0;
 
       const previousProgress = segment.activationProgress;
@@ -1551,7 +1547,7 @@ export class Craft extends GameObject {
         previousProgress,
         target,
         dt *
-          (target === 0 && segment.module?.dischargeDuration
+          (target === 0 && segment.module.dischargeDuration
             ? 1 / (1 / segment.rate + segment.module.dischargeDuration)
             : segment.rate),
       );
@@ -1559,7 +1555,7 @@ export class Craft extends GameObject {
       const module = segment.module;
 
       if (
-        module?.chargeDuration &&
+        module.chargeDuration &&
         this.segments.find((candidate) => candidate.mount === segment.mount) ===
           segment
       ) {

@@ -158,7 +158,16 @@ const playWhenReady = (
 const playNavigationSound = (cue: -1 | 0 | 1 | 'select' | 'unselect') => {
   if (!audio || audio.state === 'closed') return;
   const context = audio;
-  const index = cue === 'select' ? 4 : cue === 'unselect' ? 3 : cue + 1;
+  let index: number;
+
+  if (cue === 'select') {
+    index = 4;
+  } else if (cue === 'unselect') {
+    index = 3;
+  } else {
+    index = cue + 1;
+  }
+
   const entry = navigationBuffers[index];
   const prepared = prepareBuffer(entry, context);
 

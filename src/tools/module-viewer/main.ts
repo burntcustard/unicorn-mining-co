@@ -8,12 +8,10 @@ import {
   moduleMaximumHealth,
 } from '../../client/objects/modules/module';
 import { moduleCategories } from '../../specs/modules/categories';
-import {
-  modulePowerMarkup,
-  moduleThrusterMarkup,
-  moduleWeaponDps,
-  moduleWeaponMarkup,
-} from '../../client/ui/dom/module-details';
+import { PowerStats } from '../../client/ui/components/dock/power-stats';
+import { ThrusterStats } from '../../client/ui/components/dock/thruster-stats';
+import { WeaponStats } from '../../client/ui/components/dock/weapon-stats';
+import { moduleWeaponDps } from '../../client/ui/module-stats';
 import { catalog } from './catalog';
 import { createModulePreview } from './model-preview';
 import { renderThrusterComparison } from './thruster-comparison';
@@ -174,14 +172,14 @@ const rebuild = () => {
         '[data-weapon-stats]',
       )!;
 
-      weaponStats.innerHTML = moduleWeaponMarkup(Type);
+      weaponStats.innerHTML = WeaponStats({ module: Type });
       weaponStats.hidden = !weaponStats.innerHTML;
       const power = panel.querySelector<HTMLElement>('[data-module-power]')!;
 
-      power.innerHTML = modulePowerMarkup(Type);
+      power.innerHTML = PowerStats({ module: Type });
       power.hidden = Boolean(Type.forwardThrust);
       panel.querySelector<HTMLElement>('[data-thruster-stats]')!.innerHTML =
-        moduleThrusterMarkup(Type);
+        ThrusterStats({ module: Type });
       const dps = Type.behavior === 'beam' ? '' : moduleWeaponDps(Type);
 
       panel.querySelector<HTMLElement>('[data-weapon-dps]')!.hidden = !dps;
