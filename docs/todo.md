@@ -156,7 +156,7 @@
 [ ] Add sound: notification dismiss
 [ ] Start in station instead of next to it
 [ ] New station: asteroid
-[ ] New station: Intersteller-like
+[ ] New station: Interstellar-like
 [ ] Add tooltips, including for abbr elements
 
 ## Big future things
