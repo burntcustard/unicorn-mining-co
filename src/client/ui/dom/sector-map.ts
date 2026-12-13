@@ -373,8 +373,6 @@ const createSectorMap = () => {
   layout.style.width = `${plotWidth}px`;
   layout.style.height = `${plotHeight}px`;
   dots.style.setProperty('--sector-dot-size', `${ringRadius * 2}px`);
-  query(close, 'kbd').textContent =
-    bindingLabel(defaultKeybindings.sectorMap) || '—';
 
   let map: GalacticMap | undefined;
   let worldSeed = 0;
@@ -720,6 +718,8 @@ const createSectorMap = () => {
       }
     };
 
+    query(close, 'kbd').textContent =
+      bindingLabel(defaultKeybindings.sectorMap) || '—';
     ui.push(screen);
     resize();
     close.focus({ preventScroll: true });
