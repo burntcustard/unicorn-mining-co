@@ -110,8 +110,8 @@ const rebuild = () => {
         <p class="mt-4" data-description></p>
         <div class="mt-6" data-weapon-stats></div>
         <div data-thruster-stats></div>
-        <div class="flex items-center justify-between gap-3 text-muted text-sm mt-6" data-weapon-dps title="Maximum direct-hit damage per second while firing continuously">
-          <span class="uppercase">DPS</span><span data-dps></span>
+        <div class="flex items-center justify-between gap-3 text-muted text-sm mt-6" data-weapon-dps>
+          <abbr title="Damage per second">DPS</abbr><span data-dps></span>
         </div>
         <div data-module-power></div>
         <div class="flex items-center justify-between gap-3 text-muted text-sm mt-6" data-mass-panel>
@@ -161,8 +161,6 @@ const rebuild = () => {
         const canvas = document.createElement('canvas');
 
         canvas.className = 'module-viewer-model';
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', `${Type.name} model`);
         card.append(canvas);
         previews.push({ canvas, module: new Type() });
       }

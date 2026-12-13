@@ -20,7 +20,7 @@ the pending save commits. An active pirate encounter can retain the account.
 
 - `players` stores the UUID, display name, role, ban status, sector, join and
   last-seen times, whole playtime seconds and credits, paint unlocks, docking
-  history, and ship JSON.
+  history, traversed wormholes, and ship JSON.
 - `world` stores the seed, generation digest, tick, RNG state, ID counters,
   and per-sector JSON with NPC controller state and dispatch queues.
 - `entities` stores the entity ID, sector, generated flag, and CBOR mechanics
@@ -38,10 +38,9 @@ counters, so a cargo transfer and removal of its source commit together.
 
 ## Changes to content and saves
 
-A missing or empty database gets the current tables and indexes. On first
-open, older saves gain the unique display name index. If names conflict, the
-server preserves the save and keeps maintenance available. Resolve the
-duplicate names in the old database or explicitly reset the world.
+A missing or empty database gets the current tables and indexes.
+The server rejects databases with a different schema version and leaves
+them intact for backup or an explicit world reset.
 
 Ship, module, and player cargo records reference catalog definition IDs. Add a
 purchasable weapon to the station module catalog or a new hull to station ship
@@ -52,10 +51,8 @@ current offers and restore their finite stock from SQLite. Starting stock
 applies when a station is created.
 
 The server checks the saved seed against `WORLD_SEED` and compares a digest of
-sector generation settings and names, region generation settings, region size,
-and ordered item IDs. Saves with the earlier 20-sector limit can open with
-more sectors available when all other generation inputs match. The next save
-records the expanded settings.
+sector generation settings, sector names and shuffle count, region generation
+settings, region size, and ordered item IDs. A mismatch requires a fresh world.
 
 A new item fits the existing tables. Appending its ID changes the digest and
 requires a fresh world, including when the item is new ammunition. To bury

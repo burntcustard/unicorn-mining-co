@@ -2,9 +2,7 @@ export const CreditsScreen = () => (
   <div class="ui-screen ui-surface ui-backdrop h-full grid">
     <div class="ui-panel ui-card grid gap-6">
       <header class="flex items-center justify-between gap-6 flex-wrap">
-        <h2 class="uppercase text-xl" id="credits-heading">
-          Credits
-        </h2>
+        <h2 class="uppercase text-xl">Credits</h2>
         <button commandfor="ui" command="--back" class="uppercase ui-button">
           Back
         </button>

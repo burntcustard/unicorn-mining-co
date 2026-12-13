@@ -6,7 +6,7 @@ export default (
       <title>World Viewer - Unicorn Mining Co.</title>
     </head>
     <body>
-      <div class="viewer-controls" role="complementary">
+      <div class="viewer-controls">
         <header>
           <p class="text-muted text-xs">UNICORN MINING CO.</p>
           <h1 class="text-lg my-4">World Viewer</h1>
@@ -98,12 +98,12 @@ export default (
           Edit <code>src/specs/sectors.ts</code> or the region generator to
           update this view live. Your view and layer choices are retained.
         </p>
-        <p id="status" class="text-xs mt-4" role="status">
+        <p id="status" class="text-xs mt-4">
           Generating…
         </p>
       </div>
       <main>
-        <canvas id="canvas" aria-label="Interactive sector and world map" />
+        <canvas id="canvas" />
         <output id="coordinates" hidden />
         <div id="caption">
           <strong id="title" />

@@ -6,7 +6,7 @@ export default (
       <title>GameObject Viewer - Unicorn Mining Co.</title>
     </head>
     <body>
-      <div class="viewer-controls" role="complementary">
+      <div class="viewer-controls">
         <header>
           <p class="text-muted text-xs">UNICORN MINING CO.</p>
           <h1 class="text-lg my-4">GameObject Viewer</h1>
@@ -90,7 +90,7 @@ export default (
         <p id="source" class="text-muted text-xs mt-6" />
       </div>
       <main>
-        <canvas id="canvas" role="img" aria-label="GameObject preview" />
+        <canvas id="canvas" />
         <output class="text-xs" id="coordinates" hidden />
       </main>
       <script type="module" src="./main.ts" />

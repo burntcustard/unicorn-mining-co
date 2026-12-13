@@ -210,9 +210,8 @@ const createMountControls = ({
   checkbox.dataset.module = key;
   setActive(checkbox.checked);
   const { x, y } = mount.localPosition;
-  const mountLabel = `${text} (${x}, ${y})`;
 
-  label.append(checkbox, mountLabel);
+  label.append(checkbox, `${text} (${x}, ${y})`);
   select.replaceChildren(
     new Option('Empty', ''),
     ...options.map(({ type, name }) => new Option(name, type)),
@@ -220,14 +219,9 @@ const createMountControls = ({
   select.value = attached?.type ?? '';
   select.dataset.module = key;
   select.className = 'text-xs';
-  select.setAttribute('aria-label', `Module for ${mountLabel}`);
   button.type = 'button';
   button.textContent = booster ? 'Boost' : 'Fire';
   button.hidden = !firing;
-  button.setAttribute(
-    'aria-label',
-    `${booster ? 'Boost' : 'Fire'} ${attached?.name} at ${mountLabel}`,
-  );
 
   checkbox.onchange = () => {
     activation[key] = checkbox.checked;

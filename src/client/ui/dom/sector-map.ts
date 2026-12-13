@@ -18,13 +18,15 @@ import SectorMapWorker from '../sector-map-worker?worker';
 import { createScreen, ui, type Screen } from './ui';
 
 const labelHitPadding = 8;
+const labelOffset = ringRadius + 5;
 const jumpDuration = 100;
 
 const sameLinks = (left: GalacticMap['links'], right: GalacticMap['links']) =>
   left.length === right.length &&
   left.every(([from, to], i) => from === right[i][0] && to === right[i][1]);
 
-const sameSectors = (left: GalacticMap, right: GalacticMap) =>
+const sameGeometry = (left: GalacticMap, right: GalacticMap) =>
+  sameLinks(left.links, right.links) &&
   left.enabledCount === right.enabledCount &&
   left.sectors.length === right.sectors.length &&
   left.sectors.every(({ id, name, cell }, i) => {
@@ -37,9 +39,6 @@ const sameSectors = (left: GalacticMap, right: GalacticMap) =>
       cell[1] === sector.cell[1]
     );
   });
-
-const sameGeometry = (left: GalacticMap, right: GalacticMap) =>
-  sameLinks(left.links, right.links) && sameSectors(left, right);
 
 const createSectorMap = () => {
   const view = createScreen(SectorMapScreen());
@@ -71,7 +70,6 @@ const createSectorMap = () => {
   let waypoint: string | undefined;
   let buttons: HTMLButtonElement[] = [];
 
-  let painted: MapPlot | undefined;
   let ratio = 0;
   let linkColor = '';
 
@@ -92,12 +90,21 @@ const createSectorMap = () => {
       result: [points, labels],
     } = plot;
 
-    if (painted !== plot) routes = undefined;
-    painted = plot;
     buttons.slice(sectors.length).forEach((button) => button.remove());
 
     buttons = sectors.map(({ id }, index) => {
-      const [x, y] = points[index];
+      const [dotX, dotY] = points[index];
+      const [, [left, top, right, bottom]] = plot.measurements[index];
+
+      // Draw every name, even before the worker has fitted its label.
+      const above = dotY - labelOffset - bottom;
+
+      labels[index] ??= [
+        Math.max(3 - left, Math.min(dotX, plotWidth - 3 - right)),
+        above + top >= 3 ? above : dotY + labelOffset - top,
+      ];
+      const [x, y] = labels[index];
+
       // Keep the same focusable button when the plot geometry changes.
       const button =
         buttons[index] || dots.appendChild(document.createElement('button'));
@@ -105,16 +112,11 @@ const createSectorMap = () => {
       button.commandForElement = dots;
       button.command = '--waypoint';
       button.value = id;
-      button.style.left = `${x}px`;
-      button.style.top = `${y}px`;
-      button.style.removeProperty('--sector-label-inset');
-      return button;
-    });
+      button.disabled = index >= plot.map.enabledCount;
+      button.style.left = `${dotX}px`;
+      button.style.top = `${dotY}px`;
 
-    // The label is a second pointer region on the same focusable button.
-    for (const [index, x, y] of labels) {
-      const [dotX, dotY] = points[index];
-      const [, [left, top, right, bottom]] = plot.measurements[index];
+      // The label is a second pointer region on the same focusable button.
       const inset = [
         top + y - dotY,
         dotX - x - right,
@@ -122,7 +124,7 @@ const createSectorMap = () => {
         left + x - dotX,
       ];
 
-      buttons[index].style.setProperty(
+      button.style.setProperty(
         '--sector-label-inset',
         inset
           .map(
@@ -131,15 +133,15 @@ const createSectorMap = () => {
           )
           .join(' '),
       );
-    }
+      return button;
+    });
 
     repaint();
   };
 
   const repaint = () => {
-    if (!ctx || !map || !painted || signal.aborted) return;
+    if (!ctx || !map || !plot || signal.aborted) return;
 
-    const plot = painted;
     const { sectors } = plot.map;
     const hoveredId =
       ui.current === screen
@@ -150,8 +152,7 @@ const createSectorMap = () => {
     const destination = sectors.findIndex(({ id }) => id === hoveredId);
     const waypointIndex = sectors.findIndex(({ id }) => id === waypoint);
 
-    // While a discovery is being fitted, route over the links still on screen.
-    routes ??= sectorRoutes({ map: plot.map, currentSector });
+    routes ??= sectorRoutes({ map });
     const route = routes.get(destination) ?? [];
 
     if (route !== preview) {
@@ -161,7 +162,7 @@ const createSectorMap = () => {
 
     const waypointRoute = routes.get(waypointIndex) ?? [];
 
-    matchesPortal = portalForRoute({ map: plot.map, route: waypointRoute });
+    matchesPortal = portalForRoute({ map, route: waypointRoute });
 
     const paint = createPlotPainter(ctx, plot, linkColor, ratio, {
       currentSector,
@@ -205,16 +206,12 @@ const createSectorMap = () => {
 
     const sector = sectorOf(source);
 
-    if (
-      !sector ||
-      !map ||
-      sector === waypoint ||
-      sector === map.sectors[map.currentSector]?.id
-    ) {
-      return;
-    }
+    if (!sector || !map) return;
 
-    waypoint = sector;
+    waypoint =
+      sector === waypoint || sector === map.sectors[map.currentSector]?.id
+        ? undefined
+        : sector;
     repaint();
   };
 
@@ -237,19 +234,9 @@ const createSectorMap = () => {
 
         if (signal.aborted) return;
 
-        if (input === plot) {
-          if (
-            !painted ||
-            data[1].length >= painted.result[1].length ||
-            !sameGeometry(painted.map, input.map) ||
-            !sameLinks(painted.map.wormholeLinks, input.map.wormholeLinks)
-          ) {
-            input.result = data;
-            showPlot(input);
-          }
-        } else {
-          fitLatest();
-        }
+        if (input !== plot) return fitLatest();
+        input.result = data;
+        showPlot(input);
       };
 
       worker.onerror = stopWorker;
@@ -300,7 +287,7 @@ const createSectorMap = () => {
 
     if (!sameWorld || !map?.sectors.length) {
       matchesPortal = undefined;
-      plot = painted = preview = routes = undefined;
+      plot = preview = routes = undefined;
       hovered = undefined;
       cancelAnimationFrame(animationFrame);
       dots.replaceChildren();
@@ -321,9 +308,7 @@ const createSectorMap = () => {
 
     if (!ctx || !map?.sectors.length) return;
 
-    const moved = previous?.currentSector !== map.currentSector;
-
-    if (moved) routes = undefined;
+    routes = undefined;
 
     if (!plot || !sameGeometry(plot.map, map)) {
       // Canvas returns empty text bounds when the prepared screen is detached.
@@ -342,15 +327,19 @@ const createSectorMap = () => {
       if (detached) measure.remove();
 
       fitLatest();
-
-      if (!painted || !sameSectors(painted.map, map)) return showPlot(plot);
-    } else if (!sameLinks(plot.map.wormholeLinks, map.wormholeLinks)) {
-      // Keep the painted graph intact and give the worker a new request identity.
-      plot = { ...plot, map };
-      fitLatest();
+      return showPlot(plot);
     }
 
-    if (moved) repaint();
+    // Route immediately on discovery, keeping the previous label positions
+    // until the worker finishes checking them against the new links.
+    if (!sameLinks(plot.map.wormholeLinks, map.wormholeLinks)) {
+      plot = { ...plot, map };
+      fitLatest();
+    } else if (previous?.currentSector === map.currentSector) {
+      return;
+    }
+
+    repaint();
   };
 
   const screen: Screen = {
@@ -383,10 +372,6 @@ const createSectorMap = () => {
     close.focus({ preventScroll: true });
   };
 
-  const closeMap = () => {
-    if (ui.current === screen) ui.back();
-  };
-
   dots.addEventListener(
     'pointerover',
     (event) => {
@@ -402,7 +387,18 @@ const createSectorMap = () => {
     ({ relatedTarget }) => hover(sectorOf(relatedTarget)),
     { signal },
   );
-  dots.addEventListener('focusin', repaint, { signal });
+
+  dots.addEventListener(
+    'focusin',
+    (event) => {
+      if ((event.target as HTMLElement).matches(':focus-visible')) {
+        hovered = undefined;
+      }
+
+      repaint();
+    },
+    { signal },
+  );
 
   dots.addEventListener(
     'focusout',
@@ -416,7 +412,7 @@ const createSectorMap = () => {
   resize();
 
   const dispose = () => {
-    closeMap();
+    if (ui.current === screen) ui.back();
     cancelAnimationFrame(animationFrame);
     view.destroy();
     stopWorker();

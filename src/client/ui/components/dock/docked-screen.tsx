@@ -44,7 +44,7 @@ export const DockedScreen = () => (
       <DockSidebar />
       <div class="ui-scroll" data-trade-stock hidden>
         <h2 class="uppercase">Buy from market</h2>
-        <div data-stock-items role="group" />
+        <div data-stock-items />
       </div>
       <div class="dock-center grid gap-3">
         <span class="uppercase text-muted text-sm" data-fitting-preview hidden>

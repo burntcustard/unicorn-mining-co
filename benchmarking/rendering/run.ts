@@ -213,7 +213,17 @@ try {
     );
   }
 
-  stylesheets = (await readdir('dist'))
+  const assets = await readdir('dist');
+  const mapWorker = assets.find((name) =>
+    name.startsWith('sector-map-worker-'),
+  );
+
+  assert(
+    mapWorker,
+    'Build the production Sector Map worker before measuring gameplay',
+  );
+
+  stylesheets = assets
     .filter((name) => name.endsWith('.css'))
     .sort((a, b) => {
       const priority = (name: string) =>
@@ -500,9 +510,18 @@ Reflect.set(window, 'perf-capture', async action => {
     plugins: [
       {
         name: 'gameplay-performance',
-        resolveId: (id) => (id === entry ? id : undefined),
+        resolveId(id) {
+          if (id === entry || id.endsWith('?worker')) return id;
+        },
         load: async (id) => {
           if (id === entry) return code;
+
+          // Rolldown runs without Vite's worker plugin in this fixture.
+          if (id.endsWith('sector-map-worker?worker')) {
+            return `export default class extends Worker {
+              constructor() { super('/dist/${mapWorker}'); }
+            }`;
+          }
 
           if (id.endsWith('?raw')) {
             return `export default ${JSON.stringify(await readFile(id.slice(0, -4), 'utf8'))}`;
@@ -561,7 +580,7 @@ Reflect.set(window, 'perf-capture', async action => {
   await backgroundBundle.close();
   await writeFile(
     join(directory, 'index.html'),
-    `<!doctype html><html lang="en-US"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheets.map((name) => `<link rel="stylesheet" href="/dist/${name}">`).join('')}</head><body><canvas id="background-canvas"></canvas><canvas id="canvas"></canvas><script>localStorage.removeItem('playerToken');${backgroundOutput[0].code}</script><script type="module" src="./fixture.js"></script></body></html>`,
+    `<!doctype html><html lang="en-US"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheets.map((name) => `<link rel="stylesheet" href="/dist/${name}">`).join('')}</head><body><canvas id="background-canvas"></canvas><canvas id="canvas"></canvas><div id="ui" class="hud ui-surface"></div><script>localStorage.removeItem('playerToken');${backgroundOutput[0].code}</script><script type="module" src="./fixture.js"></script></body></html>`,
   );
 
   const portProbe = createServer();

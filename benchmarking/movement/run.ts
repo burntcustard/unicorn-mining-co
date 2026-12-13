@@ -127,7 +127,7 @@ const waitFor = (page: LatencyPage, condition: string, description: string) =>
       while (!(${condition})) {
         if (globalThis.movement?.issue) throw Error(globalThis.movement.issue);
         if (performance.now() > deadline) {
-          const detail = document.querySelector('#profile-status')?.textContent;
+          const detail = document.querySelector('.ui-profile .ui-status')?.textContent;
           throw Error(${JSON.stringify(description)} + (detail ? ': ' + detail : ''));
         }
         await new Promise(resolve => setTimeout(resolve, 20));

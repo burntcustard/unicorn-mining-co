@@ -11,11 +11,14 @@ export const sectorRoutes = ({
 }) => {
   const routes = new Map<number, Route>();
 
-  if (!map.sectors[currentSector]) return routes;
+  if (currentSector >= map.enabledCount || !map.sectors[currentSector]) {
+    return routes;
+  }
 
   const neighbors = map.sectors.map((): Route => []);
 
   [...map.links, ...map.wormholeLinks].forEach(([from, to], link) => {
+    if (from >= map.enabledCount || to >= map.enabledCount) return;
     neighbors[from].push([link, to]);
     neighbors[to].push([link, from]);
   });

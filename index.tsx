@@ -16,12 +16,7 @@ export default (
     <body>
       <canvas id="background-canvas" style="opacity: 0" />
       <canvas id="canvas" style="opacity: 0" />
-      <div
-        id="connection-status"
-        hidden
-        role="status"
-        class="ui-surface ui-card text-center"
-      >
+      <div id="connection-status" hidden class="ui-surface ui-card text-center">
         CONNECTING TO GAME...
       </div>
       <div id="ui" class="hud ui-surface" />

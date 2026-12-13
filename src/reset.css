@@ -28,6 +28,10 @@ textarea {
   font: inherit;
 }
 
+abbr {
+  text-decoration: none;
+}
+
 button {
   user-select: none;
   border: 0;

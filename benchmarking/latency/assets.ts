@@ -64,7 +64,9 @@ export const exposeLatencyBindings = (source: string) => {
 };
 
 export async function loadLatencyAssets() {
-  const names = (await readdir('dist')).filter((name) => !name.endsWith('.gz'));
+  const names = (await readdir('dist', { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && !entry.name.endsWith('.gz'))
+    .map((entry) => entry.name);
 
   assert(
     names.includes('index.html'),

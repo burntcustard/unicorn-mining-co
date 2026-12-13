@@ -20,7 +20,6 @@ export const createComparisonMetric = ({
   chart.className = 'module-comparison-metric';
   track.className = 'module-comparison-track';
   bar.className = 'module-comparison-bar';
-  bar.setAttribute('aria-hidden', 'true');
   bar.style.width = `${(value / maximum) * 100}%`;
   label.className = 'module-comparison-value';
 

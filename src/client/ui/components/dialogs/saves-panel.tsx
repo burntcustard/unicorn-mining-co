@@ -1,12 +1,10 @@
 import { ConfirmationDialog } from './confirmation-dialog';
 
-export const SavesPanel = (hasSave: boolean) => (
+export const SavesPanel = () => (
   <div id="saves" class="ui-screen ui-surface ui-backdrop h-full grid">
     <div class="ui-panel ui-card grid gap-6">
       <header class="flex items-center justify-between gap-6 flex-wrap">
-        <h2 class="uppercase text-xl" id="saves-heading">
-          Saves
-        </h2>
+        <h2 class="uppercase text-xl">Saves</h2>
         <button commandfor="ui" command="--back" class="uppercase ui-button">
           Back
         </button>
@@ -31,7 +29,6 @@ export const SavesPanel = (hasSave: boolean) => (
           <button
             commandfor="saves"
             command="--copy"
-            disabled={!hasSave}
             class="uppercase ui-button"
           >
             Copy
@@ -39,7 +36,6 @@ export const SavesPanel = (hasSave: boolean) => (
           <button
             commandfor="clear-save"
             command="show-modal"
-            disabled={!hasSave}
             class="uppercase ui-button"
           >
             Clear save
@@ -47,21 +43,13 @@ export const SavesPanel = (hasSave: boolean) => (
           <button
             commandfor="saves"
             command="--reveal"
-            disabled={!hasSave}
             class="uppercase ui-button ui-button-toggle"
             aria-pressed="false"
           >
             <span>Reveal</span>
             <span>Hide</span>
           </button>
-          <p
-            class="ui-status ml-auto text-right"
-            role="status"
-            data-save-status
-          >
-            {!hasSave &&
-              'Connecting to create a pilot, or import an existing private ID.'}
-          </p>
+          <p class="ui-status ml-auto text-right" data-save-status />
         </div>
         <p>
           Clear Save removes your access to a pilot and all game progress. Keep
@@ -85,11 +73,7 @@ export const SavesPanel = (hasSave: boolean) => (
           <button class="uppercase ui-button" type="submit">
             Verify ID
           </button>
-          <p
-            class="ui-status ml-auto text-right"
-            role="status"
-            data-import-status
-          />
+          <p class="ui-status ml-auto text-right" data-import-status />
         </div>
       </form>
       <ConfirmationDialog clear />

@@ -16,7 +16,6 @@ const context = new Proxy(
 class Element {
   children: Element[] = [];
   dataset: Record<string, string> = {};
-  attributes: Record<string, string> = {};
   classList = { add: noop };
   style = { setProperty: noop };
   value = '';
@@ -56,9 +55,6 @@ class Element {
     return this.descendants.get(selector);
   }
 
-  setAttribute(name: string, value: string) {
-    this.attributes[name] = value;
-  }
   getContext() {
     return context;
   }
@@ -86,9 +82,6 @@ const controls = new Map(
     '#folder',
     '#models',
     '#modules',
-    '#modules-tab',
-    '#comparison-tab',
-    '#power-plant-comparison-tab',
     '#modules-panel',
     '#comparison-panel',
     '#power-plant-comparison-panel',
@@ -99,7 +92,7 @@ const controls = new Map(
 );
 
 const tabs = ['modules', 'comparison', 'power-plant-comparison'].map((id) => {
-  const tab = controls.get(`#${id}-tab`)!;
+  const tab = new Element();
 
   tab.commandForElement = controls.get(`#${id}-panel`);
   return tab;
@@ -152,9 +145,7 @@ try {
   const folder = controls.get('#folder')!;
   const models = controls.get('#models')!;
   const grid = controls.get('#modules')!;
-  const moduleTab = controls.get('#modules-tab')!;
-  const comparisonTab = controls.get('#comparison-tab')!;
-  const powerPlantTab = controls.get('#power-plant-comparison-tab')!;
+  const [moduleTab, comparisonTab, powerPlantTab] = tabs;
   const modulePanel = controls.get('#modules-panel')!;
   const comparisonPanel = controls.get('#comparison-panel')!;
   const powerPlantPanel = controls.get('#power-plant-comparison-panel')!;

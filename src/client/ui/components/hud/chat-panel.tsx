@@ -22,7 +22,7 @@ export const ChatPanel = () => (
         Global
       </button>
     </div>
-    <div class="chat-log grid gap-2" role="log" hidden />
+    <div class="chat-log grid gap-2" hidden />
     <template>
       <div class="chat-contact">
         <p class="mb-2">

@@ -42,9 +42,8 @@ export const numberControl = ({
 
   control.className = 'number-control';
   label.textContent = `${text}${unit ? ` (${unit})` : ''}`;
-  label.setAttribute('id', `${id}-label`);
-  label.setAttribute('for', id);
-  number.setAttribute('id', id);
+  label.htmlFor = id;
+  number.id = id;
   number.type = 'number';
   number.min = String(min);
   number.max = String(max);
@@ -56,8 +55,6 @@ export const numberControl = ({
   slider.max = '1';
   slider.step = '0.001';
   slider.value = String(toPosition(value));
-  slider.setAttribute('aria-labelledby', `${id}-label`);
-  slider.setAttribute('aria-valuetext', String(value));
   bounds.textContent = `${min}-${max}, ${scale === 'log' ? 'logarithmic' : 'linear'}`;
   bounds.className = 'text-muted';
 
@@ -67,7 +64,6 @@ export const numberControl = ({
     number.setCustomValidity('');
     number.setAttribute('aria-invalid', 'false');
     slider.value = String(toPosition(value));
-    slider.setAttribute('aria-valuetext', String(value));
   };
 
   number.addEventListener('input', () => {
@@ -83,7 +79,6 @@ export const numberControl = ({
     if (!valid) return;
     number.value = String(value);
     slider.value = String(toPosition(value));
-    slider.setAttribute('aria-valuetext', String(value));
     change(value);
   });
 

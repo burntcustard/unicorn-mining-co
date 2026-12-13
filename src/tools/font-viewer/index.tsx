@@ -6,7 +6,7 @@ export default (
       <title>Gemetric Font Viewer</title>
     </head>
     <body>
-      <div class="viewer-controls" role="complementary">
+      <div class="viewer-controls">
         <header>
           <p class="text-muted text-xs">UNICORN MINING CO.</p>
           <h1 class="text-lg my-4">Font Viewer</h1>
@@ -77,65 +77,45 @@ export default (
           <li style="--metric-color: var(--metric-descent)">Descent</li>
           <li style="--metric-color: var(--metric-bottom)">Bottom</li>
         </ul>
-        <p id="status" class="text-muted text-xs mt-6" role="status">
+        <p id="status" class="text-muted text-xs mt-6">
           Generating Gemetric…
         </p>
       </div>
       <main class="content">
-        <div aria-labelledby="uppercase-label" role="region">
-          <h2 class="text-muted text-xs my-4" id="uppercase-label">
-            Uppercase
-          </h2>
+        <div>
+          <h2 class="text-muted text-xs my-4">Uppercase</h2>
           <p
             id="uppercase"
             class="specimen"
             contenteditable="plaintext-only"
             spellcheck="false"
-            role="textbox"
-            aria-multiline="true"
-            aria-labelledby="uppercase-label"
           />
         </div>
-        <div class="mt-8" aria-labelledby="lowercase-label" role="region">
-          <h2 class="text-muted text-xs my-4" id="lowercase-label">
-            Lowercase
-          </h2>
+        <div class="mt-8">
+          <h2 class="text-muted text-xs my-4">Lowercase</h2>
           <p
             id="lowercase"
             class="specimen"
             contenteditable="plaintext-only"
             spellcheck="false"
-            role="textbox"
-            aria-multiline="true"
-            aria-labelledby="lowercase-label"
           />
         </div>
-        <div class="mt-8" aria-labelledby="notifications-label" role="region">
-          <h2 class="text-muted text-xs my-4" id="notifications-label">
-            Notification icons
-          </h2>
+        <div class="mt-8">
+          <h2 class="text-muted text-xs my-4">Notification icons</h2>
           <p
             id="notifications"
             class="specimen"
             contenteditable="plaintext-only"
             spellcheck="false"
-            role="textbox"
-            aria-multiline="true"
-            aria-labelledby="notifications-label"
           />
         </div>
-        <div class="mt-8" aria-labelledby="symbols-label" role="region">
-          <h2 class="text-muted text-xs my-4" id="symbols-label">
-            Other glyphs
-          </h2>
+        <div class="mt-8">
+          <h2 class="text-muted text-xs my-4">Other glyphs</h2>
           <p
             id="symbols"
             class="specimen"
             contenteditable="plaintext-only"
             spellcheck="false"
-            role="textbox"
-            aria-multiline="true"
-            aria-labelledby="symbols-label"
           />
         </div>
       </main>

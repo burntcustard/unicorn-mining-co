@@ -6,34 +6,28 @@ export default (
       <title>Module Viewer - Unicorn Mining Co.</title>
     </head>
     <body>
-      <div class="viewer-controls" role="complementary">
+      <div class="viewer-controls">
         <header>
           <p class="text-muted text-xs">UNICORN MINING CO.</p>
           <h1 class="text-lg my-4">Module Viewer</h1>
         </header>
-        <nav class="module-viewer-tabs" aria-label="Module viewer">
+        <nav class="module-viewer-tabs">
           <button
-            id="modules-tab"
             aria-pressed="true"
-            aria-controls="modules-panel"
             commandfor="modules-panel"
             command="--tab"
           >
             Modules
           </button>
           <button
-            id="comparison-tab"
             aria-pressed="false"
-            aria-controls="comparison-panel"
             commandfor="comparison-panel"
             command="--tab"
           >
             Thruster comparison
           </button>
           <button
-            id="power-plant-comparison-tab"
             aria-pressed="false"
-            aria-controls="power-plant-comparison-panel"
             commandfor="power-plant-comparison-panel"
             command="--tab"
           >
@@ -59,17 +53,13 @@ export default (
         </div>
       </div>
       <main class="module-viewer-main ui-surface">
-        <section id="modules-panel" aria-labelledby="modules-tab">
+        <section id="modules-panel">
           <div id="modules" class="module-viewer-grid" />
         </section>
-        <section id="comparison-panel" aria-labelledby="comparison-tab" hidden>
+        <section id="comparison-panel" hidden>
           <div id="thruster-comparison" />
         </section>
-        <section
-          id="power-plant-comparison-panel"
-          aria-labelledby="power-plant-comparison-tab"
-          hidden
-        >
+        <section id="power-plant-comparison-panel" hidden>
           <div id="power-plant-comparison" />
         </section>
       </main>

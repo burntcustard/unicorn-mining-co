@@ -14,9 +14,7 @@ export const SettingsPanel = () => (
     class="pt-7 px-10 pb-4 ui-surface ui-backdrop h-full ui-settings gap-6 grid"
   >
     <header class="flex items-center justify-between gap-6 flex-wrap">
-      <h2 class="uppercase text-xl" id="settings-heading">
-        Settings
-      </h2>
+      <h2 class="uppercase text-xl">Settings</h2>
       <button commandfor="ui" command="--back" class="uppercase ui-button">
         Back
       </button>
@@ -138,12 +136,12 @@ export const SettingsPanel = () => (
         </p>
       </div>
     </div>
-    <p class="ui-status" role="status" />
+    <p class="ui-status" />
     <dialog id="change-binding" class="ui-card">
       <div class="grid gap-4">
         <h3 class="uppercase text-lg mb-4">Change key</h3>
         <p id="binding-prompt" />
-        <p class="ui-status" role="status" />
+        <p class="ui-status" />
         <div class="gap-4 mt-4 flex flex-wrap" data-action-group>
           <button
             commandfor="change-binding"

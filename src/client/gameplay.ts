@@ -86,6 +86,10 @@ type Background = {
   ) => void;
 };
 
+void network.authenticated.then(() =>
+  window.dispatchEvent(new Event('ui-identity')),
+);
+
 let gameStarted = false;
 const targeting = new Targeting();
 const recentPickups = new Map<number, number>();
@@ -430,17 +434,12 @@ bindAction(defaultKeybindings.miniMap, (event) => {
 
 type SectorMapModule = (typeof import('./ui/dom/sector-map'))['default'];
 let sectorMapModule: SectorMapModule | undefined;
-let sectorMapLoading: Promise<SectorMapModule> | undefined;
 let sectorMap: ReturnType<SectorMapModule['createSectorMap']> | undefined;
 let openingSectorMap: symbol | undefined;
 
-const preloadSectorMap = () =>
-  (sectorMapLoading ||= import('./ui/dom/sector-map')
-    .then(({ default: module }) => (sectorMapModule = module))
-    .catch((error) => {
-      sectorMapLoading = undefined;
-      throw error;
-    }));
+const preloadSectorMap = async () => {
+  sectorMapModule = (await import('./ui/dom/sector-map')).default;
+};
 
 const prepareSectorMap = (opening = false) => {
   const map = network.galacticMap;

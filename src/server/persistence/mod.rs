@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -96,24 +96,9 @@ pub struct WorldState {
 }
 
 pub fn generation_digest(catalog: &Catalog) -> Result<String> {
-    generation_digest_with_enabled_count(catalog, catalog.sector_generation.enabled_count)
-}
-
-pub(crate) fn matches_legacy_sector_availability(catalog: &Catalog, digest: &str) -> Result<bool> {
-    const LEGACY_ENABLED_COUNT: usize = 20;
-
-    // Sector availability exposes existing sites without changing the generated map.
-    Ok(
-        catalog.sector_generation.enabled_count > LEGACY_ENABLED_COUNT
-            && digest == generation_digest_with_enabled_count(catalog, LEGACY_ENABLED_COUNT)?,
-    )
-}
-
-fn generation_digest_with_enabled_count(catalog: &Catalog, enabled_count: usize) -> Result<String> {
-    let mut sector_generation = catalog.sector_generation.clone();
-    sector_generation.enabled_count = enabled_count;
     let contents = serde_json::to_vec(&(
-        &sector_generation,
+        &catalog.sector_generation,
+        catalog.sector_name_shuffle_count,
         &catalog.sector_names,
         &catalog.region_generation,
         catalog.simulation.region_size,
@@ -280,46 +265,15 @@ CREATE TABLE players (
     played_for INTEGER NOT NULL CHECK(typeof(played_for)='integer' AND played_for>=0),
     credits INTEGER NOT NULL CHECK(typeof(credits)='integer' AND credits>=0),
     unlocked_paints INTEGER NOT NULL CHECK(unlocked_paints BETWEEN 0 AND 511),
-    visited TEXT NOT NULL, ship TEXT NOT NULL, sector TEXT NOT NULL
+    visited TEXT NOT NULL, ship TEXT NOT NULL, sector TEXT NOT NULL,
+    traversed_wormholes TEXT NOT NULL
 ) WITHOUT ROWID;
+CREATE UNIQUE INDEX players_display_name ON players(display_name COLLATE player_name)
+    WHERE display_name <> '';
+CREATE INDEX players_owner ON players(role) WHERE role='owner';
 CREATE TABLE entities (
     id INTEGER PRIMARY KEY, sector TEXT NOT NULL, generated INTEGER NOT NULL, state BLOB
 );";
-
-fn index_player_names(tx: &Transaction<'_>) -> Result<()> {
-    let create_index = tx.execute_batch(
-        "CREATE UNIQUE INDEX players_display_name ON players(display_name COLLATE player_name)
-         WHERE display_name <> '';",
-    );
-    if matches!(
-        create_index,
-        Err(rusqlite::Error::SqliteFailure(error, _))
-            if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-    ) {
-        return Err("saved world has duplicate player display names; resolve the duplicates or use a fresh world database".into());
-    }
-    create_index?;
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS players_owner ON players(role) WHERE role='owner';",
-    )?;
-    Ok(())
-}
-
-fn remove_legacy_name_key(tx: &Transaction<'_>) -> Result<()> {
-    let has_key: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('players') WHERE name='display_name_key')",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_key {
-        tx.execute_batch(
-            "DROP TRIGGER IF EXISTS players_invalidate_name_key;
-             DROP INDEX IF EXISTS players_display_name_key;
-             ALTER TABLE players DROP COLUMN display_name_key;",
-        )?;
-    }
-    Ok(())
-}
 
 pub(super) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
@@ -368,30 +322,17 @@ impl Store {
         connection.busy_timeout(Duration::from_secs(1))?;
         connection.execute_batch("PRAGMA synchronous=FULL;")?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if !(0..=SCHEMA_VERSION).contains(&version) {
+        if fresh {
+            let tx = connection.transaction()?;
+            tx.execute_batch(CREATE_SCHEMA)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.commit()?;
+        } else if version != SCHEMA_VERSION {
             return Err(format!(
-                "unsupported Rust world database schema {version}, expected up to {SCHEMA_VERSION}"
+                "unsupported Rust world database schema {version}, expected {SCHEMA_VERSION}"
             )
             .into());
         }
-        let tx = connection.transaction()?;
-        if fresh {
-            tx.execute_batch(CREATE_SCHEMA)?;
-        } else if version == 0 {
-            remove_legacy_name_key(&tx)?;
-        }
-        if version < 2 {
-            index_player_names(&tx)?;
-        }
-        if version < 3 {
-            tx.execute_batch(
-                "ALTER TABLE players ADD COLUMN traversed_wormholes TEXT NOT NULL DEFAULT '[]';",
-            )?;
-        }
-        if version < SCHEMA_VERSION {
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
-        tx.commit()?;
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=1000;")?;
         Ok(Self {
             path: path.to_owned(),

@@ -255,21 +255,21 @@ checkUi: try {
 
   let heldResource: RegExp;
 
-  c.onEvent((event) => {
+  c.onEvent(async (event) => {
     if (event.method !== 'Fetch.requestPaused') return;
     const { requestId, request } = event.params;
     const path = new URL(request.url).pathname;
 
     if (heldResource?.test(path)) return;
 
-    if (path.startsWith('/api/') || path.startsWith('/game-socket')) {
-      void c.send('Fetch.continueRequest', { requestId });
-      return;
-    }
+    try {
+      if (path.startsWith('/api/') || path.startsWith('/game-socket')) {
+        await c.send('Fetch.continueRequest', { requestId });
+        return;
+      }
 
-    const file = resolve('dist', `.${path === '/' ? '/index.html' : path}`);
+      const file = resolve('dist', `.${path === '/' ? '/index.html' : path}`);
 
-    void (async () => {
       let body: Buffer;
 
       try {
@@ -291,7 +291,17 @@ checkUi: try {
         ],
         body: body.toString('base64'),
       });
-    })();
+    } catch (error) {
+      // A page reload can cancel a paused request while its file is being read.
+      if (
+        !(
+          error instanceof Error &&
+          error.message.includes('Invalid InterceptionId.')
+        )
+      ) {
+        throw error;
+      }
+    }
   });
 
   await c.send('Fetch.enable', {
@@ -440,7 +450,7 @@ checkUi: try {
   const openMenuScreen = async (destination: string) => {
     await click(`[command="--${destination}"]`);
     await waitFor(
-      `!!document.querySelector('#${destination}-heading')`,
+      `document.querySelector('#ui > :not([hidden]) header h2')?.textContent.toLowerCase() === '${destination}'`,
       `${destination} screen loads after activation`,
     );
   };
@@ -810,7 +820,7 @@ checkUi: try {
     );
     assert(
       await check(
-        `document.querySelector('#settings-heading').textContent === 'Settings' && getComputedStyle(document.querySelector('#settings-heading')).textTransform === 'uppercase'`,
+        `document.querySelector('#settings h2').textContent === 'Settings' && getComputedStyle(document.querySelector('#settings h2')).textTransform === 'uppercase'`,
       ),
       'settings uses readable source text and CSS uppercase styling',
     );
@@ -1159,21 +1169,15 @@ checkUi: try {
       ),
       'an open graphics selector still accepts arrow keys to change its value',
     );
-    await check(
-      `document.querySelector('[name="renderer"]').value = 'canvas'; document.querySelector('[name="renderer"]').dispatchEvent(new Event('change', { bubbles: true }))`,
-    );
-    await check(
-      `window.savedCssSupports = CSS.supports; CSS.supports = (...args) => args[0] === 'selector(:open)' ? false : window.savedCssSupports(...args)`,
-    );
     await pressKey('ArrowDown');
     assert(
       await check(
-        `document.activeElement.matches('[name="renderer"]') && document.activeElement.value === 'webgl'`,
+        `document.activeElement.matches('[name="resolution"]') && document.querySelector('[name="renderer"]').value === 'webgl'`,
       ),
-      'graphics selectors keep native keyboard behavior without :open support',
+      'closing a graphics selector restores arrow navigation without changing the selection',
     );
     await check(
-      `CSS.supports = window.savedCssSupports; delete window.savedCssSupports; document.querySelector('[name="renderer"]').value = 'canvas'; document.querySelector('[name="renderer"]').dispatchEvent(new Event('change', { bubbles: true }))`,
+      `document.querySelector('[name="renderer"]').value = 'canvas'; document.querySelector('[name="renderer"]').dispatchEvent(new Event('change', { bubbles: true }))`,
     );
     await checkScreen();
     assert.equal(
@@ -2293,7 +2297,7 @@ checkUi: try {
     await pressKey('Escape');
     assert(
       await check(
-        `!document.querySelector('.ui-main').hidden && !document.querySelector('#settings-heading')`,
+        `!document.querySelector('.ui-main').hidden && !document.querySelector('#settings')`,
       ),
       'Escape in a submenu still goes back without resuming',
     );
@@ -6433,8 +6437,8 @@ checkUi: try {
   assert(
     await check(`(() => {
       const stats = document.querySelector('[data-weapon-stats]');
-      const rate = stats.querySelector('[title="Fully powered rate of fire"]');
-      return !stats.hidden && rate?.lastElementChild.textContent.endsWith('/s');
+      const rate = stats.querySelector('abbr[title="Rate of Fire"]');
+      return !stats.hidden && rate?.parentElement.nextElementSibling.textContent.endsWith('/s');
     })()`),
     'projectile weapon details show a finite rate per second',
   );

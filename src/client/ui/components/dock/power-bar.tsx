@@ -23,7 +23,6 @@ export const PowerBar = ({
       {output && (
         <span
           class="ui-power-marker"
-          title={`Output: ${output.toFixed(1)} MW`}
           style={`left:${(output / scale) * 100}%`}
         />
       )}

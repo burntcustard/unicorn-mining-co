@@ -519,7 +519,10 @@ impl ObstacleSnapshot {
                     radius
                 };
                 obstacle.physical_radius = if station { radius } else { 0.0 };
-                obstacle.polygon = polygon;
+                // A rotating station can yield a degenerate hull with a small
+                // fallback box. Route pickups around the full station in that case.
+                obstacle.polygon =
+                    polygon.filter(|hull| !options.collecting || hull.radius() >= radius);
             }
             if let Some(polygon) = &obstacle.polygon {
                 obstacle.radius = obstacle.radius.max(polygon.radius());

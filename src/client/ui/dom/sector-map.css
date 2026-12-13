@@ -54,7 +54,7 @@
       &::after {
         content: '';
         position: absolute;
-        inset: var(--sector-label-inset, 50%);
+        inset: var(--sector-label-inset);
       }
 
       &:focus-visible {

@@ -786,6 +786,7 @@ const layerParameters = ({
     const row = document.createElement('label');
     const label = document.createElement('span');
     const input = document.createElement('input');
+    const hint = document.createElement('small');
 
     row.className = 'number-control';
     label.textContent =
@@ -799,7 +800,8 @@ const layerParameters = ({
               ? 'Partial levels (sine)'
               : 'Resonance points (Hz)';
     input.type = 'text';
-    input.title =
+    hint.className = 'text-muted';
+    hint.textContent =
       key === 'gainPoints'
         ? '2–32 gains from 0 to 1. Empty uses the envelope alone.'
         : key === 'resonancePoints'
@@ -835,7 +837,7 @@ const layerParameters = ({
       }
     });
 
-    row.append(label, input);
+    row.append(label, input, hint);
     controls.append(row);
   }
 
@@ -895,8 +897,6 @@ const renderLayers = () => {
       edit.command = '--edit';
       edit.commandForElement = header;
       edit.textContent = 'Edit';
-      edit.title = `Edit layer ${index + 1}`;
-      edit.setAttribute('aria-expanded', 'false');
 
       header.oncommand = () => {
         if (!controls) {
@@ -907,7 +907,6 @@ const renderLayers = () => {
         }
 
         edit.textContent = controls.hidden ? 'Edit' : 'Hide';
-        edit.setAttribute('aria-expanded', String(!controls.hidden));
       };
 
       header.append(edit);
@@ -927,12 +926,6 @@ const renderLayers = () => {
       button.textContent = text;
       button.disabled =
         command === '--duplicate' && effects.length >= maxLayers;
-
-      if (command === '--play') button.title = `Play layer ${index + 1}`;
-
-      if (command === '--reset') {
-        button.title = 'Discard unsaved changes to this layer';
-      }
 
       header.append(button);
     }
@@ -1011,9 +1004,6 @@ const renderLibraryLayer = (name: string) => {
     button.command = command;
     button.textContent = text;
   }
-
-  reset.title = 'Discard unsaved changes to this layer';
-  play.title = `Play saved layer ${label}`;
 
   card.oncommand = (event) => {
     const { command } = event as CommandEvent;
@@ -1121,7 +1111,6 @@ const renderLayerPicker = () => {
 
     button.className = 'sound-option';
     button.textContent = label;
-    item.setAttribute('role', 'listitem');
     button.disabled =
       (pickerLayer ? documentData.effectData[name] : eventLayers()).length >=
       maxLayers;

@@ -73,19 +73,13 @@ export default defineConfig(
       ],
       build: {
         minify: 'oxc',
+        // Keep worker URLs alongside the other hashed files for production fixtures.
+        assetsDir: '',
         assetsInlineLimit: 0,
         modulePreload: {
           polyfill: false,
         },
         reportCompressedSize: false,
-        rollupOptions: {
-          output: {
-            // Keep chunk URLs relative so the output works from any path.
-            entryFileNames: '[name]-[hash].js',
-            chunkFileNames: '[name]-[hash].js',
-            assetFileNames: '[name]-[hash][extname]',
-          },
-        },
       },
     };
   },

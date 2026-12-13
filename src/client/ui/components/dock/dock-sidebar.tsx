@@ -1,5 +1,5 @@
 export const DockSidebar = () => (
-  <div class="ui-scroll" data-sidebar role="complementary">
+  <div class="ui-scroll" data-sidebar>
     <p class="text-muted mt-4" data-ship-required hidden>
       You do not own any ships.
     </p>
@@ -51,7 +51,7 @@ export const DockSidebar = () => (
     </div>
     <div data-trade hidden>
       <h2 class="uppercase">Sell from cargo</h2>
-      <div data-trade-items role="group" />
+      <div data-trade-items />
     </div>
     <div data-hangar hidden>
       <h2 class="uppercase mb-4">Your ships</h2>

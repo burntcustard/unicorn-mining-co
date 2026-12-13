@@ -1,3 +1,5 @@
+import { escapeText } from '../element';
+
 type ShipRowProps = {
   id: string;
   name: string;
@@ -21,7 +23,7 @@ export const ShipRow = ({
     aria-pressed={selected === id}
   >
     <canvas data-ship-thumbnail />
-    <span class="dock-row-text">{name}</span>
+    <span class="dock-row-text">{escapeText(name)}</span>
     {special ? (
       <span class="dock-row-text ml-auto">
         <span class="dock-offer">SPECIAL OFFER</span>!

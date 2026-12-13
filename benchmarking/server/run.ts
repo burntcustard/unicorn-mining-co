@@ -98,7 +98,7 @@ export const validateProtocolCase = ({
 
     if (client.snapshots < seconds * 29.5) {
       cadenceFailures.push(
-        `${label}: fewer than29.5 snapshots per requested measurement second`,
+        `${label}: fewer than 29.5 snapshots per requested measurement second`,
       );
     }
 
@@ -127,7 +127,7 @@ export const validateProtocolCase = ({
       client.longestSnapshotSilenceMs > 100 ||
       client.longestSnapshotGapMs > 100
     ) {
-      cadenceFailures.push(`${label}: snapshot gap exceeds100 ms`);
+      cadenceFailures.push(`${label}: snapshot gap exceeds 100 ms`);
     }
 
     if (client.serverTickGap.max > 1) {
@@ -866,6 +866,7 @@ async function main() {
           }
 
           let readiness: unknown[];
+          let stagingDeadline = 0;
 
           if (configuration.workload === 'spread') {
             const preparedAt = Date.now();
@@ -1028,7 +1029,7 @@ async function main() {
               targets,
               scheduling:
                 "Discover real clear whole rocks from every client's own snapshots and reserve unique targets and noncrossing approaches globally. Unassigned settled ships survey while other ships settle; previous target choices are preferred only when freshly proposed and compatible. All routes are reserved from rest before approach. Confirmed clients wait with neutral thrust/turn and drills off through warmup and CPU observer setup, then resume ordinary controls and confirm powered mining immediately before measurement. Discovery, approach, and startup share one preparation budget; warmup and observer setup do not consume its remaining startup time.",
-              contactReservation: `Unique decoded asteroid IDs and nonoverlapping ${miningWorkingRadius}-unit working disks. Anchor centers are separated by twice that radius plus both ship radii and120 units; initial contact poses and approaches retain their own hull clearance. Nominal contacts do not establish physical drill contact; strict readiness and measured causal work remain required.`,
+              contactReservation: `Unique decoded asteroid IDs and nonoverlapping ${miningWorkingRadius}-unit working disks. Anchor centers are separated by twice that radius plus both ship radii and 120 units; initial contact poses and approaches retain their own hull clearance. Nominal contacts do not establish physical drill contact; strict readiness and measured causal work remain required.`,
               ownership: `After initial preparation, actual miner bodies must stay within their ${miningWorkingRadius}-unit disk. Whole target geometry and checked navigation endpoints reserve ${miningNavigationReserve} units inside that boundary; ordinary inward recovery retains safe powered drilling. This is a tested navigation reserve, not a formal bound on collision impulses.`,
               workingRadius: miningWorkingRadius,
               navigationReserve: miningNavigationReserve,
@@ -1294,6 +1295,10 @@ async function main() {
           } else {
             const phaseAt = Date.now() + 100;
 
+            if (configuration.workload === 'weapon') {
+              stagingDeadline = phaseAt + prepareTimeout * 1000;
+            }
+
             console.error(`Checking physical readiness for ${label}`);
             await Promise.all(
               workers.map((worker) =>
@@ -1317,9 +1322,20 @@ async function main() {
 
           await pause(warmup * 1000);
           console.error(`Checking current readiness after warmup for ${label}`);
-          await Promise.all(
-            workers.map((worker) => worker.command('checkReady')),
-          );
+
+          // Moving asteroids can force a ship to reposition during warmup.
+          // Keep staging without firing until every worker is ready together.
+          for (;;) {
+            const allowRestaging = Date.now() < stagingDeadline;
+            const ready = await Promise.all(
+              workers.map((worker) =>
+                worker.command<boolean>('checkReady', { allowRestaging }),
+              ),
+            );
+
+            if (ready.every(Boolean)) break;
+            await pause(100);
+          }
 
           const observe = () =>
             observeServerCpu({

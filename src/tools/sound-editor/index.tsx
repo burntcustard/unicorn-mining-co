@@ -14,21 +14,17 @@ export default (
           </div>
           <div class="editor-navigation compact-controls grid flex-none gap-1">
             <button
-              id="events-tab"
               class="text-xs"
               commandfor="events"
               command="--tab"
-              aria-controls="events"
               aria-pressed="true"
             >
               Sound events
             </button>
             <button
-              id="continuous-tab"
               class="text-xs"
               commandfor="continuous"
               command="--tab"
-              aria-controls="continuous"
               aria-pressed="false"
             >
               Continuous sounds
@@ -36,11 +32,7 @@ export default (
           </div>
         </header>
         <figure class="sound-visualizer flex-none">
-          <canvas
-            id="sound-visualizer"
-            role="img"
-            aria-labelledby="visualizer-caption"
-          />
+          <canvas id="sound-visualizer" />
           <figcaption id="visualizer-caption" class="text-muted text-xs mt-1">
             Waveform
           </figcaption>
@@ -53,7 +45,7 @@ export default (
           hidden
         />
         <p id="pending-changes" class="text-muted text-xs mt-2" />
-        <p id="status" class="text-xs mt-4" role="status">
+        <p id="status" class="text-xs mt-4">
           Loading sounds…
         </p>
         <div id="event-picker" class="flex flex-col mt-4">
@@ -63,16 +55,10 @@ export default (
               class="text-sm flex-none"
               type="search"
               placeholder="Search sound events"
-              aria-controls="event"
               autocomplete="off"
               disabled
             />
-            <p
-              id="event-empty"
-              class="sound-option text-muted"
-              role="status"
-              hidden
-            >
+            <p id="event-empty" class="sound-option text-muted" hidden>
               No matching sounds
             </p>
             <fieldset id="event" class="sound-list" disabled />
@@ -108,10 +94,8 @@ export default (
         </div>
       </aside>
       <main id="editor" class="content">
-        <section id="continuous" aria-labelledby="continuous-tab" hidden>
-          <h2 id="continuous-heading" class="text-lg">
-            Continuous sounds
-          </h2>
+        <section id="continuous" hidden>
+          <h2 class="text-lg">Continuous sounds</h2>
           <div
             id="continuous-actions"
             class="sound-toolbar flex flex-wrap items-center gap-3 mt-4"
@@ -141,7 +125,7 @@ export default (
             class="sound-parameters flex flex-col mt-4"
           />
         </section>
-        <section id="events" aria-labelledby="events-tab">
+        <section id="events">
           <h2 id="events-heading" class="text-lg" />
           <div
             id="event-actions"
@@ -151,7 +135,6 @@ export default (
               id="event-play"
               commandfor="sound-visualizer"
               command="--play"
-              title="Play event"
               disabled
             >
               ▶︎
@@ -174,7 +157,6 @@ export default (
               id="event-reset"
               commandfor="event"
               command="--reset"
-              title="Discard all unsaved changes to this sound event"
               disabled
             >
               Reset
@@ -205,10 +187,9 @@ export default (
               class="text-sm"
               type="search"
               placeholder="Search saved layers"
-              aria-controls="layer-options"
               autocomplete="off"
             />
-            <div id="layer-options" class="sound-list" role="list" />
+            <div id="layer-options" class="sound-list" />
           </div>
           <div id="layers" class="grid gap-4 mt-4" />
         </section>

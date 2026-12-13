@@ -1875,6 +1875,7 @@ type WorkerCommand = {
   at?: number;
   postStartupAt?: number;
   timeoutMs?: number;
+  allowRestaging?: boolean;
   indices?: number[];
   targets?: { index: number; asteroidId: number; anchor: Vec.Value }[];
   speed?: number;
@@ -2365,12 +2366,19 @@ async function workerMain() {
         );
       } else if (message.command === 'checkReady') {
         clients.forEach((client) => client.assertHealthy());
-        assert(
-          clients.every((client) =>
-            client.measurementReady(workload, clients, miningEnabled),
-          ),
-          `The ${workload} workload lost current readiness before measurement: ${JSON.stringify(clients.map((client) => client.diagnostics()))}`,
+        result = clients.every((client) =>
+          client.measurementReady(workload, clients, miningEnabled),
         );
+
+        if (
+          !result &&
+          (!message.allowRestaging ||
+            clients.some((client) => !client.loadoutIntact))
+        ) {
+          assert.fail(
+            `The ${workload} workload lost current readiness before measurement: ${JSON.stringify(clients.map((client) => client.diagnostics()))}`,
+          );
+        }
       } else if (message.command === 'readyWorkload') {
         const began = performance.now();
 

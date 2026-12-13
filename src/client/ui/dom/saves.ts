@@ -4,12 +4,10 @@ import { createScreen } from './ui';
 import { playerIdStorageKey, verifyIdentity } from './identity';
 
 export const createSaves = () => {
-  const playerId = localStorage.getItem(playerIdStorageKey) || '';
-  const screen = createScreen(SavesPanel(!!playerId));
+  const screen = createScreen(SavesPanel());
   const playerIdInput =
     screen.element.querySelector<HTMLInputElement>('[data-private-id]');
 
-  playerIdInput.value = playerId;
   const saveStatus =
     screen.element.querySelector<HTMLElement>('[data-save-status]');
   const importStatus = screen.element.querySelector<HTMLElement>(
@@ -20,6 +18,24 @@ export const createSaves = () => {
   );
   const clearDialog =
     screen.element.querySelector<HTMLDialogElement>('#clear-save');
+
+  screen.update = () => {
+    const playerId = localStorage.getItem(playerIdStorageKey) || '';
+
+    playerIdInput.value = playerId;
+
+    for (const button of saveStatus.parentElement.querySelectorAll('button')) {
+      button.disabled = !playerId;
+    }
+
+    saveStatus.textContent = playerId
+      ? ''
+      : 'Connecting to create a pilot, or import an existing private ID.';
+  };
+
+  window.addEventListener('ui-identity', screen.update, {
+    signal: screen.signal,
+  });
 
   const setVisible = (visible: boolean) => {
     playerIdInput.setAttribute('type', visible ? 'text' : 'password');

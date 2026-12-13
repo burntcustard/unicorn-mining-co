@@ -14,11 +14,7 @@ export const DockInspector = () => (
         data-candidates
       />
     </div>
-    <div
-      class="dock-detail ui-card ui-scroll ui-focus-panel"
-      tabindex="-1"
-      role="complementary"
-    >
+    <div class="dock-detail ui-card ui-scroll ui-focus-panel" tabindex="-1">
       <div class="flex items-center justify-between gap-3 text-muted text-sm mb-6 uppercase">
         <span data-location />
         <span class="text-color" data-category />
@@ -38,7 +34,7 @@ export const DockInspector = () => (
       >
         Purchase ship
       </button>
-      <p class="ui-status mt-4" role="status" data-hangar-status hidden />
+      <p class="ui-status mt-4" data-hangar-status hidden />
       <dl
         class="dock-overview-stats gap-4 mt-6 grid"
         data-hangar-stats
@@ -58,10 +54,9 @@ export const DockInspector = () => (
       <div
         class="flex items-center justify-between gap-3 text-muted text-sm mt-6"
         data-weapon-dps
-        title="Maximum direct-hit damage per second while firing continuously"
         hidden
       >
-        <span class="uppercase">DPS</span>
+        <abbr title="Damage per second">DPS</abbr>
         <span data-dps />
       </div>
       <div data-module-power hidden />

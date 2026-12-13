@@ -21,10 +21,7 @@ export type SectorMapRequest = [
   expandedPoints: Pair[],
 ];
 
-export type SectorMapResult = [
-  points: Pair[],
-  labels: [index: number, x: number, y: number][],
-];
+export type SectorMapResult = [points: Pair[], labels: Pair[]];
 
 let cachedGeometry:
   | {
@@ -70,8 +67,14 @@ onmessage = ({
 
   cachedGeometry = { key, geometry: fit.geometry };
 
+  const labels: Pair[] = [];
+
+  for (const { index, position } of fit.labels) {
+    labels[index] = [position.x, position.y];
+  }
+
   postMessage([
     fit.points.map(({ x, y }) => [x, y]),
-    fit.labels.map(({ index, position: { x, y } }) => [index, x, y]),
+    labels,
   ] satisfies SectorMapResult);
 };

@@ -122,63 +122,32 @@ fn saves_one_transaction_and_preserves_generated_tombstones() {
 }
 
 #[test]
-fn upgrades_legacy_players_after_duplicate_names_are_resolved() {
-    for version in [0, 1] {
-        let directory = TestDirectory::new();
-        let path = directory.0.join("world.sqlite");
-        let legacy = Connection::open(&path).unwrap();
-        legacy.execute_batch(CREATE_SCHEMA).unwrap();
-        legacy.pragma_update(None, "user_version", version).unwrap();
-        if version == 0 {
-            legacy
-                .execute_batch(
-                    "ALTER TABLE players ADD COLUMN display_name_key TEXT;
-                     CREATE INDEX players_display_name_key ON players(display_name_key);
-                     CREATE TRIGGER players_invalidate_name_key AFTER UPDATE OF display_name ON players
-                     BEGIN
-                         UPDATE players SET display_name_key=NULL WHERE id=NEW.id;
-                     END;",
-                )
-                .unwrap();
-        }
-        legacy
-            .execute_batch(
-                "INSERT INTO players(id,display_name,role,banned,first_joined_at,last_seen_at,played_for,credits,unlocked_paints,visited,ship,sector)
-                 VALUES ('a','AceΩ','owner',0,1,2,3,7,0,'[]','\"mustang\"',''),
-                        ('b','ACEω','user',0,1,2,3,7,0,'[]','\"mustang\"','');",
-            )
-            .unwrap();
+fn rejects_duplicate_names_and_looks_up_saved_profiles_case_insensitively() {
+    let directory = TestDirectory::new();
+    let path = directory.0.join("world.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let mut save = batch(1);
+    let mut owner = player();
+    owner.display_name = "AceΩ".into();
+    let mut other = player();
+    other.player_id = "b".into();
+    other.role = PlayerRole::User;
+    other.display_name = "ACEω".into();
+    other.credits = 7.0;
+    save.players.extend([owner, other]);
+    assert!(store.save(&save).is_err());
 
-        let error = Store::open(&path).err().unwrap();
-        assert!(error.to_string().contains("duplicate player display names"));
-        assert_eq!(
-            legacy
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            version
-        );
-        legacy
-            .execute("UPDATE players SET display_name='Bob' WHERE id='b'", [])
-            .unwrap();
-        drop(legacy);
-
-        let store = Store::open(&path).unwrap();
-        let reader = store.account_reader().unwrap();
-        assert_eq!(
-            reader.matching_profile("ACEω", |_| true).unwrap(),
-            Some(("a".to_owned(), PlayerRole::Owner))
-        );
-        let player = reader.player::<String>("b").unwrap().unwrap();
-        assert_eq!(player.credits, 7.0);
-        assert!(player.traversed_wormholes.is_empty());
-        assert!(reader.name_taken("bob").unwrap());
-        assert!(
-            store
-                .connection
-                .prepare("SELECT display_name_key FROM players")
-                .is_err()
-        );
-    }
+    save.players[1].display_name = "Bob".into();
+    store.save(&save).unwrap();
+    let reader = store.account_reader().unwrap();
+    assert_eq!(
+        reader.matching_profile("ACEω", |_| true).unwrap(),
+        Some(("a".to_owned(), PlayerRole::Owner))
+    );
+    let player = reader.player::<String>("b").unwrap().unwrap();
+    assert_eq!(player.credits, 7.0);
+    assert!(player.traversed_wormholes.is_empty());
+    assert!(reader.name_taken("bob").unwrap());
 }
 
 #[test]

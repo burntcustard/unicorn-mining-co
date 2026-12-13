@@ -204,17 +204,6 @@ root.addEventListener('pointerover', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Tab') root.classList.remove('ui-arrow-navigation');
 
-  if (event.key === 'F6') {
-    const dismiss = root.querySelector<HTMLButtonElement>(
-      '.toast-notifications:not([hidden]) > :last-child > .hud-notification-dismiss',
-    );
-
-    if (dismiss) {
-      event.preventDefault();
-      dismiss.focus({ preventScroll: true });
-    }
-  }
-
   if (
     event.defaultPrevented ||
     event.altKey ||
@@ -238,12 +227,7 @@ window.addEventListener('keydown', (event) => {
   if (!direction || !screen) return;
   const focused = screen.querySelector<HTMLElement>(':focus');
 
-  if (
-    focused?.matches('select') &&
-    (!CSS.supports('selector(:open)') || focused.matches(':open'))
-  ) {
-    return;
-  }
+  if (focused?.matches('select:open')) return;
 
   if (
     focused &&

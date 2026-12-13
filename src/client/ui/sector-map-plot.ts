@@ -301,7 +301,7 @@ export const createPlotPainter = (
     ctx.lineWidth = 2;
     ctx.strokeStyle = labelOutline;
 
-    labels.forEach(([index, x, y]) => {
+    labels.forEach(([x, y], index) => {
       const { name } = map.sectors[index];
       const glowing = isGlowing(index);
 

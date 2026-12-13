@@ -32,11 +32,6 @@ export const BindingRows = (modules = false) =>
                       command={`--${mode}`}
                       value={index}
                       class="ui-button"
-                      title={
-                        mode === 'hold'
-                          ? 'Active while held; shared keys wait 0.5 seconds'
-                          : 'Press to toggle on or off'
-                      }
                     >
                       {bindingModeLabel(mode)}
                     </button>

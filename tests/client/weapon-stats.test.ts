@@ -6,7 +6,9 @@ import { exampleWeapon } from '../../src/specs/modules/offense/example-weapon';
 
 const displayed = (markup: string, label: string) =>
   markup.match(
-    new RegExp(`${label}</span><span class="text-color text-lg">([^<]+)`),
+    new RegExp(
+      `${label}(?:</abbr>)?</span><span class="text-color text-lg">([^<]+)`,
+    ),
   )?.[1];
 
 const blast = { radius: 18, impulse: 0 };

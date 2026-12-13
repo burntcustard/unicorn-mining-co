@@ -31,10 +31,6 @@ class TestElement {
 
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
-
-    if (name === 'id') this.id = value;
-
-    if (name === 'for') this.htmlFor = value;
   }
 
   setCustomValidity(message: string) {
@@ -85,19 +81,10 @@ const fixture = (parameter: NumberParameter, value: number) => {
   assert(number, 'a precise number input is present');
   assert(slider, 'a slider is present');
   assert(label, 'the property has a visible native label');
-  assert(label.id && number.id);
-  assert.notEqual(label.id, number.id);
-
-  for (const id of [label.id, number.id]) {
-    assert(
-      !controlIds.has(id),
-      'each native label/control pair has unique IDs',
-    );
-    controlIds.add(id);
-  }
-
+  assert(number.id);
+  assert(!controlIds.has(number.id), 'each number input has a unique ID');
+  controlIds.add(number.id);
   assert.equal(label.htmlFor, number.id);
-  assert.equal(slider.attributes.get('aria-labelledby'), label.id);
   assert.equal(slider.attributes.has('aria-orientation'), false);
   assert.equal(
     control.children[0].textContent,
@@ -148,7 +135,6 @@ try {
   linear.setValue(0.23456789);
   assert.equal(linear.number.valueAsNumber, 0.23456789);
   assert.equal(linear.slider.valueAsNumber, 0.23456789 / 16);
-  assert.equal(linear.slider.attributes.get('aria-valuetext'), '0.23456789');
   assert.equal(
     linear.changes.length,
     previousLinearChanges,
@@ -178,10 +164,6 @@ try {
   assert(Number.isFinite(frequency.slider.valueAsNumber));
   assert(
     frequency.slider.valueAsNumber > 0 && frequency.slider.valueAsNumber < 1,
-  );
-  assert.equal(
-    frequency.slider.attributes.get('aria-valuetext'),
-    '440.123456789',
   );
   frequency.slider.input(frequency.slider.value);
   assert.equal(frequency.changes.at(-1), 440, 'slider movement uses its step');
