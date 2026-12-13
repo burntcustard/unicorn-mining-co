@@ -78,16 +78,22 @@ const showMainMenu = () => {
       },
       onPrepare: loadGameplay,
       onPlay: async () => {
-        await loadGameplay();
+        const menu = ui.current;
+        const game = await loadGameplay();
+        const profile = await game.prepareProfile();
 
-        if (!(await gameplay.prepareProfile())) {
+        if (ui.current !== menu) return;
+
+        if (!profile) {
           const { default: screens } = await import('./ui/dom/menu-screens');
+
+          if (ui.current !== menu) return;
 
           ui.push(
             screens.createProfile({
               onSave: async (displayName) => {
-                await gameplay.createProfile(displayName);
-                await gameplay.start();
+                await game.createProfile(displayName);
+                await game.start();
                 playSound('main-menu-close');
                 ui.clear();
               },
@@ -97,7 +103,7 @@ const showMainMenu = () => {
           return;
         }
 
-        await gameplay.start();
+        await game.start();
         playSound('main-menu-close');
         ui.clear();
       },

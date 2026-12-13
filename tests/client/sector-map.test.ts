@@ -2,15 +2,29 @@ import assert from 'node:assert/strict';
 import { renderSectorMap, mapRange } from '../../src/client/ui/sector-map';
 import { createPlayerShip } from '../../src/client/objects/create-ship';
 import { createWorld } from '../../src/client/simulation/world';
+import { colors } from '../../src/specs/colors';
 import * as Vec from '../../src/client/utilities/vector';
 
 const ship = createPlayerShip(createWorld());
 const labels: string[] = [];
 const labelColors: string[] = [];
+const wormholeMarks: [string, number, number][] = [];
 const arcs: number[][] = [];
 const clips: number[][] = [];
 const translations: number[][] = [];
 let depth = 0;
+let sides = 0;
+const orangeShapes: number[] = [];
+
+class MarkerPath {
+  corners = 0;
+  moveTo() {
+    this.corners++;
+  }
+  lineTo() {}
+}
+
+Object.assign(globalThis, { Path2D: MarkerPath });
 
 const ctx = {
   clearRect() {},
@@ -20,19 +34,47 @@ const ctx = {
   restore() {
     depth--;
   },
-  beginPath() {},
+  beginPath() {
+    sides = 0;
+  },
   clip() {
     clips.push(arcs.at(-1)!);
   },
-  stroke() {},
+  stroke(path?: MarkerPath) {
+    if (ctx.strokeStyle !== colors.orange[2]) return;
+
+    if (path) {
+      orangeShapes.push(path.corners);
+    } else if (sides) {
+      orangeShapes.push(sides);
+    }
+  },
   fill() {},
   closePath() {},
-  moveTo() {},
-  lineTo() {},
+  moveTo() {
+    sides++;
+  },
+  lineTo() {
+    sides++;
+  },
   rotate() {},
   scale() {},
   strokeText() {},
-  fillText(text: string) {
+  measureText() {
+    return {
+      width: 52,
+      actualBoundingBoxLeft: -1,
+      actualBoundingBoxRight: 5,
+      actualBoundingBoxAscent: 5,
+      actualBoundingBoxDescent: 1,
+    };
+  },
+  fillText(text: string, x: number, y: number) {
+    if (text === '?') {
+      wormholeMarks.push([ctx.fillStyle as string, x, y]);
+      return;
+    }
+
     labels.push(text);
     labelColors.push(ctx.fillStyle as string);
   },
@@ -121,6 +163,11 @@ assert.deepEqual(
   ['#4df', '#ff0'],
   'labels use player roles, including your own',
 );
+assert.deepEqual(
+  wormholeMarks,
+  [[colors.white[2], -3, 2]],
+  'the untraveled wormhole centers the white question mark by its visible bounds',
+);
 assert(
   arcs.some(([, , radius]) => radius === (2500 * 296) / mapRange),
   'field circles show their real radius',
@@ -134,13 +181,14 @@ assert.equal(
   0,
   'map clipping and nested marker transforms are restored',
 );
-labels.length = arcs.length = translations.length = 0;
+labels.length = arcs.length = translations.length = wormholeMarks.length = 0;
 options.mapCenter.x += 6000;
-renderSectorMap(options);
+renderSectorMap({ ...options, traversedWormholeIds: new Set([32]) });
 assert(
   translations.some(([x, y]) => x === (-6000 * 296) / mapRange && y === 0),
   'panning moves your own marker away from the map center',
 );
+assert.deepEqual(wormholeMarks, [], 'a traversed wormhole shows only its ring');
 assert.equal(depth, 0);
 
 // Docked contacts share the station label area and have no ship marker.
@@ -182,4 +230,61 @@ for (const range of [mapRange, mapRange * 2]) {
 
   assert(lines.includes(0));
   assert(lines.includes((10000 * 296) / range));
+}
+
+// Panning changes the bearing on the map, but distances stay relative to the ship.
+const nextPortal = {
+  ...markers[4],
+  position: Vec.create(41000, 2000),
+  radius: 100,
+};
+
+for (const x of [1000, 7000, 41000]) {
+  labels.length = labelColors.length = orangeShapes.length = 0;
+
+  renderSectorMap({
+    ...options,
+    mapCenter: Vec.create(x, 2000),
+    mapMarkers: [nextPortal],
+    nextPortal,
+  });
+
+  const waypoint = labelColors.indexOf(colors.orange[2]);
+
+  if (x === 41000) {
+    assert.deepEqual(orangeShapes, [6]);
+    assert.equal(waypoint, -1);
+  } else {
+    assert.deepEqual(orangeShapes, [3]);
+    assert.equal(labels[waypoint], '40km');
+  }
+
+  assert.equal(depth, 0);
+}
+
+// Panning away can put even a nearby waypoint outside the viewport.
+for (const [distance, label] of [
+  [999, '999m'],
+  [1000, '1km'],
+  [1499, '1km'],
+  [1500, '2km'],
+] as const) {
+  const portal = {
+    ...nextPortal,
+    position: Vec.create(
+      ship.position.x + distance + nextPortal.radius,
+      ship.position.y,
+    ),
+  };
+
+  labels.length = labelColors.length = 0;
+
+  renderSectorMap({
+    ...options,
+    mapCenter: Vec.create(-40000, 0),
+    mapMarkers: [portal],
+    nextPortal: portal,
+  });
+
+  assert.equal(labels[labelColors.indexOf(colors.orange[2])], label);
 }

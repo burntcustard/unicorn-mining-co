@@ -247,7 +247,6 @@ const slideLayers = (canvas: HTMLCanvasElement, offsets: number[][]) => {
       const layer = document.createElement('canvas');
 
       layer.className = 'background-layer';
-      layer.setAttribute('aria-hidden', 'true');
       layer.style.opacity = canvas.style.opacity;
       requestAnimationFrame(() => (layer.style.opacity = ''));
       return { canvas: layer, ctx: layer.getContext('2d')!, left: 0, top: 0 };

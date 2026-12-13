@@ -1,3 +1,4 @@
+import { createHud } from '../../src/client/ui/dom/hud';
 import { createTelemetry } from '../../src/client/ui/dom/telemetry';
 import { addEntity, createWorld } from '../../src/client/simulation/world';
 import { createPlayerShip } from '../../src/client/objects/create-ship';
@@ -9,9 +10,8 @@ import { hideUi, saveHideUi } from '../../src/client/ui/dom/graphics';
 import * as Vec from '../../src/client/utilities/vector';
 
 export const checkTelemetry = () => {
-  const element = document.createElement('div');
-
-  ui.hudElement.append(element);
+  const hud = createHud();
+  const { element } = hud;
   const previousHideUi = hideUi;
   const world = createWorld();
   const ship = createPlayerShip(world);
@@ -235,7 +235,7 @@ export const checkTelemetry = () => {
     const content = panel.textContent;
 
     checks['hide UI preserves readable telemetry and layout in the DOM'] =
-      getComputedStyle(ui.hudElement).opacity === '0' &&
+      getComputedStyle(element).opacity === '0' &&
       !panel.hidden &&
       panel.isConnected &&
       panel.textContent === content &&
@@ -243,7 +243,7 @@ export const checkTelemetry = () => {
     checks['menus and docked UI remain outside the transparent HUD'] =
       getComputedStyle(ui.element).opacity === '1' &&
       Boolean(ui.current && ui.current.element.parentElement === ui.element) &&
-      ui.current!.element.closest('.hud-overlay') === null &&
+      ui.current!.element.closest('.hud-panels') === null &&
       getComputedStyle(ui.current!.element).opacity === '1';
     const visibleScans = closestScans;
 
@@ -257,7 +257,7 @@ export const checkTelemetry = () => {
       field(targetSelector, 'Radius ') === undefined;
     saveHideUi(false);
     checks['UI opacity can be restored'] =
-      getComputedStyle(ui.hudElement).opacity === '1';
+      getComputedStyle(element).opacity === '1';
     targetId = target.id;
     update();
     checks['target changes use simulation entity IDs'] =
@@ -361,6 +361,6 @@ export const checkTelemetry = () => {
     return checks;
   } finally {
     saveHideUi(previousHideUi);
-    element.parentNode!.removeChild(element);
+    hud.destroy();
   }
 };

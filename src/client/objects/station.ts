@@ -110,12 +110,13 @@ export class Station extends Craft {
       draw: () => {
         // Keep the lower glow beneath both translucent bay halves so their
         // compositing matches at the seam.
-        const glowLayer =
-          zIndex === renderingLayers.stationFloor
-            ? renderingLayers.stationFloor
-            : zIndex === renderingLayers.glowAboveStations
-              ? renderingLayers.modulesAboveStationHull
-              : undefined;
+        let glowLayer: number | undefined;
+
+        if (zIndex === renderingLayers.stationFloor) {
+          glowLayer = renderingLayers.stationFloor;
+        } else if (zIndex === renderingLayers.glowAboveStations) {
+          glowLayer = renderingLayers.modulesAboveStationHull;
+        }
 
         if (glowLayer !== undefined) {
           this.segments.forEach((segment) => {

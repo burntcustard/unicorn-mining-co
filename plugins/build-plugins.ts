@@ -1,3 +1,4 @@
+import { compileUi } from './ui-tsx.ts';
 import { gzipSync } from 'node:zlib';
 import { minify } from 'terser';
 import { minify as minifyHtml } from 'html-minifier-terser';
@@ -36,11 +37,8 @@ const sourceFiles = (directory: URL): URL[] =>
       directory,
     );
 
-    return entry.isDirectory()
-      ? sourceFiles(url)
-      : entry.name.endsWith('.ts')
-        ? [url]
-        : [];
+    if (entry.isDirectory()) return sourceFiles(url);
+    return /\.tsx?$/.test(entry.name) ? [url] : [];
   });
 
 const reservedProperties = (files: URL[]) => {
@@ -63,7 +61,7 @@ const reservedProperties = (files: URL[]) => {
   for (const url of files) {
     const source = parseAst(
       readFileSync(url, 'utf8'),
-      { lang: 'ts' },
+      { lang: url.pathname.endsWith('.tsx') ? 'tsx' : 'ts' },
       url.pathname,
     );
 
@@ -182,7 +180,7 @@ export function viteBackground(flags: Record<string, boolean> = {}) {
 
         await bundle.close();
         return html.replace(
-          /<script\s+type="module"\s+src="src\/client\/background\/background-boot\.ts"\s*>\s*<\/script>/,
+          /<script\s+type=module\s+src="src\/client\/background\/background-boot\.ts"\s*>\s*<\/script>/,
           `<script>${output[0].code}</script>`,
         );
       },
@@ -202,19 +200,27 @@ export function buildHtmlPlugin() {
     name: 'vite-build-html',
     apply: 'build',
     enforce: 'pre',
-    async load(id: string) {
-      if (!id.endsWith('.html?raw')) return;
-
-      const html = await compact(readFileSync(id.slice(0, -4), 'utf8'));
-
-      return `export default ${JSON.stringify(html)};`;
-    },
     transformIndexHtml: {
       order: 'post',
       handler: compact,
     },
   } satisfies Plugin;
 }
+
+const isTsx = (id: string) => /\.tsx(?:\?|$)/.test(id);
+
+// Protect markup and DOM lookup keys from protocol and property rewrites.
+const isUiSource = (id: string) => /\/ui\/(dom|components)\//.test(id);
+
+const prepareSource = (
+  source: string,
+  id: string,
+  flags: Record<string, boolean>,
+) => {
+  const code = stripIfdef(source, flags);
+
+  return isTsx(id) ? compileUi(code, id) : code;
+};
 
 export function buildPrePlugin(flags: Record<string, boolean> = {}) {
   return {
@@ -237,9 +243,9 @@ export function buildPrePlugin(flags: Record<string, boolean> = {}) {
       return `export default ${JSON.stringify(characters)};`;
     },
     transform(source, id) {
-      if (id.includes('/src/') && /\.ts(?:\?|$)/.test(id)) {
+      if (id.includes('/src/') && /\.tsx?(?:\?|$)/.test(id)) {
         return {
-          code: stripIfdef(source, flags),
+          code: prepareSource(source, id, flags),
           map: null,
         };
       }
@@ -265,11 +271,11 @@ export async function preparePropertyCache(
   const reserved = reservedProperties(files);
 
   for (const url of files) {
-    const code = stripIfdef(readFileSync(url, 'utf8'), flags);
+    const code = prepareSource(readFileSync(url, 'utf8'), url.pathname, flags);
 
     const javascript = annotateStateKeys(
       replacePreTerser((await transformWithOxc(code, url.pathname)).code, {
-        preserveStrings: url.pathname.includes('/ui/dom/'),
+        preserveStrings: isUiSource(url.pathname),
       }),
       url.pathname,
     );
@@ -305,12 +311,15 @@ export function buildPlugin(
       reserved = prepared.reserved;
     },
     async transform(code, id) {
-      if (!id.includes('/src/') || !/\.ts(?:\?|$)/.test(id)) return;
+      if (!id.includes('/src/') || !/\.tsx?(?:\?|$)/.test(id)) return;
+
+      // Vite resolves the worker factory's URL placeholder after transforms.
+      if (/[?&]worker(?:&|$)/.test(id)) return;
 
       // Direct Rolldown consumers can reach this hook with TypeScript intact.
       const javascript = annotateStateKeys(
         replacePreTerser((await transformWithOxc(code, id)).code, {
-          preserveStrings: id.includes('/ui/dom/'),
+          preserveStrings: isUiSource(id),
         }),
         id,
       );
@@ -335,7 +344,8 @@ export function buildPlugin(
       order: 'post',
       handler(code, { fileName }) {
         return minify(sourceMaps ? { [fileName]: code } : code, {
-          compress: false,
+          // Fold branches and component calls after modules share a chunk.
+          compress: { passes: 2 },
           mangle: true,
           module: true,
           sourceMap,

@@ -4,6 +4,7 @@ import { wormholeSpec } from '../src/specs/wormhole';
 import { portalSpec } from '../src/specs/portal';
 import {
   sectorNames,
+  sectorNameShuffleCount,
   sectorGeneration,
   startingSectorId,
 } from '../src/specs/sectors';
@@ -120,6 +121,7 @@ const catalog = {
   jumpGateHull,
   navBeaconSpec,
   sectorNames,
+  sectorNameShuffleCount,
   sectorGeneration,
   startingSectorId,
   startingCredits,

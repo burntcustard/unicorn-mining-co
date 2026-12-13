@@ -1,3 +1,4 @@
+import { pagePlugin } from './plugins/page.ts';
 import {
   viteBackground,
   buildHtmlPlugin,
@@ -31,8 +32,8 @@ export default defineConfig(
               ? [
                   purgeCSS({
                     content: [
-                      'index.html',
-                      'src/client/**/*.{html,ts,svg}',
+                      'index.tsx',
+                      'src/client/**/*.{ts,tsx,svg}',
                       'src/specs/**/*.ts',
                     ],
                     // Interaction states are supplied by the browser, not markup.
@@ -64,6 +65,7 @@ export default defineConfig(
         },
       },
       plugins: [
+        pagePlugin(),
         buildHtmlPlugin(),
         buildPrePlugin(flags),
         viteBackground(flags),
@@ -71,19 +73,13 @@ export default defineConfig(
       ],
       build: {
         minify: 'oxc',
+        // Keep worker URLs alongside the other hashed files for production fixtures.
+        assetsDir: '',
         assetsInlineLimit: 0,
         modulePreload: {
           polyfill: false,
         },
         reportCompressedSize: false,
-        rollupOptions: {
-          output: {
-            // Keep chunk URLs relative so the output works from any path.
-            entryFileNames: '[name]-[hash].js',
-            chunkFileNames: '[name]-[hash].js',
-            assetFileNames: '[name]-[hash][extname]',
-          },
-        },
       },
     };
   },

@@ -36,7 +36,6 @@ button,
   width: auto;
 }
 
-.editor-navigation [aria-selected='true'],
 .sound-selector .sound-choice:has(:checked),
 button[aria-pressed='true'] {
   border-color: #d6d;
@@ -152,6 +151,18 @@ button[aria-pressed='true'] {
 
 .sound-parameters {
   gap: 0.75rem;
+}
+
+.number-control input[type='text'] {
+  & + small {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    line-height: 1.4;
+  }
+
+  &:not(:focus) + small {
+    display: none;
+  }
 }
 
 #layers {

@@ -6,6 +6,8 @@ export const graphics: [boolean, boolean, boolean, number] = [
   1,
 ];
 
+export const resolutions = [0.5, 0.75, 1, 1.5, 2];
+
 export const restoreGraphics = () => {
   try {
     const saved = JSON.parse(
@@ -19,7 +21,7 @@ export const restoreGraphics = () => {
 
       const resolution = saved[3];
 
-      if ([0.5, 0.75, 1, 1.5, 2].includes(resolution)) graphics[3] = resolution;
+      if (resolutions.includes(resolution)) graphics[3] = resolution;
     }
   } catch {
     /* Storage may be unavailable; defaults still work. */
@@ -28,96 +30,57 @@ export const restoreGraphics = () => {
 
 restoreGraphics();
 
-export const saveGraphics = () => {
-  try {
-    localStorage.setItem('unicorn-graphics', JSON.stringify(graphics));
-  } catch {
-    /* Apply for this visit. */
-  }
-
-  window.dispatchEvent(new Event('ui-graphics'));
-};
-
 export let backdropBlur = true;
-
-try {
-  backdropBlur = localStorage.getItem('unicorn-backdrop-blur') !== 'false';
-} catch {
-  /* Use backdrop blur when storage is unavailable. */
-}
-
-export const saveBackdropBlur = (value: boolean) => {
-  backdropBlur = value;
-
-  try {
-    localStorage.setItem('unicorn-backdrop-blur', String(value));
-  } catch {
-    /* Apply for this visit. */
-  }
-
-  window.dispatchEvent(new Event('ui-graphics'));
-};
-
 export let nativeHud = true;
-
-try {
-  nativeHud = localStorage.getItem('unicorn-native-hud') !== 'false';
-} catch {
-  /* Use native display resolution when storage is unavailable. */
-}
-
-export const saveNativeHud = (value: boolean) => {
-  nativeHud = value;
-
-  try {
-    localStorage.setItem('unicorn-native-hud', String(value));
-  } catch {
-    /* Apply for this visit. */
-  }
-
-  window.dispatchEvent(new Event('ui-graphics'));
-};
-
+export let hideUi = false;
 export let rendererPreference = 'canvas';
 
 try {
-  const saved = localStorage.getItem('unicorn-renderer');
+  backdropBlur = localStorage.getItem('unicorn-backdrop-blur') !== 'false';
+  nativeHud = localStorage.getItem('unicorn-native-hud') !== 'false';
+  hideUi = localStorage.getItem('unicorn-hide-ui') === 'true';
 
-  if (['canvas', 'webgl'].includes(saved)) rendererPreference = saved;
+  if (localStorage.getItem('unicorn-renderer') === 'webgl') {
+    rendererPreference = 'webgl';
+  }
 } catch {
-  /* Storage may be unavailable. */
+  /* Use the defaults when storage is unavailable. */
 }
 
-// Prefer Canvas edge quality; WebGL remains an explicit performance option.
 // The active canvas context is fixed until the page reloads.
 export const useWebGL = rendererPreference === 'webgl';
 
-export const saveRenderer = (value: string) => {
-  rendererPreference = value;
-
+const persist = (key: string, value: boolean | string) => {
   try {
-    localStorage.setItem('unicorn-renderer', value);
-  } catch {
-    /* The preference may not persist. */
-  }
-};
-
-export let hideUi = false;
-
-try {
-  hideUi = localStorage.getItem('unicorn-hide-ui') === 'true';
-} catch {
-  /* Keep the UI visible when storage is unavailable. */
-}
-
-export const saveHideUi = (value: boolean) => {
-  hideUi = value;
-
-  try {
-    localStorage.setItem('unicorn-hide-ui', String(value));
+    localStorage.setItem(key, String(value));
   } catch {
     /* Apply for this visit. */
   }
 
-  window.dispatchEvent(new Event('ui-graphics'));
+  if (key !== 'unicorn-renderer') {
+    window.dispatchEvent(new Event('ui-graphics'));
+  }
+};
+
+export const saveGraphics = () =>
+  persist('unicorn-graphics', JSON.stringify(graphics));
+
+export const saveBackdropBlur = (value: boolean) => {
+  backdropBlur = value;
+  persist('unicorn-backdrop-blur', value);
+};
+
+export const saveNativeHud = (value: boolean) => {
+  nativeHud = value;
+  persist('unicorn-native-hud', value);
+};
+
+export const saveHideUi = (value: boolean) => {
+  hideUi = value;
+  persist('unicorn-hide-ui', value);
+};
+
+export const saveRenderer = (value: string) => {
+  rendererPreference = value;
+  persist('unicorn-renderer', value);
 };

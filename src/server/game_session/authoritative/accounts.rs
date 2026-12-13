@@ -234,6 +234,7 @@ impl AuthoritativeSession {
         account.credits = saved.credits;
         account.unlocked_paints = saved.unlocked_paints;
         account.visited = saved.visited;
+        account.traversed_wormholes = saved.traversed_wormholes;
         account.encounter_after = self.sectors[index]
             .pirate_cooldowns
             .remove(&account.player_id)
@@ -510,6 +511,7 @@ impl AuthoritativeSession {
                     credits: account.credits,
                     unlocked_paints: account.unlocked_paints,
                     visited: account.visited.clone(),
+                    traversed_wormholes: account.traversed_wormholes.clone(),
                     ship: account.hangar.capture(ship, &self.catalog),
                     sector_id: sector.sector.id.clone(),
                 })
@@ -552,6 +554,49 @@ mod tests {
     use crate::specs::Catalog;
 
     use super::*;
+
+    #[tokio::test]
+    async fn rejects_changed_sector_settings_without_modifying_saved_accounts() {
+        let path = std::env::temp_dir().join(format!("unicorn-expansion-{}", uuid::Uuid::new_v4()));
+        let db = path.join("world.sqlite");
+        let backups = path.join("backups");
+        let now = Instant::now();
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let mut session = AuthoritativeSession::new(25.0, Arc::clone(&catalog)).unwrap();
+        session.open_player_accounts(&db, backups.clone()).unwrap();
+        let player = session.create_account(now).unwrap();
+        let account = session.accounts.get_mut(&player).unwrap();
+        account.credits = 42.0;
+        let player_id = account.player_id.clone();
+        session
+            .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        drop(session);
+
+        let mut different_catalog = Catalog::load().unwrap();
+        different_catalog.sector_generation.enabled_count = 20;
+        let mut different = AuthoritativeSession::new(25.0, Arc::new(different_catalog)).unwrap();
+        assert!(
+            different
+                .open_player_accounts(&db, backups.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("world generation rules changed")
+        );
+
+        let mut restored = AuthoritativeSession::new(25.0, catalog).unwrap();
+        restored.open_player_accounts(&db, backups).unwrap();
+        let player = restored.load_account(&player_id, now).unwrap().unwrap();
+        assert_eq!(restored.accounts.get(&player).unwrap().credits, 42.0);
+        restored
+            .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        drop(restored);
+
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[cfg(feature = "test-fixtures")]
     #[test]

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createMapFields } from '../../src/client/ui/map-fields';
 import { generateFields } from '../../src/client/simulation/region-generation';
-import { generateSector } from '../../src/client/simulation/sector-generation';
+import { sectorGeometry } from '../../src/client/simulation/sector-generation';
+import { startingSectorId } from '../../src/specs/sectors';
 import { mapRange } from '../../src/client/ui/sector-map';
 import * as Vec from '../../src/client/utilities/vector';
 import { rolldown } from 'rolldown';
@@ -9,8 +10,8 @@ import { resolve } from 'node:path';
 import { buildPlugin, buildPrePlugin } from '../../plugins/build-plugins';
 
 const worldSeed = 25;
-const sectorName = 'Patroclus';
-const sector = generateSector({ worldSeed, name: sectorName });
+const sector = sectorGeometry({ worldSeed, name: startingSectorId });
+const sectorName = 'Axius';
 const fieldsAt = createMapFields({ worldSeed, sectorName });
 const positions = [
   Vec.create(),
@@ -73,7 +74,7 @@ const bundle = await rolldown({
         id === entry
           ? `
         import { createMapFields } from '${process.cwd()}/src/client/ui/map-fields.ts';
-        const fields = createMapFields({ worldSeed: 25, sectorName: 'Patroclus' });
+        const fields = createMapFields({ worldSeed: ${worldSeed}, sectorName: ${JSON.stringify(sectorName)} });
         export default (center, range) => fields(center, range).map(field => [field.id, field.position.x, field.position.y, field.radius]);
       `
           : undefined,

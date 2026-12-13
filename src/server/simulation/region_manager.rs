@@ -608,11 +608,7 @@ mod tests {
     fn mining_prospect_compares_field_yield_and_respects_the_item_filter() {
         let catalog = Catalog::load().unwrap();
         let map = super::super::sector_generation::generate_sector_map(25, &catalog).unwrap();
-        let sector = map
-            .sectors
-            .iter()
-            .find(|sector| sector.name == "Patroclus")
-            .unwrap();
+        let sector = map.sector(&catalog.starting_sector_id).unwrap();
         let mut manager = RegionManager::new(25, &catalog, Some(sector));
         let home = Vector::new(-3400.0, 6100.0);
         let useful = manager

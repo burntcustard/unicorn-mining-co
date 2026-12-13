@@ -9,6 +9,15 @@
     grid-template-rows: var(--hud-heading-height) auto minmax(0, 1fr) auto auto;
   }
 
+  .hud-panels {
+    display: grid;
+    grid-area: 1 / 1 / -1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    gap: inherit;
+    opacity: var(--hud-opacity, 1);
+  }
+
   .hud-telemetry {
     pointer-events: auto;
     min-width: 300px;
@@ -102,7 +111,11 @@
     margin-top: 20px;
   }
 
-  .hud-stores > [data-store='power'] > button {
+  .hud-stores .ui-tooltip {
+    --ui-color: #fff;
+  }
+
+  .hud-stores > [data-store='power'] > .ui-tooltip {
     grid-column: 1 / -1;
   }
 
@@ -152,12 +165,12 @@
     margin-inline-end: 72px;
   }
 
-  .hud-fuel > button {
+  .hud-fuel > .ui-tooltip {
     grid-column: 2;
     justify-self: center;
   }
 
-  .hud-fuel > :not(button) {
+  .hud-fuel > :not(.ui-tooltip) {
     margin-block-end: 6px;
   }
 
@@ -290,6 +303,7 @@
     }
 
     & > button {
+      display: block;
       margin-block: -1px;
 
       &:hover:not(:disabled),

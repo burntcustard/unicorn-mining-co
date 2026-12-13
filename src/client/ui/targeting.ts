@@ -5,7 +5,7 @@ import { type GameState } from '../game';
 import * as Vec from '../utilities/vector';
 import { camera } from '../camera';
 import { colors } from '../../specs/colors';
-import { pathOutline } from './path-outline';
+import { cornerHexagonPath, pathOutline } from './path-outline';
 import { renderText } from './text';
 import { playSound } from '../audio/sound-loader';
 
@@ -56,14 +56,17 @@ export class Targeting {
     const index = ordered.findIndex(
       ({ object }) => object.id === this.targetId,
     );
-    const next =
-      index < 0
-        ? reverse
-          ? ordered.length - 1
-          : 0
-        : (index + (reverse ? -1 : 1) + ordered.length) % ordered.length;
 
-    this.selectTarget(ordered[next]);
+    if (index < 0) {
+      this.selectTarget(ordered.at(reverse ? -1 : 0));
+      return;
+    }
+
+    const direction = reverse ? -1 : 1;
+
+    this.selectTarget(
+      ordered[(index + direction + ordered.length) % ordered.length],
+    );
   }
 
   private selectTarget(view?: TargetView) {
@@ -220,35 +223,11 @@ export class Targeting {
     const radius = object.radius * ratio;
     // The hexagon's sides clear the object's radius, including UI padding.
     const reach = ((radius + 5) * 2) / Math.sqrt(3);
-    // Corner lengths grow smoothly with radius, without a minimum length.
-    const corner = Math.sqrt(radius) / reach;
 
-    const points = Array.from({ length: 6 }, (_, index) => {
-      const angle = (index * Math.PI) / 3;
-
-      return Vec.create(
-        center.x + Math.cos(angle) * reach,
-        center.y + Math.sin(angle) * reach,
-      );
-    });
-
-    const path = new Path2D();
-
-    points.forEach((point, index) => {
-      const start = Vec.addScaled(
-        point,
-        Vec.subtract(points[(index + 5) % 6], point),
-        corner,
-      );
-      const end = Vec.addScaled(
-        point,
-        Vec.subtract(points[(index + 1) % 6], point),
-        corner,
-      );
-
-      path.moveTo(start.x, start.y);
-      path.lineTo(point.x, point.y);
-      path.lineTo(end.x, end.y);
+    const path = cornerHexagonPath({
+      center,
+      reach,
+      cornerLength: Math.sqrt(radius),
     });
 
     const { ctx } = game;

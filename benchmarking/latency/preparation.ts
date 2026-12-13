@@ -34,9 +34,7 @@ function prepareBenchmarkMenu(displayName: string) {
     return false;
   }
 
-  const play = document.querySelector<HTMLButtonElement>(
-    '[data-action="play"]',
-  );
+  const play = document.querySelector<HTMLButtonElement>('[command="--play"]');
 
   if (!play || play.disabled || !play.getClientRects().length) return false;
   play.focus({ preventScroll: true });

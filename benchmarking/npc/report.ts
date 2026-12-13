@@ -545,7 +545,8 @@ function summarizeMinerWorkload({
     ({ tick }) => tick > start && tick <= end,
   );
   const catchupTicks = catchups.reduce((sum, { ticks }) => sum + ticks - 1, 0);
-  const mean = (role: keyof typeof occupiedTicks) => occupiedTicks[role] / ticks;
+  const mean = (role: keyof typeof occupiedTicks) =>
+    occupiedTicks[role] / ticks;
 
   const count = (kind: string) => {
     const matching = captureEvents.filter((event) => event.kind === kind);

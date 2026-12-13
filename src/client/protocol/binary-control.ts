@@ -18,7 +18,8 @@ type ServerControl = Extract<
       | 'sounds'
       | 'chat'
       | 'hangar'
-      | 'sectorMap';
+      | 'sectorMap'
+      | 'galacticMap';
   }
 >;
 
@@ -40,6 +41,7 @@ const {
   chat,
   hangar,
   sectorMap,
+  galacticMap,
 } = controlMessageIds;
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -304,6 +306,9 @@ export function encodeClientMessage(
   message: ClientMessage,
 ): Uint8Array<ArrayBuffer> {
   switch (message.type) {
+    case 'galacticMap':
+      return new ControlWriter(galacticMap).finish();
+
     case 'sectorMap': {
       const writer = new ControlWriter(sectorMap);
 
@@ -502,6 +507,10 @@ export function decodeClientMessage(
   let message: ClientMessage;
 
   switch (reader.type) {
+    case galacticMap:
+      message = { type: 'galacticMap' };
+      break;
+
     case sectorMap:
       message = {
         type: 'sectorMap',
@@ -763,6 +772,36 @@ export function encodeServerControl(
 ): Uint8Array<ArrayBuffer> {
   if (message.type === 'leave') return new ControlWriter(leave).finish();
 
+  if (message.type === 'galacticMap') {
+    const writer = new ControlWriter(galacticMap);
+
+    writer.unsigned(message.sectors.length);
+
+    for (const {
+      id,
+      name,
+      cell: [q, r],
+    } of message.sectors) {
+      writer.text(id);
+      writer.text(name);
+      writer.signed(q);
+      writer.signed(r);
+    }
+
+    for (const links of [message.links, message.wormholeLinks]) {
+      writer.unsigned(links.length);
+
+      for (const [from, to] of links) {
+        writer.unsigned(from);
+        writer.unsigned(to);
+      }
+    }
+
+    writer.unsigned(message.currentSector);
+    writer.unsigned(message.enabledCount);
+    return writer.finish();
+  }
+
   if (message.type === 'sectorMap') {
     const writer = new ControlWriter(sectorMap);
 
@@ -895,6 +934,15 @@ export function encodeServerControl(
     writer.string(message.sectorName);
   }
 
+  if (message.traversedWormholeIds?.length) {
+    if (message.sectorName === undefined) {
+      throw new Error('Wormhole travel requires sector name');
+    }
+
+    writer.unsigned(message.traversedWormholeIds.length);
+    message.traversedWormholeIds.forEach((id) => writer.signed(id));
+  }
+
   return writer.finish();
 }
 
@@ -911,6 +959,63 @@ export function decodeServerControl(
     case leave:
       message = { type: 'leave' };
       break;
+
+    case galacticMap: {
+      const count = reader.unsigned();
+
+      if (count > reader.remaining / 4) throw new Error('Invalid galactic map');
+
+      const sectors = Array.from({ length: count }, () => ({
+        id: reader.text(),
+        name: reader.text(),
+        cell: [reader.signed(), reader.signed()] as [number, number],
+      }));
+
+      const readLinks = () => {
+        const length = reader.unsigned();
+
+        if (length > reader.remaining / 2) throw new Error('Invalid map links');
+
+        return Array.from({ length }, (): [number, number] => {
+          const from = reader.unsigned();
+          const to = reader.unsigned();
+
+          if (from >= count || to >= count || from === to) {
+            throw new Error('Invalid map link');
+          }
+
+          return [from, to];
+        });
+      };
+
+      const links = readLinks();
+      const wormholeLinks = readLinks();
+      const currentSector = reader.unsigned();
+      const enabledCount = reader.unsigned();
+
+      if (currentSector >= count || enabledCount > count) {
+        throw new Error('Invalid map sector');
+      }
+
+      if (
+        wormholeLinks.some(
+          ([from, to]) => from >= enabledCount || to >= enabledCount,
+        )
+      ) {
+        throw new Error('Invalid map link');
+      }
+
+      message = {
+        type: 'galacticMap',
+        sectors,
+        links,
+        wormholeLinks,
+        currentSector,
+        enabledCount,
+      };
+
+      break;
+    }
 
     case sectorMap: {
       const count = reader.unsigned();
@@ -1079,6 +1184,18 @@ export function decodeServerControl(
         if (reader.remaining) message.displayName = reader.string();
 
         if (reader.remaining) message.sectorName = reader.string();
+
+        if (reader.remaining) {
+          const count = reader.unsigned();
+
+          if (count > reader.remaining) {
+            throw new Error('Invalid binary control');
+          }
+
+          message.traversedWormholeIds = Array.from({ length: count }, () =>
+            reader.signed(),
+          );
+        }
       }
 
       break;
@@ -1093,6 +1210,7 @@ export function decodeServerControl(
   if (
     message.type !== 'leave' &&
     message.type !== 'sectorMap' &&
+    message.type !== 'galacticMap' &&
     message.type !== 'chat' &&
     message.type !== 'respawn' &&
     message.type !== 'profile' &&

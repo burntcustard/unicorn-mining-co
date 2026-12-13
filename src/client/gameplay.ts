@@ -30,7 +30,7 @@ import {
   cargoRelease,
   setMenuInput,
 } from './input/input';
-import { defaultKeybindings } from './input/keybindings';
+import { defaultKeybindings, matchesBinding } from './input/keybindings';
 import { network } from './network/network';
 import { camera, centerCamera, followTarget, holeZoom } from './camera';
 import { itemTypes } from '../specs/items';
@@ -86,6 +86,10 @@ type Background = {
   ) => void;
 };
 
+void network.authenticated.then(() =>
+  window.dispatchEvent(new Event('ui-identity')),
+);
+
 let gameStarted = false;
 const targeting = new Targeting();
 const recentPickups = new Map<number, number>();
@@ -117,17 +121,6 @@ const presentItemPickup = ({
   recentPickups.set(itemId, tick);
   showNotification({ heading: `${name} collected`, type: 'info' });
 };
-
-const telemetry = createTelemetry({
-  element: ui.hudElement,
-  readSample: () => ({
-    world: network.world,
-    shipId: network.shipId,
-    targetId: targeting.target?.id,
-    connected: network.connected,
-    snapshotReceivedAt: network.snapshotReceivedAt,
-  }),
-});
 
 const updateTargetInput = () => {
   const targetId = targeting.target?.id;
@@ -172,8 +165,21 @@ const hud = createHud({
   },
 });
 
+const telemetry = createTelemetry({
+  element: hud.element,
+  readSample: () => ({
+    world: network.world,
+    shipId: network.shipId,
+    targetId: targeting.target?.id,
+    connected: network.connected,
+    snapshotReceivedAt: network.snapshotReceivedAt,
+  }),
+});
+
 const chat = createChat({
+  element: hud.element,
   network,
+  input: playerInput,
   onCargoRelease: cargoRelease,
   onTyping: (typing) => setMenuInput(typing || Boolean(ui.current)),
 });
@@ -231,7 +237,7 @@ const clearPointer = () => {
 };
 
 const syncNavigation = () => {
-  ui.hudElement.hidden = Boolean(ui.current);
+  hud.element.hidden = Boolean(ui.current);
   setMenuInput(Boolean(ui.current));
 
   if (ui.current) clearPointer();
@@ -291,8 +297,6 @@ canvas.addEventListener('pointerleave', clearPointer);
 
 const regionalObjects = new Map<number, SimulationObject>();
 
-let stationMarkers: { position: Vec.Value; radius: number }[] = [];
-
 let shellSector = network.sectorName;
 
 const materialize = ({ entity }: { entity: SimulationObject }) => {
@@ -311,10 +315,6 @@ const refreshReplication = () => {
 
   const entities = [...network.world.entities.values()];
 
-  stationMarkers = [
-    ...entities.filter((entity) => entity instanceof Station),
-    ...network.stationMarkers.values(),
-  ];
   const wanted = new Set(entities.map(({ id }) => id));
 
   entities.forEach((entity) => {
@@ -426,11 +426,94 @@ bindAction(defaultKeybindings.fpsCounter, (event) => {
   toggleFps();
 });
 
-bindAction(defaultKeybindings.sectorMap, (event) => {
+bindAction(defaultKeybindings.miniMap, (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   hud.toggleMap();
 });
+
+type SectorMapModule = (typeof import('./ui/dom/sector-map'))['default'];
+let sectorMapModule: SectorMapModule | undefined;
+let sectorMap: ReturnType<SectorMapModule['createSectorMap']> | undefined;
+let openingSectorMap: symbol | undefined;
+
+const preloadSectorMap = async () => {
+  sectorMapModule = (await import('./ui/dom/sector-map')).default;
+};
+
+const prepareSectorMap = (opening = false) => {
+  const map = network.galacticMap;
+
+  if (!sectorMap && (map || opening)) {
+    sectorMap = sectorMapModule?.createSectorMap();
+  }
+
+  sectorMap?.prepare({ map, worldSeed: network.worldSeed ?? 0 });
+
+  return sectorMap;
+};
+
+window.addEventListener(
+  'keydown',
+  async (event) => {
+    if (
+      !gameStarted ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !matchesBinding(defaultKeybindings.sectorMap, event.key.toLowerCase()) ||
+      (event.target instanceof Element &&
+        event.target.closest('input, textarea, select, [contenteditable]')) ||
+      document.querySelector('dialog[open]')
+    ) {
+      return;
+    }
+
+    const previous = ui.current;
+
+    if (
+      previous &&
+      previous !== sectorMap?.screen &&
+      !previous.element.matches('.dock-screen')
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (previous && previous === sectorMap?.screen) {
+      ui.back();
+      return;
+    }
+
+    if (!network.connected || openingSectorMap) return;
+
+    const opening = sectorMapModule ? undefined : Symbol();
+
+    try {
+      if (opening) {
+        openingSectorMap = opening;
+        await preloadSectorMap();
+
+        if (openingSectorMap !== opening) return;
+      }
+
+      if (!gameStarted || !network.connected || ui.current !== previous) return;
+
+      prepareSectorMap(true)?.open();
+    } catch {
+      if (gameStarted && (!opening || openingSectorMap === opening)) {
+        showNotification({ heading: 'Sector Map unavailable', type: 'alert' });
+      }
+    } finally {
+      if (openingSectorMap === opening) openingSectorMap = undefined;
+    }
+  },
+  { capture: true },
+);
 
 for (const [binding, direction] of [
   [defaultKeybindings.mapZoomIn, 1],
@@ -508,6 +591,13 @@ const gameLoop = GameLoop({
       : undefined;
 
     if (!network.shipDestroyed || observedShip) {
+      let pullDuration: number | undefined;
+
+      if (transitPortal) {
+        pullDuration =
+          renderedShip.transitTime > 0 ? 0 : portalSpec.pullDuration / 1000;
+      }
+
       followTarget(
         game,
         {
@@ -515,11 +605,7 @@ const gameLoop = GameLoop({
           dockedTo: transitPortal?.id || viewShip.dockedTo,
         },
         dt,
-        transitPortal
-          ? renderedShip.transitTime > 0
-            ? 0
-            : portalSpec.pullDuration / 1000
-          : undefined,
+        pullDuration,
       );
     }
 
@@ -554,17 +640,20 @@ const gameLoop = GameLoop({
       }
 
       const { position } = remotePoses.get(object.id) || object;
-      const radius =
-        object instanceof Station
-          ? Math.max(
-              object.radius + (glowBlur * 2) / scale,
-              object.localMovementRadius || 0,
-            )
-          : (object instanceof Projectile
-              ? object.renderRadius
-              : object instanceof Item
-                ? object.radius * 2
-                : object.radius) + 3;
+      let radius: number;
+
+      if (object instanceof Station) {
+        radius = Math.max(
+          object.radius + (glowBlur * 2) / scale,
+          object.localMovementRadius || 0,
+        );
+      } else if (object instanceof Projectile) {
+        radius = object.renderRadius + 3;
+      } else if (object instanceof Item) {
+        radius = object.radius * 2 + 3;
+      } else {
+        radius = object.radius + 3;
+      }
 
       return (
         position.x + radius >= camera.x &&
@@ -760,9 +849,11 @@ const gameLoop = GameLoop({
         sectorName: network.sectorName,
         worldSeed: network.worldSeed,
         mapReady: network.mapReady,
+        traversedWormholeIds: network.traversedWormholeIds,
         target: targeting.target,
         objects: game.sprites,
         stationMarkers: network.stationMarkers,
+        nextPortal: sectorMap?.nextPortal(network.mapMarkers),
         asteroidPositions: network.asteroidPositions,
         mapMarkers: network.mapMarkers,
         poses: remotePoses,
@@ -774,7 +865,7 @@ const gameLoop = GameLoop({
           game.uiVisible,
       });
 
-      renderUI(view, stationMarkers, {
+      renderUI(view, {
         shipDestroyed: network.shipDestroyed && !observedShip,
         shipStranded: network.shipStranded,
       });
@@ -827,7 +918,11 @@ const gameLoop = GameLoop({
       network.recordInput({ input: playerInput });
     }
 
-    if (network.updateFrame({ input: playerInput, dt, now })) {
+    const updated = network.updateFrame({ input: playerInput, dt, now });
+
+    prepareSectorMap();
+
+    if (updated) {
       refreshReplication();
       syncPlayerShip();
       ui.current?.update();
@@ -895,6 +990,7 @@ const gameLoop = GameLoop({
 const assetsReady = Promise.all([
   document.fonts.load('16px Gemetric').catch(() => {}),
   preloadDockedUi(),
+  preloadSectorMap().catch(() => {}),
   preloadSound().catch(() => {}),
 ]);
 
@@ -919,6 +1015,7 @@ const start = async () => {
   game.uiVisible = true;
 
   gameStarted = true;
+  prepareSectorMap();
   gameLoop.start();
 };
 
@@ -926,6 +1023,10 @@ const leaveWorld = () => {
   network.leaveWorld();
   gameStarted = player.started = game.uiVisible = false;
   gameLoop.stop();
+
+  openingSectorMap = undefined;
+  sectorMap?.dispose();
+  sectorMap = undefined;
   hud.setShown(false);
   chat.update(undefined, false);
   syncDockedUi({ ship: player.ship, available: false });

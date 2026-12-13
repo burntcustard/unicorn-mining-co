@@ -213,7 +213,17 @@ try {
     );
   }
 
-  stylesheets = (await readdir('dist'))
+  const assets = await readdir('dist');
+  const mapWorker = assets.find((name) =>
+    name.startsWith('sector-map-worker-'),
+  );
+
+  assert(
+    mapWorker,
+    'Build the production Sector Map worker before measuring gameplay',
+  );
+
+  stylesheets = assets
     .filter((name) => name.endsWith('.css'))
     .sort((a, b) => {
       const priority = (name: string) =>
@@ -422,11 +432,11 @@ Reflect.set(window, 'perf-capture', async action => {
   if(action==='/measure'){
     const shieldActiveAtCaptureStart=twoShipDestructions ? player.ship.moduleActive({module:m8.ShieldGeneratorXs}) : undefined;
     const result=await (${measureGameplay({ milliseconds: seconds === undefined ? undefined : seconds * 1000, trace }).replaceAll('window.perfFixture', 'perfFixture')});
-    const overlay = document.querySelector('.hud > .hud-overlay');
+    const panelGroup = document.querySelector('.hud > .hud-panels');
     const selectors = ['.hud-modules', '.hud-stores', '.hud-sector', '.hud-credits', '.hud-target', '.hud-map'];
     let hudPanels = 0;
     const panels = Object.fromEntries(selectors.map(selector => {
-      const element = overlay?.querySelector(selector);
+      const element = panelGroup?.querySelector(selector);
       hudPanels += Number(Boolean(element));
       const style = element && getComputedStyle(element);
       return [selector.slice(5), Boolean(element && element.getClientRects().length && style.visibility !== 'hidden' && Number(style.opacity) > 0)];
@@ -446,7 +456,7 @@ Reflect.set(window, 'perf-capture', async action => {
       ['audio-state',Reflect.get(window,'perf-audio-context')?.state || 'absent'],
       ['browser-errors',Reflect.get(window,'perf-errors')],
       ['hud-panels',hudPanels],['hud-visible',Object.values(panels).filter(Boolean).length],['hud-panel-visibility',panels],
-      ['hud-overlay-visible',Boolean(overlay && Number(getComputedStyle(overlay).opacity) > 0)],
+      ['hud-overlay-visible',Boolean(panelGroup && Number(getComputedStyle(panelGroup).opacity) > 0)],
       ['scene-surfaces',document.querySelectorAll('.world-surface').length],
       ['surface-style-errors',[...document.querySelectorAll('.world-surface')].filter(element=>!element.style.cssText.includes('matrix(') || element.style.cssText.includes('NaN')).length],
       ['background-style-errors',[...document.querySelectorAll('.background-layer')].filter(element=>!element.style.cssText.includes('translate(')).length],
@@ -500,9 +510,18 @@ Reflect.set(window, 'perf-capture', async action => {
     plugins: [
       {
         name: 'gameplay-performance',
-        resolveId: (id) => (id === entry ? id : undefined),
+        resolveId(id) {
+          if (id === entry || id.endsWith('?worker')) return id;
+        },
         load: async (id) => {
           if (id === entry) return code;
+
+          // Rolldown runs without Vite's worker plugin in this fixture.
+          if (id.endsWith('sector-map-worker?worker')) {
+            return `export default class extends Worker {
+              constructor() { super('/dist/${mapWorker}'); }
+            }`;
+          }
 
           if (id.endsWith('?raw')) {
             return `export default ${JSON.stringify(await readFile(id.slice(0, -4), 'utf8'))}`;
@@ -561,7 +580,7 @@ Reflect.set(window, 'perf-capture', async action => {
   await backgroundBundle.close();
   await writeFile(
     join(directory, 'index.html'),
-    `<!doctype html><html lang="en-US"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheets.map((name) => `<link rel="stylesheet" href="/dist/${name}">`).join('')}</head><body><canvas id="background-canvas"></canvas><canvas id="canvas"></canvas><script>localStorage.removeItem('playerToken');${backgroundOutput[0].code}</script><script type="module" src="./fixture.js"></script></body></html>`,
+    `<!doctype html><html lang="en-US"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheets.map((name) => `<link rel="stylesheet" href="/dist/${name}">`).join('')}</head><body><canvas id="background-canvas"></canvas><canvas id="canvas"></canvas><div id="ui" class="hud ui-surface"></div><script>localStorage.removeItem('playerToken');${backgroundOutput[0].code}</script><script type="module" src="./fixture.js"></script></body></html>`,
   );
 
   const portProbe = createServer();

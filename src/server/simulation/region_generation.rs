@@ -819,14 +819,15 @@ fn position_number(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::sector_generation::generate_sector;
+    use super::super::sector_generation::generate_sector_map;
     use super::*;
 
     #[test]
     fn navigation_beacons_are_deterministic_and_clear_arrivals() {
         let catalog = Catalog::load().unwrap();
-        let sector = generate_sector(123, "Patroclus", &catalog.sector_generation);
-        let mut generator = RegionGenerator::new(&catalog, Some(&sector));
+        let map = generate_sector_map(123, &catalog).unwrap();
+        let sector = map.sector("patroclus").unwrap();
+        let mut generator = RegionGenerator::new(&catalog, Some(sector));
         let from = Vector::new(-200_000.0, -200_000.0);
         let to = Vector::new(200_000.0, 200_000.0);
         let gates = [

@@ -53,7 +53,6 @@ export const beginBeams = () => {
 
   if (!canvas.isConnected) {
     canvas.className = 'world-beams';
-    canvas.setAttribute('aria-hidden', 'true');
     game.canvas.before(canvas);
   }
 

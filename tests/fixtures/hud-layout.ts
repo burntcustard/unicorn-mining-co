@@ -34,6 +34,7 @@ export const showHudLayout = (mode: number) => {
   const hud = createHud();
 
   const chat = createChat({
+    element: hud.element,
     network: {
       world,
       shipId: ship.id,
@@ -124,7 +125,7 @@ export const showHudLayout = (mode: number) => {
     ship.localMovementRate = target.localMovementRate = 0.5;
 
     const telemetry = createTelemetry({
-      element: ui.hudElement,
+      element: hud.element,
       readSample: () => ({
         world,
         shipId: ship.id,
@@ -155,12 +156,7 @@ export const showHudLayout = (mode: number) => {
     });
   }
 
-  clear = () => {
-    hud.destroy();
-    ui.hudElement
-      .querySelectorAll('.chat-panel, .hud-telemetry')
-      .forEach((panel) => panel.parentNode!.removeChild(panel));
-  };
+  clear = hud.destroy;
 };
 
 export const hideHudLayout = () => {
@@ -208,7 +204,7 @@ export const hudLayoutBounds = () =>
     '.telemetry-target',
     '.telemetry-parent',
   ].map((selector) => {
-    const element = ui.hudElement.querySelector(selector);
+    const element = ui.element.querySelector('.hud-panels ' + selector);
 
     if (!element) return [selector, null];
     const { x, y, width, height } = element.getBoundingClientRect();

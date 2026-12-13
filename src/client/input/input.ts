@@ -62,6 +62,16 @@ export const initKeys = ({
   };
 
   notifyCargoRelease = (active) => {
+    const binding = defaultKeybindings.cargoRelease;
+
+    // A physical hold owns release until its key comes up.
+    if (
+      binding.mode === 'hold' &&
+      binding.keys.some((key) => consumedKeys.has(key.toLowerCase()))
+    ) {
+      return;
+    }
+
     const previous = { ...playerInput };
 
     playerInput.cargoRelease = active;
@@ -179,7 +189,10 @@ export const initKeys = ({
         if (!consumed && matchesBinding(binding, key)) {
           writeInput(playerInput, !readInput(playerInput));
         }
-      } else if (!binding.keys.some((key) => pressed.has(key.toLowerCase()))) {
+      } else if (
+        matchesBinding(binding, key) &&
+        !binding.keys.some((key) => pressed.has(key.toLowerCase()))
+      ) {
         writeInput(playerInput, false);
       }
     });

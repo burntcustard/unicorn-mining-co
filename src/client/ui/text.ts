@@ -43,7 +43,7 @@ export function renderText({
   ctx.translate(x, y);
   ctx.scale(size, size);
 
-  fontReady ||= document.fonts.check?.('16px Gemetric');
+  fontReady ||= document.fonts.check('16px Gemetric');
   const transform = fontReady ? ctx.getTransform() : undefined;
   const scaleX = transform?.a;
   const scaleY = transform?.d;

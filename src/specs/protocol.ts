@@ -17,6 +17,7 @@ export const controlMessageIds = {
   hangar: 14,
   sectorMap: 15,
   leave: 16,
+  galacticMap: 17,
 } as const satisfies Record<string, number>;
 
 export const dockActionIds = {

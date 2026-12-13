@@ -526,12 +526,32 @@ pub fn transfer_player(
     ship_id: i64,
     arrival: SectorArrival,
 ) -> bool {
+    move_player(source, Some(destination), player_number, ship_id, arrival)
+}
+
+pub fn relocate_local_player(
+    world: &mut World,
+    player_number: i64,
+    ship_id: i64,
+    arrival: SectorArrival,
+) -> bool {
+    move_player(world, None, player_number, ship_id, arrival)
+}
+
+fn move_player(
+    source: &mut World,
+    destination: Option<&mut World>,
+    player_number: i64,
+    ship_id: i64,
+    arrival: SectorArrival,
+) -> bool {
     if !source
         .player(player_number)
         .is_some_and(|player| player.ship_id == ship_id)
         || ship(source, ship_id).is_none()
-        || destination.player(player_number).is_some()
-        || destination.entity(ship_id).is_some()
+        || destination.as_ref().is_some_and(|world| {
+            world.player(player_number).is_some() || world.entity(ship_id).is_some()
+        })
     {
         return false;
     }
@@ -544,37 +564,10 @@ pub fn transfer_player(
     let EntityKind::Ship(mut ship) = entity.model else {
         unreachable!("validated entity is a ship")
     };
+    let destination = destination.unwrap_or(source);
     apply_arrival(&mut ship, arrival, &destination.catalog.portal_spec);
     destination.add_entity(EntityKind::Ship(ship), entity.generated);
     destination.set_player(player);
-    true
-}
-
-pub fn relocate_local_player(
-    world: &mut World,
-    player_number: i64,
-    ship_id: i64,
-    arrival: SectorArrival,
-) -> bool {
-    if !world
-        .player(player_number)
-        .is_some_and(|player| player.ship_id == ship_id)
-        || ship(world, ship_id).is_none()
-    {
-        return false;
-    }
-    let entity = world
-        .remove_entity(ship_id)
-        .expect("validated traveling ship exists");
-    let player = world
-        .remove_player(player_number)
-        .expect("validated traveling player exists");
-    let EntityKind::Ship(mut ship) = entity.model else {
-        unreachable!("validated entity is a ship")
-    };
-    apply_arrival(&mut ship, arrival, &world.catalog.portal_spec);
-    world.add_entity(EntityKind::Ship(ship), entity.generated);
-    world.set_player(player);
     true
 }
 
@@ -683,19 +676,6 @@ pub fn advance_gate_access(
     (reply, granted)
 }
 
-/// Generated entity IDs keep the original sector offset and portal insertion order.
-pub fn sector_id_offset(map: &SectorMap, sector: &str, starting_sector: &str) -> Option<i64> {
-    let index = map
-        .sectors
-        .iter()
-        .position(|candidate| candidate.id == sector)?;
-    Some(if sector == starting_sector {
-        0
-    } else {
-        ((index as i64) + 1) << 40
-    })
-}
-
 pub struct SectorPortals {
     pub id_offset: i64,
     pub portals: Vec<Portal>,
@@ -707,8 +687,14 @@ pub fn build_sector_portals(
     sector_id: &str,
     catalog: &Catalog,
 ) -> Option<SectorPortals> {
-    let sector = map.sectors.iter().find(|sector| sector.id == sector_id)?;
-    let id_offset = sector_id_offset(map, sector_id, &catalog.starting_sector_id)?;
+    let index = map.sector_index(sector_id)?;
+    let sector = &map.sectors[index];
+    // Generated entity IDs depend on catalog order and portal insertion order.
+    let id_offset = if sector_id == catalog.starting_sector_id {
+        0
+    } else {
+        ((index as i64) + 1) << 40
+    };
     let mut portals = Vec::new();
     let mut gate_sites = Vec::new();
     for (wormhole, links) in [(false, &map.links), (true, &map.wormhole_links)] {
@@ -720,10 +706,7 @@ pub fn build_sector_portals(
             if !map.enabled.contains(destination_id) {
                 continue;
             }
-            let destination = map
-                .sectors
-                .iter()
-                .find(|sector| &sector.id == destination_id)?;
+            let destination = map.sector(destination_id)?;
             let sites = if wormhole {
                 &sector.wormhole_sites
             } else {

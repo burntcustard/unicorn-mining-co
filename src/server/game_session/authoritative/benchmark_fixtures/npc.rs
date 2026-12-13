@@ -735,9 +735,8 @@ mod tests {
 
     use super::*;
 
-    fn observer(seed: f64, name: &str) -> (AuthoritativeSession, i64) {
-        let mut session =
-            AuthoritativeSession::new(seed, Arc::new(Catalog::load().unwrap())).unwrap();
+    fn observer(catalog: Catalog, name: &str) -> (AuthoritativeSession, i64) {
+        let mut session = AuthoritativeSession::new(25.0, Arc::new(catalog)).unwrap();
         session.fixtures.npc = Some(Fixture {
             directory: PathBuf::new(),
             items: 6,
@@ -752,7 +751,7 @@ mod tests {
 
     #[test]
     fn docked_observer_has_no_fitted_modules_or_collision_geometry() {
-        let (session, player) = observer(25.0, "Collect empty");
+        let (session, player) = observer(Catalog::load().unwrap(), "Collect empty");
         let account = session.accounts.get(&player).unwrap();
         let world = &session.sectors[account.sector].running.world;
         let Some(EntityKind::Ship(anchor)) =
@@ -777,7 +776,7 @@ mod tests {
     #[test]
     fn scaled_mining_has_matching_homes_and_dispatches_the_active_roster() {
         let run = |name: &str, expected_roster: usize| {
-            let (mut session, player) = observer(25.0, name);
+            let (mut session, player) = observer(Catalog::load().unwrap(), name);
             let index = session.accounts.get(&player).unwrap().sector;
             session.tick(3);
             session.tick(1);
@@ -808,7 +807,12 @@ mod tests {
 
     #[test]
     fn scaled_mining_rejects_a_world_without_eligible_homes() {
-        let (session, player) = observer(27.0, "Mine active 64");
+        // No ore is worth mining, regardless of the generated station layout.
+        let mut catalog = Catalog::load().unwrap();
+        for item in catalog.item_specs.values_mut() {
+            item.price = None;
+        }
+        let (session, player) = observer(catalog, "Mine active 64");
         let account = session.accounts.get(&player).unwrap();
         assert!(!account.playing);
         assert!(account.hidden.is_some());

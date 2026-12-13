@@ -277,15 +277,15 @@ export class RemoteMotion {
     predicted = world,
   }: {
     now?: number;
-    world?: SimulationWorld;
+    world: SimulationWorld;
     predicted?: SimulationWorld;
     shipId?: number;
-  } = {}) {
+  }) {
     const poses = new Map<number, Pose>();
     const moving = this.movement.size > 0;
 
-    world?.entities.forEach((entity, id) => {
-      const current = predicted?.entities.get(id) || entity;
+    world.entities.forEach((entity, id) => {
+      const current = predicted.entities.get(id) || entity;
 
       poses.set(
         id,

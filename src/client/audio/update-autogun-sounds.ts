@@ -46,17 +46,20 @@ export const createAutogunSoundUpdater = () => {
 
         const key = `${craft.id}:${index}`;
         const previous = voices.get(key);
-        const speed = active
-          ? progress === 1
-            ? Math.max(
-                0,
-                Math.min(1, 1 - gun.chargeCooldown / gun.chargeDuration),
-              )
-            : 0
-          : Math.max(
-              0,
-              (previous?.speed ?? 0) - dt / (gun.dischargeDuration || 1),
-            );
+        let speed = 0;
+
+        if (!active) {
+          speed = Math.max(
+            0,
+            (previous?.speed ?? 0) - dt / (gun.dischargeDuration || 1),
+          );
+        } else if (progress === 1) {
+          speed = Math.max(
+            0,
+            Math.min(1, 1 - gun.chargeCooldown / gun.chargeDuration),
+          );
+        }
+
         const extension = Math.min(
           1,
           progress *

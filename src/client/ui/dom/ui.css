@@ -100,14 +100,6 @@
     }
   }
 
-  .hud-overlay {
-    display: grid;
-    grid-area: 1 / 1 / -1 / -1;
-    grid-template-columns: subgrid;
-    grid-template-rows: subgrid;
-    gap: inherit;
-  }
-
   .hud > :is(.ui-main, .ui-backdrop) {
     position: absolute;
     inset: 0;
@@ -249,6 +241,7 @@
   } */
 
   kbd {
+    flex: none;
     height: calc(1lh + 12px);
     min-width: calc(1lh + 12px);
     padding-block: calc(4px + 0.05em) calc(4px - 0.05em);
@@ -336,12 +329,16 @@
       grid-area: 1 / 1;
     }
 
-    & > [aria-hidden='true'] {
+    &[aria-pressed='true'] > :first-child,
+    &[aria-pressed='false'] > :last-child {
       opacity: 0;
     }
   }
 
   .ui-control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     user-select: none;
 
     &:focus-visible {
@@ -388,6 +385,7 @@
   }
 
   .ui-tooltip {
+    pointer-events: auto;
     position: relative;
     display: inline-flex;
     flex: none;
@@ -601,7 +599,7 @@
       grid-column: 1 / -1;
     }
 
-    & > :is([data-controls-panel], [data-graphics-panel]) {
+    & > .ui-scroll {
       grid-area: 3 / 1;
       width: 100%;
       max-width: 600px;

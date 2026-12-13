@@ -127,7 +127,7 @@ const waitFor = (page: LatencyPage, condition: string, description: string) =>
       while (!(${condition})) {
         if (globalThis.movement?.issue) throw Error(globalThis.movement.issue);
         if (performance.now() > deadline) {
-          const detail = document.querySelector('#profile-status')?.textContent;
+          const detail = document.querySelector('.ui-profile .ui-status')?.textContent;
           throw Error(${JSON.stringify(description)} + (detail ? ': ' + detail : ''));
         }
         await new Promise(resolve => setTimeout(resolve, 20));
@@ -322,12 +322,10 @@ try {
 
     await waitFor(
       page,
-      `location.search === ${JSON.stringify(query)} && document.querySelector('[data-action="play"]')`,
+      `location.search === ${JSON.stringify(query)} && document.querySelector('[command="--play"]')`,
       'Waiting for the game menu',
     );
-    await page.evaluate(
-      `document.querySelector('[data-action="play"]').dispatchEvent(new Event('ui-press', { bubbles: true }))`,
-    );
+    await page.evaluate(`document.querySelector('[command="--play"]').click()`);
     await waitFor(
       page,
       'globalThis.network && document.querySelector("#profile-name")',

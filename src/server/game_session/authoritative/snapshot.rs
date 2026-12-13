@@ -96,6 +96,7 @@ pub(super) fn send_snapshot(
                 credits: Some(account.credits),
                 display_name: Some(&account.name),
                 sector_name: Some(&sector.sector.name),
+                traversed_wormhole_ids: &account.traversed_wormhole_ids(&sector.running.world),
             },
             catalog,
         );

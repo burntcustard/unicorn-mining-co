@@ -38,10 +38,6 @@ const updateControls = () => {
   const opacity = outlineOpacity.valueAsNumber;
 
   outlineOpacityValue.textContent = `${Math.round((opacity / 15) * 1000) / 10}% [${opacity.toString(16)}]`;
-  outlineOpacity.setAttribute(
-    'aria-valuetext',
-    outlineOpacityValue.textContent,
-  );
 };
 
 for (const input of inputs) input.addEventListener('input', updateControls);

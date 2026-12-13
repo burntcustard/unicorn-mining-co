@@ -106,6 +106,7 @@ pub enum Command {
     Backups,
     DeleteBackup(PathBuf),
     DeleteAllBackups,
+    ExportSectorMap(u32),
     Help,
 }
 
@@ -118,6 +119,7 @@ impl Command {
         let mut delete_all = false;
         let mut profile_seconds = 0;
         let mut delete_path = None;
+        let mut export_seed = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if arg == "--" {
@@ -159,6 +161,17 @@ impl Command {
                         .filter(|seconds| *seconds <= 60)
                         .ok_or_else(|| invalid("cpu-profile-live requires 1-60 seconds"))?;
                 }
+                "export-sector-map" => {
+                    export_seed = Some(
+                        value
+                            .map(OsString::from)
+                            .or_else(|| args.next())
+                            .as_deref()
+                            .and_then(OsStr::to_str)
+                            .and_then(|seed| seed.parse().ok())
+                            .ok_or_else(|| invalid("export-sector-map requires a u32 seed"))?,
+                    );
+                }
                 "h" | "help" => return Ok(Self::Help),
                 _ => return Err(invalid("unknown server flag")),
             }
@@ -171,6 +184,7 @@ impl Command {
             delete_all.then_some(Self::DeleteAllBackups),
             (profile_seconds > 0).then_some(Self::CpuProfileLive(profile_seconds)),
             delete_path.map(|path| Self::DeleteBackup(PathBuf::from(path))),
+            export_seed.map(Self::ExportSectorMap),
         ];
         let mut enabled = choices.into_iter().flatten();
         let choice = enabled.next().unwrap_or(Self::Serve);
@@ -223,5 +237,11 @@ mod tests {
         assert!(parse(&["--cpu-profile-live=61"]).is_err());
         assert!(parse(&["--backups", "--reset-world"]).is_err());
         assert!(parse(&["--reset-world", "extra"]).is_err());
+        assert_eq!(
+            parse(&["--export-sector-map", "25"]).unwrap(),
+            Command::ExportSectorMap(25)
+        );
+        assert!(parse(&["--export-sector-map=4294967296"]).is_err());
+        assert!(parse(&["--export-sector-map=25", "--reset-world"]).is_err());
     }
 }

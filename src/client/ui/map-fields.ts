@@ -1,5 +1,5 @@
 import { generateFieldCell } from '../simulation/region-generation';
-import { generateSector } from '../simulation/sector-generation';
+import { sectorGeometryFromDisplayName } from '../simulation/sector-generation';
 import { regionGeneration } from '../../specs/region-generation';
 import { type MapMarker } from '../protocol/network';
 import * as Vec from '../utilities/vector';
@@ -14,9 +14,9 @@ export const createMapFields = ({
   worldSeed: number;
   sectorName: string;
 }) => {
-  const sector = generateSector({ worldSeed, name: sectorName });
+  const sector = sectorGeometryFromDisplayName({ worldSeed, name: sectorName });
   const size = regionGeneration.features[0].size;
-  const cache = new Map<string, MapMarker[]>();
+  const cache = new Map<string, MapMarker | null>();
   let previousBounds = '';
   let visible: MapMarker[] = [];
 
@@ -41,34 +41,32 @@ export const createMapFields = ({
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
         const key = `${x},${y}`;
-        let fields = cache.get(key);
+        let marker = cache.get(key);
 
-        if (!fields) {
+        if (marker === undefined) {
           const field = generateFieldCell({
             worldSeed,
             sector,
             cell: Vec.create(x, y),
           });
 
-          fields = field
-            ? [
-                {
-                  kind: 'field',
-                  id: field.id,
-                  position: field.position,
-                  radius: field.radius,
-                  name: '',
-                  definitionId: '',
-                  color: '',
-                },
-              ]
-            : [];
+          marker = field
+            ? {
+                kind: 'field',
+                id: field.id,
+                position: field.position,
+                radius: field.radius,
+                name: '',
+                definitionId: '',
+                color: '',
+              }
+            : null;
 
           if (cache.size >= 2048) cache.delete(cache.keys().next().value!);
-          cache.set(key, fields);
+          cache.set(key, marker);
         }
 
-        visible.push(...fields);
+        if (marker) visible.push(marker);
       }
     }
 

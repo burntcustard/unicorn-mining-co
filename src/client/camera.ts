@@ -115,12 +115,13 @@ import { type GameState } from './game';
  */
 export const holeZoom = (transitTime: number) => {
   const duration = portalSpec.transitScaleDuration / 1000;
-  const progress =
-    transitTime < 0
-      ? 1 + transitTime / duration
-      : transitTime > 0
-        ? (transitTime - portalSpec.arrivalHoldDuration / 1000) / duration
-        : 0;
+  let progress = 0;
+
+  if (transitTime < 0) {
+    progress = 1 + transitTime / duration;
+  } else if (transitTime > 0) {
+    progress = (transitTime - portalSpec.arrivalHoldDuration / 1000) / duration;
+  }
 
   return (
     1 + (holeZoomScale - 1) * easeProgress(Math.max(0, Math.min(1, progress)))

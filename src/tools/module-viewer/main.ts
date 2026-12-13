@@ -8,43 +8,14 @@ import {
   moduleMaximumHealth,
 } from '../../client/objects/modules/module';
 import { moduleCategories } from '../../specs/modules/categories';
-import {
-  modulePowerMarkup,
-  moduleThrusterMarkup,
-  moduleWeaponDps,
-  moduleWeaponMarkup,
-} from '../../client/ui/dom/module-details';
+import { PowerStats } from '../../client/ui/components/dock/power-stats';
+import { ThrusterStats } from '../../client/ui/components/dock/thruster-stats';
+import { WeaponStats } from '../../client/ui/components/dock/weapon-stats';
+import { moduleWeaponDps } from '../../client/ui/module-stats';
 import { catalog } from './catalog';
 import { createModulePreview } from './model-preview';
 import { renderThrusterComparison } from './thruster-comparison';
 import { renderPowerPlantComparison } from './power-plant-comparison';
-
-const tabs = [
-  {
-    tab: document.querySelector<HTMLButtonElement>('#modules-tab')!,
-    panel: document.querySelector<HTMLElement>('#modules-panel')!,
-  },
-  {
-    tab: document.querySelector<HTMLButtonElement>('#comparison-tab')!,
-    panel: document.querySelector<HTMLElement>('#comparison-panel')!,
-    render: () =>
-      renderThrusterComparison(
-        document.querySelector<HTMLElement>('#thruster-comparison')!,
-      ),
-  },
-  {
-    tab: document.querySelector<HTMLButtonElement>(
-      '#power-plant-comparison-tab',
-    )!,
-    panel: document.querySelector<HTMLElement>(
-      '#power-plant-comparison-panel',
-    )!,
-    render: () =>
-      renderPowerPlantComparison(
-        document.querySelector<HTMLElement>('#power-plant-comparison')!,
-      ),
-  },
-];
 
 const moduleControls = document.querySelector<HTMLElement>('#module-controls')!;
 const category = document.querySelector<HTMLSelectElement>('#category')!;
@@ -53,43 +24,32 @@ const models = document.querySelector<HTMLInputElement>('#models')!;
 const grid = document.querySelector<HTMLDivElement>('#modules')!;
 let cleanups: (() => void)[] = [];
 
-const selectTab = (index: number) => {
-  tabs.forEach((entry, tabIndex) => {
-    const { tab, panel } = entry;
-    const selected = index === tabIndex;
+const comparisons = [
+  undefined,
+  () =>
+    renderThrusterComparison(
+      document.querySelector<HTMLElement>('#thruster-comparison')!,
+    ),
+  () =>
+    renderPowerPlantComparison(
+      document.querySelector<HTMLElement>('#power-plant-comparison')!,
+    ),
+];
 
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    panel.hidden = !selected;
+const tabs = document.querySelectorAll<HTMLButtonElement>('[command="--tab"]');
 
-    if (selected && entry.render) {
-      entry.render();
-      entry.render = undefined;
-    }
-  });
+tabs.forEach((tab, index) => {
+  const panel = tab.commandForElement as HTMLElement;
 
-  moduleControls.hidden = index !== 0;
-};
+  panel.oncommand = () => {
+    tabs.forEach((button) => {
+      button.ariaPressed = String(button === tab);
+      (button.commandForElement as HTMLElement).hidden = button !== tab;
+    });
 
-tabs.forEach(({ tab }, index) => {
-  tab.onclick = () => selectTab(index);
-
-  tab.onkeydown = (event) => {
-    const next =
-      event.key === 'ArrowDown' || event.key === 'ArrowRight'
-        ? (index + 1) % tabs.length
-        : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
-          ? (index + tabs.length - 1) % tabs.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? tabs.length - 1
-              : undefined;
-
-    if (next === undefined) return;
-    event.preventDefault();
-    selectTab(next);
-    tabs[next].tab.focus();
+    moduleControls.hidden = index !== 0;
+    comparisons[index]?.();
+    comparisons[index] = undefined;
   };
 });
 
@@ -150,8 +110,8 @@ const rebuild = () => {
         <p class="mt-4" data-description></p>
         <div class="mt-6" data-weapon-stats></div>
         <div data-thruster-stats></div>
-        <div class="flex items-center justify-between gap-3 text-muted text-sm mt-6" data-weapon-dps title="Maximum direct-hit damage per second while firing continuously">
-          <span class="uppercase">DPS</span><span data-dps></span>
+        <div class="flex items-center justify-between gap-3 text-muted text-sm mt-6" data-weapon-dps>
+          <abbr title="Damage per second">DPS</abbr><span data-dps></span>
         </div>
         <div data-module-power></div>
         <div class="flex items-center justify-between gap-3 text-muted text-sm mt-6" data-mass-panel>
@@ -174,14 +134,14 @@ const rebuild = () => {
         '[data-weapon-stats]',
       )!;
 
-      weaponStats.innerHTML = moduleWeaponMarkup(Type);
+      weaponStats.innerHTML = WeaponStats({ module: Type });
       weaponStats.hidden = !weaponStats.innerHTML;
       const power = panel.querySelector<HTMLElement>('[data-module-power]')!;
 
-      power.innerHTML = modulePowerMarkup(Type);
+      power.innerHTML = PowerStats({ module: Type });
       power.hidden = Boolean(Type.forwardThrust);
       panel.querySelector<HTMLElement>('[data-thruster-stats]')!.innerHTML =
-        moduleThrusterMarkup(Type);
+        ThrusterStats({ module: Type });
       const dps = Type.behavior === 'beam' ? '' : moduleWeaponDps(Type);
 
       panel.querySelector<HTMLElement>('[data-weapon-dps]')!.hidden = !dps;
@@ -201,8 +161,6 @@ const rebuild = () => {
         const canvas = document.createElement('canvas');
 
         canvas.className = 'module-viewer-model';
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', `${Type.name} model`);
         card.append(canvas);
         previews.push({ canvas, module: new Type() });
       }

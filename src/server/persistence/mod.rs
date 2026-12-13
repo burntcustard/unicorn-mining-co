@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -29,7 +29,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 const QUEUE_CAPACITY: usize = 64;
 const BACKUP_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 pub const DEFAULT_PAINTS: u16 = (1 << 9) - 1;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -98,6 +98,7 @@ pub struct WorldState {
 pub fn generation_digest(catalog: &Catalog) -> Result<String> {
     let contents = serde_json::to_vec(&(
         &catalog.sector_generation,
+        catalog.sector_name_shuffle_count,
         &catalog.sector_names,
         &catalog.region_generation,
         catalog.simulation.region_size,
@@ -118,6 +119,7 @@ pub struct SavedPlayer<Ship> {
     pub credits: f64,
     pub unlocked_paints: u16,
     pub visited: Vec<i64>,
+    pub traversed_wormholes: BTreeSet<String>,
     pub ship: Ship,
     pub sector_id: String,
 }
@@ -160,7 +162,7 @@ pub(crate) struct AccountReader {
     connection: Connection,
 }
 
-const PLAYER_COLUMNS: &str = "id,display_name,role,banned,first_joined_at,last_seen_at,played_for,credits,unlocked_paints,visited,ship,sector";
+const PLAYER_COLUMNS: &str = "id,display_name,role,banned,first_joined_at,last_seen_at,played_for,credits,unlocked_paints,visited,ship,sector,traversed_wormholes";
 const OWNER_LOOKUP: &str = "SELECT EXISTS(SELECT 1 FROM players WHERE role='owner')";
 const PROFILE_LOOKUP: &str = "SELECT id,role FROM players
     WHERE display_name <> '' AND display_name = ? COLLATE player_name";
@@ -179,6 +181,7 @@ fn read_player<Ship: DeserializeOwned>(row: &Row<'_>) -> Result<SavedPlayer<Ship
         visited: serde_json::from_str(row.get_ref(9)?.as_str()?)?,
         ship: serde_json::from_str(row.get_ref(10)?.as_str()?)?,
         sector_id: row.get(11)?,
+        traversed_wormholes: serde_json::from_str(row.get_ref(12)?.as_str()?)?,
     })
 }
 
@@ -262,46 +265,15 @@ CREATE TABLE players (
     played_for INTEGER NOT NULL CHECK(typeof(played_for)='integer' AND played_for>=0),
     credits INTEGER NOT NULL CHECK(typeof(credits)='integer' AND credits>=0),
     unlocked_paints INTEGER NOT NULL CHECK(unlocked_paints BETWEEN 0 AND 511),
-    visited TEXT NOT NULL, ship TEXT NOT NULL, sector TEXT NOT NULL
+    visited TEXT NOT NULL, ship TEXT NOT NULL, sector TEXT NOT NULL,
+    traversed_wormholes TEXT NOT NULL
 ) WITHOUT ROWID;
+CREATE UNIQUE INDEX players_display_name ON players(display_name COLLATE player_name)
+    WHERE display_name <> '';
+CREATE INDEX players_owner ON players(role) WHERE role='owner';
 CREATE TABLE entities (
     id INTEGER PRIMARY KEY, sector TEXT NOT NULL, generated INTEGER NOT NULL, state BLOB
 );";
-
-fn index_player_names(tx: &Transaction<'_>) -> Result<()> {
-    let create_index = tx.execute_batch(
-        "CREATE UNIQUE INDEX players_display_name ON players(display_name COLLATE player_name)
-         WHERE display_name <> '';",
-    );
-    if matches!(
-        create_index,
-        Err(rusqlite::Error::SqliteFailure(error, _))
-            if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-    ) {
-        return Err("saved world has duplicate player display names; resolve the duplicates or use a fresh world database".into());
-    }
-    create_index?;
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS players_owner ON players(role) WHERE role='owner';",
-    )?;
-    Ok(())
-}
-
-fn remove_legacy_name_key(tx: &Transaction<'_>) -> Result<()> {
-    let has_key: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('players') WHERE name='display_name_key')",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_key {
-        tx.execute_batch(
-            "DROP TRIGGER IF EXISTS players_invalidate_name_key;
-             DROP INDEX IF EXISTS players_display_name_key;
-             ALTER TABLE players DROP COLUMN display_name_key;",
-        )?;
-    }
-    Ok(())
-}
 
 pub(super) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
@@ -350,23 +322,17 @@ impl Store {
         connection.busy_timeout(Duration::from_secs(1))?;
         connection.execute_batch("PRAGMA synchronous=FULL;")?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if !(0..=SCHEMA_VERSION).contains(&version) {
+        if fresh {
+            let tx = connection.transaction()?;
+            tx.execute_batch(CREATE_SCHEMA)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.commit()?;
+        } else if version != SCHEMA_VERSION {
             return Err(format!(
-                "unsupported Rust world database schema {version}, expected up to {SCHEMA_VERSION}"
+                "unsupported Rust world database schema {version}, expected {SCHEMA_VERSION}"
             )
             .into());
         }
-        let tx = connection.transaction()?;
-        if fresh {
-            tx.execute_batch(CREATE_SCHEMA)?;
-        } else if version == 0 {
-            remove_legacy_name_key(&tx)?;
-        }
-        if version < SCHEMA_VERSION {
-            index_player_names(&tx)?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
-        tx.commit()?;
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=1000;")?;
         Ok(Self {
             path: path.to_owned(),
@@ -485,6 +451,7 @@ impl Store {
             player_values.push((
                 serde_json::to_string(&player.visited)?,
                 serde_json::to_string(&player.ship)?,
+                serde_json::to_string(&player.traversed_wormholes)?,
             ));
         }
         // Encode into one buffer outside the transaction. A state may contain
@@ -513,12 +480,14 @@ impl Store {
         )?;
         if !batch.players.is_empty() {
             let mut upsert = tx.prepare_cached(
-                "INSERT INTO players(id,display_name,role,banned,first_joined_at,last_seen_at,played_for,credits,unlocked_paints,visited,ship,sector)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,role=excluded.role,banned=excluded.banned,
+                "INSERT INTO players(id,display_name,role,banned,first_joined_at,last_seen_at,played_for,credits,unlocked_paints,visited,ship,sector,traversed_wormholes)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,role=excluded.role,banned=excluded.banned,
                  last_seen_at=excluded.last_seen_at,played_for=excluded.played_for,credits=excluded.credits,unlocked_paints=excluded.unlocked_paints,
-                 visited=excluded.visited,ship=excluded.ship,sector=excluded.sector",
+                 visited=excluded.visited,ship=excluded.ship,sector=excluded.sector,traversed_wormholes=excluded.traversed_wormholes",
             )?;
-            for (player, (visits, ship)) in batch.players.iter().zip(player_values) {
+            for (player, (visits, ship, traversed_wormholes)) in
+                batch.players.iter().zip(player_values)
+            {
                 upsert.execute(params![
                     player.player_id,
                     player.display_name,
@@ -532,6 +501,7 @@ impl Store {
                     visits,
                     ship,
                     player.sector_id,
+                    traversed_wormholes,
                 ])?;
             }
         }

@@ -11,7 +11,10 @@ import {
   sameInput,
   unpackPlayerInput,
 } from '../../src/client/protocol/input';
-import type { ClientMessage } from '../../src/client/protocol/network';
+import type {
+  ClientMessage,
+  GalacticMap,
+} from '../../src/client/protocol/network';
 
 const playerId = '12345678-9abc-4def-8012-3456789abcde';
 
@@ -31,6 +34,7 @@ for (const bytes of [
 }
 
 const controls: ClientMessage[] = [
+  { type: 'galacticMap' },
   { type: 'sectorMap', position: { x: -12500.25, y: 62000.5 } },
   { type: 'gateAccess', gateId: 2 ** 45 },
   { type: 'chat', channel: 0, text: '\ufeffHello 🦄 <script> sector' },
@@ -308,6 +312,7 @@ for (const message of [
     credits: 500,
     displayName: '🦄'.repeat(16),
     sectorName: 'Hippokoon',
+    traversedWormholeIds: [2 ** 32 + 3, 2 ** 45 + 1],
   },
   {
     type: 'welcome' as const,
@@ -385,6 +390,36 @@ function changedMapKind() {
 
   packet[5] = 255;
   return packet;
+}
+
+const galacticMap = {
+  type: 'galacticMap',
+  sectors: [
+    { id: 'patroclus', name: 'Axius', cell: [0, 0] },
+    { id: 'acamas', name: 'Méntor', cell: [-1, 1] },
+    { id: 'amphios', name: 'Dares', cell: [1, -1] },
+  ],
+  links: [[0, 2]],
+  wormholeLinks: [[0, 1]],
+  currentSector: 1,
+  enabledCount: 2,
+} satisfies { type: 'galacticMap' } & GalacticMap;
+
+const galacticMapRequest = encodeClientMessage({ type: 'galacticMap' });
+const galacticMapPacket = encodeServerControl(galacticMap);
+
+assert.deepEqual([...galacticMapRequest], [0x55, 0x43, 1, 17]);
+assert.deepEqual(decodeServerControl(galacticMapPacket), galacticMap);
+
+for (const packet of [
+  galacticMapRequest,
+  galacticMapPacket.slice(0, -1),
+  Uint8Array.from([...galacticMapPacket, 0]),
+  encodeServerControl({ ...galacticMap, links: [[0, 3]] }),
+  encodeServerControl({ ...galacticMap, wormholeLinks: [[0, 2]] }),
+  encodeServerControl({ ...galacticMap, currentSector: 3 }),
+]) {
+  assert.throws(() => decodeServerControl(packet));
 }
 
 const hello = encodeClientMessage({ type: 'hello', playerId: null });

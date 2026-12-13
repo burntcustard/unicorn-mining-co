@@ -116,6 +116,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 
 **memory budget** - The machine or cgroup memory available during a server benchmark. Account for the executable, OS, and file mappings.
 
+**mini map** - The local navigation view of objects and landmarks within the current sector. It appears in the HUD and can expand for panning and zooming. Use **Mini Map** in interface labels. Tab toggles the expanded view by default.
+
 **model** - The plan for a module's shape, made from one or more segments. A segment in the model may use points to describe its shape.
 
 **module** - A functional or decorative part of a craft. It can be fitted to a mount or carried in cargo.
@@ -173,6 +175,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 **region** - A square part of the world used to generate and load nearby asteroids, stations, and wrecks.
 
 **sector** - A named area with its own procedural seed and unbounded gameplay coordinates, centered on the remains of a Trojan asteroid. Its world-map position is separate from its gameplay coordinates. A sector simulation uses the existing world and region machinery.
+
+**sector map** - The overview of all sectors and the connections between them. It uses solid lines for jump gates and dashed lines for wormholes the player has traversed. Use **Sector Map** in interface labels. M opens it by default.
 
 **jump gate** - A permanent human-made structure connecting two sectors through a portal. Each endpoint has a reserved arrival position.
 

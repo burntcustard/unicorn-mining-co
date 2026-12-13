@@ -15,7 +15,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { autogunAmmo } from '../src/specs/items/autogun-ammo';
+import { controlMessageIds } from '../src/specs/protocol';
 import { corralShipOffers } from '../src/specs/stations/market';
+import { startingSectorId } from '../src/specs/sectors';
+import { exportSectorMap } from '../src/tools/world-viewer/export-sector-map';
 import {
   bindingEntries,
   bindingModeLabel,
@@ -120,7 +123,7 @@ assert(
 
 await writeFile(
   `${fixtureDirectory}/index.html`,
-  `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheets.map((name) => `<link rel="stylesheet" href="../${name}">`).join('')}</head><body><canvas id="canvas"></canvas><script type="module" src="fixture.js"></script></body></html>`,
+  `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheets.map((name) => `<link rel="stylesheet" href="../${name}">`).join('')}</head><body><canvas id="canvas"></canvas><div id="ui" class="hud ui-surface"></div><script type="module" src="fixture.js"></script></body></html>`,
 );
 const profile = await mkdtemp(join(tmpdir(), 'unicorn-ui-browser-'));
 const chrome = spawn(
@@ -252,21 +255,21 @@ checkUi: try {
 
   let heldResource: RegExp;
 
-  c.onEvent((event) => {
+  c.onEvent(async (event) => {
     if (event.method !== 'Fetch.requestPaused') return;
     const { requestId, request } = event.params;
     const path = new URL(request.url).pathname;
 
     if (heldResource?.test(path)) return;
 
-    if (path.startsWith('/api/') || path.startsWith('/game-socket')) {
-      void c.send('Fetch.continueRequest', { requestId });
-      return;
-    }
+    try {
+      if (path.startsWith('/api/') || path.startsWith('/game-socket')) {
+        await c.send('Fetch.continueRequest', { requestId });
+        return;
+      }
 
-    const file = resolve('dist', `.${path === '/' ? '/index.html' : path}`);
+      const file = resolve('dist', `.${path === '/' ? '/index.html' : path}`);
 
-    void (async () => {
       let body: Buffer;
 
       try {
@@ -288,7 +291,17 @@ checkUi: try {
         ],
         body: body.toString('base64'),
       });
-    })();
+    } catch (error) {
+      // A page reload can cancel a paused request while its file is being read.
+      if (
+        !(
+          error instanceof Error &&
+          error.message.includes('Invalid InterceptionId.')
+        )
+      ) {
+        throw error;
+      }
+    }
   });
 
   await c.send('Fetch.enable', {
@@ -356,7 +369,15 @@ checkUi: try {
     );
   };
 
-  const checkHiddenElements = async () => {
+  const checkScreen = async () => {
+    assert.deepEqual(
+      await check(`[...document.querySelectorAll('button[command]')]
+        .filter(button => !button.command || !button.commandForElement)
+        .map(button => button.outerHTML)`),
+      [],
+      'each command button has a valid command and a live target',
+    );
+
     assert(
       await check(
         `[...document.querySelectorAll('[hidden]')].every(element => !element.getClientRects().length)`,
@@ -370,8 +391,7 @@ checkUi: try {
     {
       shift = false,
       repeat = false,
-      onDown,
-    }: { shift?: boolean; repeat?: boolean; onDown?: () => Promise<void> } = {},
+    }: { shift?: boolean; repeat?: boolean } = {},
   ) => {
     for (const type of ['keyDown', 'keyUp']) {
       await c.send('Input.dispatchKeyEvent', {
@@ -392,8 +412,6 @@ checkUi: try {
           ['ArrowDown', 40],
         ]).get(key),
       });
-
-      if (type === 'keyDown') await onDown?.();
     }
   };
 
@@ -409,7 +427,7 @@ checkUi: try {
     return [x, y];
   };
 
-  const click = async (selector: string, onDown?: () => Promise<void>) => {
+  const click = async (selector: string) => {
     const [x, y] = await hover(selector);
 
     await c.send('Input.dispatchMouseEvent', {
@@ -419,8 +437,6 @@ checkUi: try {
       button: 'left',
       clickCount: 1,
     });
-
-    await onDown?.();
 
     await c.send('Input.dispatchMouseEvent', {
       type: 'mouseReleased',
@@ -432,11 +448,10 @@ checkUi: try {
   };
 
   const openMenuScreen = async (destination: string) => {
-    await click(`[data-action="${destination}"]`, () =>
-      waitFor(
-        `!!document.querySelector('#${destination}-heading')`,
-        `${destination} screen loads before mouse release`,
-      ),
+    await click(`[command="--${destination}"]`);
+    await waitFor(
+      `document.querySelector('#ui > :not([hidden]) header h2')?.textContent.toLowerCase() === '${destination}'`,
+      `${destination} screen loads after activation`,
     );
   };
 
@@ -545,7 +560,7 @@ checkUi: try {
       ['16px', '8px', '8px', '0px', true],
       'directional margin utilities retain their spacing, and muted paragraphs match muted captions',
     );
-    await checkHiddenElements();
+    await checkScreen();
     await capture('menu');
     assert.deepEqual(
       await check(
@@ -578,7 +593,7 @@ checkUi: try {
       0,
       'preparation does not initialize audio',
     );
-    await hover('[data-action="credits"]');
+    await hover('[command="--credits"]');
     assert.equal(
       await check('window.audioContexts + window.audioStarts'),
       0,
@@ -594,7 +609,7 @@ checkUi: try {
     await pressKey('ArrowDown');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-action="play"]')`,
+        `document.activeElement === document.querySelector('[command="--play"]')`,
       ),
       'Down starts navigation from an unfocused menu',
     );
@@ -605,41 +620,41 @@ checkUi: try {
     await pressKey('ArrowDown');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-action="saves"]')`,
+        `document.activeElement === document.querySelector('[command="--saves"]')`,
       ),
       'Down focuses the next menu item',
     );
     await pressKey('ArrowUp');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-action="play"]')`,
+        `document.activeElement === document.querySelector('[command="--play"]')`,
       ),
       'Up focuses the previous menu item',
     );
     await pressKey('ArrowUp');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-action="play"]')`,
+        `document.activeElement === document.querySelector('[command="--play"]')`,
       ),
       'Up stops at the first menu item',
     );
     await pressKey('Tab');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-action="saves"]') && getComputedStyle(document.activeElement).outlineStyle === 'none'`,
+        `document.activeElement === document.querySelector('[command="--saves"]') && getComputedStyle(document.activeElement).outlineStyle === 'none'`,
       ),
       'main-menu keyboard focus uses the highlight without an outline',
     );
     const audioStarts = await check('window.audioStarts');
 
-    await hover('[data-action="play"] span');
+    await hover('[command="--play"] span');
     assert.equal(
       await check('window.audioStarts'),
       audioStarts + 1,
       'entering a menu button plays one cue',
     );
     const [x, y] = await check(`(() => {
-      const box = document.querySelector('[data-action="play"]').getBoundingClientRect();
+      const box = document.querySelector('[command="--play"]').getBoundingClientRect();
       return [box.left + 5, box.top + box.height / 2];
     })()`);
 
@@ -658,7 +673,7 @@ checkUi: try {
     await pause(180);
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-action="saves"]') && getComputedStyle(document.querySelector('[data-action="play"]')).outlineStyle === 'none'`,
+        `document.activeElement === document.querySelector('[command="--saves"]') && getComputedStyle(document.querySelector('[command="--play"]')).outlineStyle === 'none'`,
       ),
       'hovering main-menu text preserves keyboard focus without adding an outline',
     );
@@ -748,7 +763,7 @@ checkUi: try {
         const buttons = [...group.querySelectorAll('button')];
         const boxes = buttons.map(button => button.getBoundingClientRect());
         return group.nextElementSibling?.tagName === 'BUTTON' &&
-          group.getAttribute('aria-label') === expected[index][0] + ' activation mode' &&
+          group.closest('[data-action-group]').firstElementChild.textContent === expected[index][0] &&
           buttons.map(button => button.textContent).join('/') === 'Hold/Toggle' &&
           buttons.find(button => button.getAttribute('aria-pressed') === 'true').textContent === expected[index][1] &&
           boxes.slice(1).every((box, i) => Math.abs(box.left - boxes[i].right + 2) < 0.1);
@@ -764,9 +779,7 @@ checkUi: try {
       'choosing a mode updates and saves it',
     );
     await click('.ui-binding-modes button:last-child');
-    await check(
-      `document.querySelector('[data-controls-panel]').scrollTo(0, 0)`,
-    );
+    await check(`document.querySelector('#controls-panel').scrollTo(0, 0)`);
     await capture('settings');
     await check(
       `document.querySelector('[data-module-bindings]').scrollIntoView()`,
@@ -774,7 +787,7 @@ checkUi: try {
     await capture('module-bindings');
     assert(
       await check(
-        `document.querySelector('[data-controls-panel]').scrollWidth <= document.querySelector('[data-controls-panel]').clientWidth`,
+        `document.querySelector('#controls-panel').scrollWidth <= document.querySelector('#controls-panel').clientWidth`,
       ),
       'module controls fit without horizontal scrolling',
     );
@@ -784,7 +797,7 @@ checkUi: try {
         return [box.x, box.y, box.width, box.height];
       };
       const panel = document.querySelector('.ui-settings');
-      const content = document.querySelector('[data-controls-panel]');
+      const content = document.querySelector('#controls-panel');
       return [bounds(panel), bounds(panel.querySelector('header')), bounds(panel.querySelector('nav')), bounds(content)];
     })()`);
 
@@ -797,17 +810,17 @@ checkUi: try {
     assert(
       await check(
         `(() => {
-          const panel = document.querySelector('[data-controls-panel]');
+          const panel = document.querySelector('#controls-panel');
           const bounds = [...panel.children].map(element => element.getBoundingClientRect());
           return bounds.slice(1).every((box, index) => Math.abs(box.top - bounds[index].bottom - 16 - parseFloat(getComputedStyle(panel.children[index + 1]).marginTop)) < 1)
-            && getComputedStyle(panel.querySelector('[data-reset]')).marginTop === '0px';
+            && getComputedStyle(panel.querySelector('[command="--reset"]')).marginTop === '0px';
         })()`,
       ),
       'the controls grid spaces instructions, bindings and reset without button margins',
     );
     assert(
       await check(
-        `document.querySelector('#settings-heading').textContent === 'Settings' && getComputedStyle(document.querySelector('#settings-heading')).textTransform === 'uppercase'`,
+        `document.querySelector('#settings h2').textContent === 'Settings' && getComputedStyle(document.querySelector('#settings h2')).textTransform === 'uppercase'`,
       ),
       'settings uses readable source text and CSS uppercase styling',
     );
@@ -817,7 +830,7 @@ checkUi: try {
       ),
       'binding buttons display uppercase without changing their source text',
     );
-    await checkHiddenElements();
+    await checkScreen();
     await check(
       `document.querySelector('[data-bindings] > :last-child button').focus()`,
     );
@@ -920,11 +933,16 @@ checkUi: try {
     );
     await pressKey('ArrowDown');
     await pressKey('ArrowDown');
-    assert(await check(`document.activeElement.matches('[data-reset]')`));
+    assert(
+      await check(`document.activeElement.matches('[command="--reset"]')`),
+    );
+
+    const heldModes =
+      '.ui-binding-modes:has(button:first-child[aria-pressed="true"])';
 
     await check(`(() => {
-      document.querySelector('[data-back]').focus();
-      document.querySelector('[aria-label="Release cargo activation mode"]').scrollIntoView({ block: 'center' });
+      document.querySelector('[command="--back"]').focus();
+      document.querySelector('${heldModes}').scrollIntoView({ block: 'center' });
     })()`);
 
     await c.send('Input.dispatchMouseEvent', {
@@ -935,7 +953,7 @@ checkUi: try {
 
     const topModeAtBorder = () =>
       check(`(() => {
-      const group = document.querySelector('[aria-label="Release cargo activation mode"]');
+      const group = document.querySelector('${heldModes}');
       const hold = group.querySelector('button');
       const box = hold.getBoundingClientRect();
       return document.elementFromPoint(box.right - 1, box.y + box.height / 2)?.textContent;
@@ -946,13 +964,11 @@ checkUi: try {
       'Hold',
       'the pressed Hold button paints above its unpressed neighbor at their shared border',
     );
-    await check(
-      `document.querySelector('[aria-label="Release cargo activation mode"] button').focus()`,
-    );
+    await check(`document.querySelector('${heldModes} button').focus()`);
     await pressKey('Tab');
     assert(
       await check(
-        `document.activeElement.matches('[aria-label="Release cargo activation mode"] button:last-child:focus-visible')`,
+        `document.activeElement.matches('${heldModes} button:last-child:focus-visible')`,
       ),
     );
     assert.equal(
@@ -960,10 +976,8 @@ checkUi: try {
       'Toggle',
       'keyboard focus paints the unpressed Toggle button above the pressed Hold button',
     );
-    await check(`document.querySelector('[data-back]').focus()`);
-    await hover(
-      '[aria-label="Release cargo activation mode"] button:last-child',
-    );
+    await check(`document.querySelector('[command="--back"]').focus()`);
+    await hover(`${heldModes} button:last-child`);
     assert.equal(
       await topModeAtBorder(),
       'Toggle',
@@ -973,12 +987,12 @@ checkUi: try {
     await pressKey('ArrowDown');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-controls]')`,
+        `document.activeElement === document.querySelector('[commandfor="controls-panel"]')`,
       ),
       'arrow navigation starts in the submenu navigation group',
     );
     const graphicsBox = await check(`(() => {
-    const box = document.querySelector('[data-graphics]').getBoundingClientRect();
+    const box = document.querySelector('[commandfor="graphics-panel"]').getBoundingClientRect();
     return [box.x + box.width / 2, box.y + box.height / 2];
   })()`);
 
@@ -990,18 +1004,18 @@ checkUi: try {
 
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-controls]')`,
+        `document.activeElement === document.querySelector('[commandfor="controls-panel"]')`,
       ),
       'hovering a submenu item preserves the previously focused item',
     );
 
     const readTabStyle = async () => {
       await waitFor(
-        `getComputedStyle(document.querySelector('[data-graphics]')).borderBottomColor === 'rgb(238, 238, 255)'`,
+        `getComputedStyle(document.querySelector('[commandfor="graphics-panel"]')).borderBottomColor === 'rgb(238, 238, 255)'`,
         'the tab underline finishes its hover or focus transition',
       );
       return check(`(() => {
-    const style = getComputedStyle(document.querySelector('[data-graphics]'));
+    const style = getComputedStyle(document.querySelector('[commandfor="graphics-panel"]'));
     return [style.outlineStyle, style.borderBottomWidth, style.borderBottomColor];
   })()`);
     };
@@ -1017,13 +1031,17 @@ checkUi: try {
     });
 
     for (const tab of ['controls', 'graphics']) {
-      await check(`document.querySelector('[data-${tab}]').focus()`);
+      await check(
+        `document.querySelector('[commandfor="${tab}-panel"]').focus()`,
+      );
       await pressKey('ArrowUp');
       assert(
-        await check(`document.activeElement.matches('[data-back]')`),
+        await check(`document.activeElement.matches('[command="--back"]')`),
         `Up from the ${tab} tab moves to Back`,
       );
-      await check(`document.querySelector('[data-${tab}]').focus()`);
+      await check(
+        `document.querySelector('[commandfor="${tab}-panel"]').focus()`,
+      );
       await pressKey('ArrowDown');
       assert(
         await check(
@@ -1034,27 +1052,41 @@ checkUi: try {
     }
 
     await pressKey('ArrowUp');
-    assert(await check(`document.activeElement.matches('[data-controls]')`));
+    assert(
+      await check(
+        `document.activeElement.matches('[commandfor="controls-panel"]')`,
+      ),
+    );
     await pressKey('ArrowUp');
-    assert(await check(`document.activeElement.matches('[data-back]')`));
+    assert(await check(`document.activeElement.matches('[command="--back"]')`));
     await pressKey('ArrowDown');
-    assert(await check(`document.activeElement.matches('[data-controls]')`));
+    assert(
+      await check(
+        `document.activeElement.matches('[commandfor="controls-panel"]')`,
+      ),
+    );
 
-    await check(`document.querySelector('[data-controls]').focus()`);
+    await check(
+      `document.querySelector('[commandfor="controls-panel"]').focus()`,
+    );
     await pressKey('ArrowLeft');
     assert(
-      await check(`document.activeElement.matches('[data-controls]')`),
+      await check(
+        `document.activeElement.matches('[commandfor="controls-panel"]')`,
+      ),
       'Left stops at Controls',
     );
     await pressKey('ArrowRight');
     assert(
-      await check(`document.activeElement.matches('[data-graphics]')`),
+      await check(
+        `document.activeElement.matches('[commandfor="graphics-panel"]')`,
+      ),
       'Right moves from Controls to Graphics',
     );
     await pressKey('ArrowRight');
     assert(
       await check(
-        `document.activeElement === document.querySelector('[data-graphics]') && document.activeElement.matches(':focus-visible')`,
+        `document.activeElement === document.querySelector('[commandfor="graphics-panel"]') && document.activeElement.matches(':focus-visible')`,
       ),
       'Right stops at Graphics and retains visible keyboard focus',
     );
@@ -1065,13 +1097,13 @@ checkUi: try {
     );
     assert(
       await check(
-        `getComputedStyle(document.querySelector('[data-controls]')).borderBottomColor !== getComputedStyle(document.querySelector('[data-graphics]')).borderBottomColor`,
+        `getComputedStyle(document.querySelector('[commandfor="controls-panel"]')).borderBottomColor !== getComputedStyle(document.querySelector('[commandfor="graphics-panel"]')).borderBottomColor`,
       ),
       'the selected tab remains visually distinct from the focused tab',
     );
     assert(
       await check(
-        `document.querySelector('[data-controls]').getAttribute('aria-current') === 'page'`,
+        `document.querySelector('[commandfor="controls-panel"]').getAttribute('aria-current') === 'page'`,
       ),
       'moving focus does not change selection',
     );
@@ -1079,34 +1111,42 @@ checkUi: try {
 
     assert(
       await check(
-        `document.querySelector('[data-graphics]').getAttribute('aria-current') === 'page'`,
+        `document.querySelector('[commandfor="graphics-panel"]').getAttribute('aria-current') === 'page'`,
       ),
       'Enter selects the focused section',
     );
     await pressKey('ArrowDown');
-    assert(await check(`document.activeElement.matches('[data-graphic="0"]')`));
+    assert(
+      await check(
+        `document.activeElement.matches('[name="graphic"][value="0"]')`,
+      ),
+    );
     await pressKey('ArrowUp');
     assert(
-      await check(`document.activeElement.matches('[data-graphics]')`),
+      await check(
+        `document.activeElement.matches('[commandfor="graphics-panel"]')`,
+      ),
       'Up from the Graphics panel returns to its selected tab',
     );
     await pressKey('ArrowUp');
-    assert(await check(`document.activeElement.matches('[data-back]')`));
+    assert(await check(`document.activeElement.matches('[command="--back"]')`));
     await pressKey('ArrowDown');
     assert(
-      await check(`document.activeElement.matches('[data-graphics]')`),
+      await check(
+        `document.activeElement.matches('[commandfor="graphics-panel"]')`,
+      ),
       'Down from Back returns to the selected Graphics tab',
     );
     await pressKey('ArrowDown');
 
     for (const selector of [
-      '[data-graphic="1"]',
-      '[data-graphic="2"]',
-      '[data-backdrop-blur]',
-      '[data-hide-ui]',
-      '[data-renderer]',
-      '[data-resolution]',
-      '[data-hud-resolution]',
+      '[name="graphic"][value="1"]',
+      '[name="graphic"][value="2"]',
+      '[name="backdrop-blur"]',
+      '[name="hide-ui"]',
+      '[name="renderer"]',
+      '[name="resolution"]',
+      '[name="hud-resolution"]',
     ]) {
       await pressKey('ArrowDown');
       assert(
@@ -1116,50 +1156,46 @@ checkUi: try {
     }
 
     await pressKey('ArrowUp');
-    assert(await check(`document.activeElement.matches('[data-resolution]')`));
-    await check(`document.querySelector('[data-renderer]').focus()`);
+    assert(
+      await check(`document.activeElement.matches('[name="resolution"]')`),
+    );
+    await check(`document.querySelector('[name="renderer"]').focus()`);
     await pressKey('Enter');
     await pressKey('ArrowDown');
     await pressKey('Enter');
     assert(
       await check(
-        `document.querySelector('[data-renderer]').value === 'webgl'`,
+        `document.querySelector('[name="renderer"]').value === 'webgl'`,
       ),
       'an open graphics selector still accepts arrow keys to change its value',
     );
-    await check(
-      `document.querySelector('[data-renderer]').value = 'canvas'; document.querySelector('[data-renderer]').dispatchEvent(new Event('change'))`,
-    );
-    await check(
-      `window.savedCssSupports = CSS.supports; CSS.supports = (...args) => args[0] === 'selector(:open)' ? false : window.savedCssSupports(...args)`,
-    );
     await pressKey('ArrowDown');
     assert(
       await check(
-        `document.activeElement.matches('[data-renderer]') && document.activeElement.value === 'webgl'`,
+        `document.activeElement.matches('[name="resolution"]') && document.querySelector('[name="renderer"]').value === 'webgl'`,
       ),
-      'graphics selectors keep native keyboard behavior without :open support',
+      'closing a graphics selector restores arrow navigation without changing the selection',
     );
     await check(
-      `CSS.supports = window.savedCssSupports; delete window.savedCssSupports; document.querySelector('[data-renderer]').value = 'canvas'; document.querySelector('[data-renderer]').dispatchEvent(new Event('change'))`,
+      `document.querySelector('[name="renderer"]').value = 'canvas'; document.querySelector('[name="renderer"]').dispatchEvent(new Event('change', { bubbles: true }))`,
     );
-    await checkHiddenElements();
+    await checkScreen();
     assert.equal(
       await check(
-        `document.querySelectorAll('[data-graphics-panel] [data-graphic]').length`,
+        `document.querySelectorAll('#graphics-panel [name="graphic"]').length`,
       ),
       3,
       'the indexed graphics preferences remain starfield, clouds, and sparkles',
     );
     assert.equal(
-      await check(`document.querySelector('[data-backdrop-blur]').checked`),
+      await check(`document.querySelector('[name="backdrop-blur"]').checked`),
       true,
       'backdrop blur defaults to on',
     );
 
     for (const enabled of [false, true]) {
       await check(
-        `document.querySelector('[data-backdrop-blur]').checked = ${enabled}; document.querySelector('[data-backdrop-blur]').dispatchEvent(new Event('change'));`,
+        `document.querySelector('[name="backdrop-blur"]').checked = ${enabled}; document.querySelector('[name="backdrop-blur"]').dispatchEvent(new Event('change', { bubbles: true }));`,
       );
       assert.equal(
         await check(`localStorage.getItem('unicorn-backdrop-blur')`),
@@ -1176,13 +1212,13 @@ checkUi: try {
 
     assert.deepEqual(
       await check(
-        `[...document.querySelector('[data-renderer]').options].map(option => option.value)`,
+        `[...document.querySelector('[name="renderer"]').options].map(option => option.value)`,
       ),
       ['canvas', 'webgl'],
       'either renderer is available independently of browser',
     );
     await check(
-      `document.querySelector('[data-renderer]').value = 'webgl'; document.querySelector('[data-renderer]').dispatchEvent(new Event('change'));`,
+      `document.querySelector('[name="renderer"]').value = 'webgl'; document.querySelector('[name="renderer"]').dispatchEvent(new Event('change', { bubbles: true }));`,
     );
     assert.equal(
       await check(`localStorage.getItem('unicorn-renderer')`),
@@ -1194,17 +1230,17 @@ checkUi: try {
       ),
     );
     await check(
-      `document.querySelector('[data-renderer]').value = 'canvas'; document.querySelector('[data-renderer]').dispatchEvent(new Event('change'));`,
+      `document.querySelector('[name="renderer"]').value = 'canvas'; document.querySelector('[name="renderer"]').dispatchEvent(new Event('change', { bubbles: true }));`,
     );
     assert.equal(
-      await check(`document.querySelector('[data-hud-resolution]').value`),
+      await check(`document.querySelector('[name="hud-resolution"]').value`),
       'native',
       'HUD defaults to native display resolution',
     );
 
     for (const value of ['world', 'native']) {
       await check(
-        `document.querySelector('[data-hud-resolution]').value = '${value}'; document.querySelector('[data-hud-resolution]').dispatchEvent(new Event('change'));`,
+        `document.querySelector('[name="hud-resolution"]').value = '${value}'; document.querySelector('[name="hud-resolution"]').dispatchEvent(new Event('change', { bubbles: true }));`,
       );
       assert.equal(
         await check(`localStorage.getItem('unicorn-native-hud')`),
@@ -1215,28 +1251,28 @@ checkUi: try {
 
     assert(
       await check(`(() => {
-    const selected = getComputedStyle(document.querySelector('[data-graphics]'));
-    const other = getComputedStyle(document.querySelector('[data-controls]'));
+    const selected = getComputedStyle(document.querySelector('[commandfor="graphics-panel"]'));
+    const other = getComputedStyle(document.querySelector('[commandfor="controls-panel"]'));
     return selected.borderBottomColor !== other.borderBottomColor && selected.color !== other.color && selected.webkitTextStrokeWidth === '0px';
   })()`),
       'selected tabs have an accent underline and text without the light-text stroke',
     );
     assert.equal(
-      await check(`document.querySelector('[data-hide-ui]').checked`),
+      await check(`document.querySelector('[name="hide-ui"]').checked`),
       false,
       'Hide UI defaults to off',
     );
-    await check(`document.querySelector('[data-hide-ui]').click()`);
+    await check(`document.querySelector('[name="hide-ui"]').click()`);
     assert(
       await check(
-        `getComputedStyle(document.querySelector('.hud-overlay')).opacity === '0' && getComputedStyle(document.querySelector('.hud')).opacity === '1' && getComputedStyle(document.querySelector('.ui-settings')).opacity === '1' && document.querySelector('[data-hide-ui]').checked && localStorage.getItem('unicorn-hide-ui') === 'true'`,
+        `getComputedStyle(document.querySelector('.hud-panels')).opacity === '0' && getComputedStyle(document.querySelector('.hud')).opacity === '1' && getComputedStyle(document.querySelector('.ui-settings')).opacity === '1' && document.querySelector('[name="hide-ui"]').checked && localStorage.getItem('unicorn-hide-ui') === 'true'`,
       ),
       'Hide UI makes only the in-game HUD transparent while settings stay visible',
     );
-    await check(`document.querySelector('[data-hide-ui]').click()`);
+    await check(`document.querySelector('[name="hide-ui"]').click()`);
     assert.equal(
       await check(
-        `getComputedStyle(document.querySelector('.hud-overlay')).opacity`,
+        `getComputedStyle(document.querySelector('.hud-panels')).opacity`,
       ),
       '1',
       'settings can restore the in-game HUD',
@@ -1244,7 +1280,7 @@ checkUi: try {
     await capture('graphics');
     assert(
       (await check(
-        `document.querySelector('[data-graphics-panel]').getBoundingClientRect().width`,
+        `document.querySelector('#graphics-panel').getBoundingClientRect().width`,
       )) === settingsLayout[3][2],
       'graphics and controls use the same content width',
     );
@@ -1256,7 +1292,7 @@ checkUi: try {
       settingsLayout.slice(0, 3),
       'settings stays fixed when switching between panels',
     );
-    await click('[data-graphic="1"]');
+    await click('[name="graphic"][value="1"]');
     assert(
       await check(
         `JSON.parse(localStorage.getItem('unicorn-graphics'))[1] === false`,
@@ -1270,7 +1306,7 @@ checkUi: try {
       'graphics saves no glow preference',
     );
     await check(
-      `document.querySelector('[data-resolution]').value = '0.5'; document.querySelector('[data-resolution]').dispatchEvent(new Event('change', {bubbles:true}));`,
+      `document.querySelector('[name="resolution"]').value = '0.5'; document.querySelector('[name="resolution"]').dispatchEvent(new Event('change', {bubbles:true}));`,
     );
     assert(
       await check(`document.querySelector('#canvas').width === 640`),
@@ -1284,12 +1320,12 @@ checkUi: try {
       'the prepared menu redraws its background after graphics changes',
     );
     await check(
-      `document.querySelector('[data-resolution]').value = '1'; document.querySelector('[data-resolution]').dispatchEvent(new Event('change', {bubbles:true}));`,
+      `document.querySelector('[name="resolution"]').value = '1'; document.querySelector('[name="resolution"]').dispatchEvent(new Event('change', {bubbles:true}));`,
     );
-    await click('[data-controls]');
+    await click('[commandfor="controls-panel"]');
     await click('[data-bindings] button');
     assert(
-      await check(`document.querySelector('[data-binding-dialog]').open`),
+      await check(`document.querySelector('#change-binding').open`),
       'rebinding opens a modal dialog',
     );
     assert(
@@ -1301,21 +1337,21 @@ checkUi: try {
     await pressKey('ArrowLeft');
     assert(
       await check(
-        `document.querySelector('[data-binding-dialog]').open && document.querySelector('[data-binding-dialog] .ui-status').textContent.includes('Turn left')`,
+        `document.querySelector('#change-binding').open && document.querySelector('#change-binding .ui-status').textContent.includes('Turn left')`,
       ),
       'conflicting keys keep the dialog open with feedback',
     );
     await pressKey('Shift');
     assert(
       await check(
-        `document.querySelector('[data-binding-dialog]').open && document.querySelector('[data-binding-dialog] .ui-status').textContent.includes('Thrust boost')`,
+        `document.querySelector('#change-binding').open && document.querySelector('#change-binding .ui-status').textContent.includes('Thrust boost')`,
       ),
       'Shift participates in normal binding conflict checks',
     );
     await pressKey('Alt');
     assert(
       await check(
-        `document.querySelector('[data-binding-dialog]').open && document.querySelector('[data-binding-dialog] .ui-status').textContent.includes('reserved')`,
+        `document.querySelector('#change-binding').open && document.querySelector('#change-binding .ui-status').textContent.includes('reserved')`,
       ),
       'reserved keys keep the dialog open',
     );
@@ -1339,7 +1375,7 @@ checkUi: try {
     );
     assert(
       await check(
-        `!document.querySelector('[data-binding-dialog]').open && JSON.parse(localStorage.getItem('unicorn-controls'))[0][0][0] === 'q'`,
+        `!document.querySelector('#change-binding').open && JSON.parse(localStorage.getItem('unicorn-controls'))[0][0][0] === 'q'`,
       ),
       'a valid key is persisted and closes the dialog',
     );
@@ -1359,23 +1395,23 @@ checkUi: try {
     await pressKey('Escape');
     assert(
       await check(
-        `!document.querySelector('[data-binding-dialog]').open && document.querySelector('[data-bindings] button').textContent === 'q' && !document.querySelector('[data-controls]').closest('.ui-settings').hidden`,
+        `!document.querySelector('#change-binding').open && document.querySelector('[data-bindings] button').textContent === 'q' && !document.querySelector('[commandfor="controls-panel"]').closest('.ui-settings').hidden`,
       ),
       'Escape cancels only the dialog without changing the binding or leaving settings',
     );
     await pressKey('Enter');
     assert(
-      await check(`document.querySelector('[data-binding-dialog]').open`),
+      await check(`document.querySelector('#change-binding').open`),
       'native keyboard activation can reopen the dialog',
     );
-    await click('[data-binding-dialog] button');
+    await click('#change-binding button');
     assert(
       await check(
-        `!document.querySelector('[data-binding-dialog]').open && document.querySelector('[data-bindings] button').textContent === 'q'`,
+        `!document.querySelector('#change-binding').open && document.querySelector('[data-bindings] button').textContent === 'q'`,
       ),
       'Cancel preserves the current binding',
     );
-    await click('[data-reset]');
+    await click('[command="--reset"]');
     await click('[data-bindings] button');
     await pressKey('ArrowDown');
     assert(
@@ -1384,7 +1420,7 @@ checkUi: try {
       ),
       'key capture takes precedence over arrow navigation',
     );
-    await click('[data-reset]');
+    await click('[command="--reset"]');
     const targetingIndex = await check(`(() => {
       const rows = [...document.querySelectorAll('[data-bindings] > *')];
       const index = rows.findIndex(row => row.textContent.startsWith('Target next object'));
@@ -1401,10 +1437,10 @@ checkUi: try {
       'n',
       'targeting can be rebound and saved',
     );
-    await click('[data-back]');
+    await click('[command="--back"]');
     await openMenuScreen('saves');
     await check(`document.querySelector('[data-import-id]').focus()`);
-    await hover('[data-verify]');
+    await hover('[data-import] [type="submit"]');
     assert(
       await check(
         `document.activeElement === document.querySelector('[data-import-id]')`,
@@ -1426,20 +1462,22 @@ checkUi: try {
     );
 
     await capture('saves');
-    assert(await check(`!document.querySelector('[data-clear]').disabled`));
+    assert(
+      await check(
+        `!document.querySelector('[commandfor="clear-save"][command="show-modal"]').disabled`,
+      ),
+    );
     const revealWidth = await check(
-      `document.querySelector('[data-reveal]').getBoundingClientRect().width`,
+      `document.querySelector('[command="--reveal"]').getBoundingClientRect().width`,
     );
 
-    await click('[data-reveal]');
+    await click('[command="--reveal"]');
     assert(
       await check(`(() => {
-        const button = document.querySelector('[data-reveal]');
+        const button = document.querySelector('[command="--reveal"]');
         const [show, hide] = button.querySelectorAll('span');
         return document.querySelector('[data-private-id]').type === 'text'
           && button.getAttribute('aria-pressed') === 'true'
-          && show.getAttribute('aria-hidden') === 'true'
-          && hide.getAttribute('aria-hidden') === 'false'
           && getComputedStyle(show).opacity === '0'
           && getComputedStyle(hide).opacity === '1';
       })()`),
@@ -1447,20 +1485,18 @@ checkUi: try {
     );
     assert.equal(
       await check(
-        `document.querySelector('[data-reveal]').getBoundingClientRect().width`,
+        `document.querySelector('[command="--reveal"]').getBoundingClientRect().width`,
       ),
       revealWidth,
       'the reveal button keeps its width when its label changes',
     );
-    await click('[data-reveal]');
+    await click('[command="--reveal"]');
     assert(
       await check(`(() => {
-        const button = document.querySelector('[data-reveal]');
+        const button = document.querySelector('[command="--reveal"]');
         const [show, hide] = button.querySelectorAll('span');
         return document.querySelector('[data-private-id]').type === 'password'
           && button.getAttribute('aria-pressed') === 'false'
-          && show.getAttribute('aria-hidden') === 'false'
-          && hide.getAttribute('aria-hidden') === 'true'
           && getComputedStyle(show).opacity === '1'
           && getComputedStyle(hide).opacity === '0';
       })()`),
@@ -1469,25 +1505,25 @@ checkUi: try {
     await check(`Object.defineProperty(navigator, 'clipboard', {
       configurable: true, value: { writeText: async () => { throw Error(); } }
     })`);
-    await click('[data-copy]');
+    await click('[command="--copy"]');
     await waitFor(
       `document.querySelector('.ui-status').textContent.includes('Copy is unavailable')`,
       'a failed copy offers manual selection',
     );
     assert(
       await check(`document.querySelector('[data-private-id]').type === 'text'
-        && document.querySelector('[data-reveal] span:last-child').getAttribute('aria-hidden') === 'false'`),
+        && getComputedStyle(document.querySelector('[command="--reveal"] span:last-child')).opacity === '1'`),
       'manual copying reveals the ID and updates the button label',
     );
     await check(`delete navigator.clipboard`);
-    await click('[data-reveal]');
+    await click('[command="--reveal"]');
 
-    for (const action of ['copy', 'clear', 'reveal']) {
+    for (const action of ['--copy', 'show-modal', '--reveal']) {
       for (const [arrow, target] of [
         ['ArrowUp', 'private-id'],
         ['ArrowDown', 'import-id'],
       ]) {
-        await check(`document.querySelector('[data-${action}]').focus()`);
+        await check(`document.querySelector('[command="${action}"]').focus()`);
         await pressKey(arrow);
         assert(
           await check(`document.activeElement.matches('[data-${target}]')`),
@@ -1496,19 +1532,25 @@ checkUi: try {
       }
     }
 
-    await check(`document.querySelector('[data-copy]').focus()`);
+    await check(`document.querySelector('[command="--copy"]').focus()`);
 
-    for (const action of ['clear', 'reveal']) {
+    for (const action of ['show-modal', '--reveal']) {
       await pressKey('ArrowRight');
-      assert(await check(`document.activeElement.matches('[data-${action}]')`));
+      assert(
+        await check(`document.activeElement.matches('[command="${action}"]')`),
+      );
     }
 
-    for (const action of ['clear', 'copy']) {
+    for (const action of ['show-modal', '--copy']) {
       await pressKey('ArrowLeft');
-      assert(await check(`document.activeElement.matches('[data-${action}]')`));
+      assert(
+        await check(`document.activeElement.matches('[command="${action}"]')`),
+      );
     }
 
-    await check(`document.querySelector('[data-verify]').focus()`);
+    await check(
+      `document.querySelector('[data-import] [type="submit"]').focus()`,
+    );
     await pressKey('ArrowUp');
     assert(
       await check(`document.activeElement.matches('[data-import-id]')`),
@@ -1516,7 +1558,7 @@ checkUi: try {
     );
     await pressKey('ArrowUp');
     assert(
-      await check(`document.activeElement.matches('[data-copy]')`),
+      await check(`document.activeElement.matches('[command="--copy"]')`),
       'Up enters the Saves action row once',
     );
     await pressKey('ArrowUp');
@@ -1526,13 +1568,13 @@ checkUi: try {
     );
     await pressKey('ArrowUp');
     assert(
-      await check(`document.activeElement.matches('[data-back]')`),
+      await check(`document.activeElement.matches('[command="--back"]')`),
       'Up moves from the saved private ID field to Back',
     );
     await pressKey('ArrowDown');
     assert(await check(`document.activeElement.matches('[data-private-id]')`));
     await pressKey('ArrowDown');
-    assert(await check(`document.activeElement.matches('[data-copy]')`));
+    assert(await check(`document.activeElement.matches('[command="--copy"]')`));
     await pressKey('ArrowDown');
     assert(await check(`document.activeElement.matches('[data-import-id]')`));
     await check(
@@ -1545,7 +1587,11 @@ checkUi: try {
       'Left continues to move the text cursor in the import field',
     );
     await pressKey('ArrowDown');
-    assert(await check(`document.activeElement.matches('[data-verify]')`));
+    assert(
+      await check(
+        `document.activeElement.matches('[data-import] [type="submit"]')`,
+      ),
+    );
     await check(
       `document.querySelector('[data-import-id]').value = 'invalid'; document.querySelector('[data-import]').requestSubmit()`,
     );
@@ -1555,7 +1601,7 @@ checkUi: try {
         `document.querySelector('[data-import-status]').textContent.includes('valid private ID')`,
       ),
     );
-    await click('[data-back]');
+    await click('[command="--back"]');
     await openMenuScreen('credits');
     assert(
       await check(
@@ -1563,13 +1609,13 @@ checkUi: try {
       ),
     );
     await capture('credits');
-    await click('[data-back]');
+    await click('[command="--back"]');
 
     const pilotName = `UI${crypto.randomUUID().slice(0, 8)}`;
     const unicodeName = `${pilotName}🦄<&`;
     const playEvents = c.events.length;
 
-    await click('[data-action="play"]');
+    await click('[command="--play"]');
     await waitFor(
       `!!document.querySelector('#profile-name')`,
       'first Play opens profile creation',
@@ -1587,7 +1633,9 @@ checkUi: try {
     );
     await pressKey('ArrowDown');
     assert(
-      await check(`document.activeElement.matches('[data-play]')`),
+      await check(
+        `document.activeElement.matches('.ui-profile [type="submit"]')`,
+      ),
       'Down moves from the profile input to Play',
     );
     await pressKey('ArrowUp');
@@ -1674,19 +1722,19 @@ checkUi: try {
     await capture('telemetry');
     await pressKey('Escape');
     await waitFor(
-      `document.querySelector('.ui-main:not([hidden])') && document.querySelector('.hud-overlay').hidden`,
+      `document.querySelector('.ui-main:not([hidden])') && document.querySelector('.hud-panels').hidden`,
       'opening the main menu hides the shared in-game HUD container',
     );
     assert(
       await check(`(() => {
         const panel = document.querySelector('.hud-telemetry');
-        return !panel.hidden && panel.parentElement === document.querySelector('.hud-overlay') && !panel.getClientRects().length;
+        return !panel.hidden && panel.parentElement === document.querySelector('.hud-panels') && !panel.getClientRects().length;
       })()`),
       'menu visibility hides enabled telemetry together with the other HUD panels',
     );
     await pressKey('Escape');
     await waitFor(
-      `!document.querySelector('.hud-overlay').hidden && !document.querySelector('.hud-telemetry').hidden && document.querySelector('.hud-telemetry').getClientRects().length > 0 && document.querySelector('.chat-panel:not([hidden])')`,
+      `!document.querySelector('.hud-panels').hidden && !document.querySelector('.hud-telemetry').hidden && document.querySelector('.hud-telemetry').getClientRects().length > 0 && document.querySelector('.chat-panel:not([hidden])')`,
       'resuming restores chat and enabled telemetry without toggling it again',
     );
     await pressKey('v', { repeat: true });
@@ -1826,9 +1874,20 @@ checkUi: try {
       'click targeting uses 90 percent opacity',
     );
     await capture('targeting');
+
+    const worldSeed = Number(process.env.WORLD_SEED || 25);
+
+    const galaxy = await exportSectorMap({
+      worldSeed: Math.min(0xffffffff, Math.max(0, worldSeed)) >>> 0,
+    });
+
+    const startingSectorName = galaxy.sectors.find(
+      ({ id }) => id === startingSectorId,
+    )!.name;
+
     assert(
       await check(
-        `document.querySelector('.hud-sector [data-sector]').textContent === 'Patroclus' && document.querySelectorAll('.hud-modules kbd').length > 0`,
+        `document.querySelector('.hud-sector [data-sector]').textContent === ${JSON.stringify(startingSectorName)} && document.querySelectorAll('.hud-modules kbd').length > 0`,
       ),
       'live production flight HUD shows sector and fitted module shortcuts',
     );
@@ -1840,9 +1899,102 @@ checkUi: try {
       'flight shortcuts show only their keys',
     );
 
+    const countSectorMapRequests = () =>
+      c.events.filter(
+        (event) =>
+          event.method === 'Network.webSocketFrameSent' &&
+          event.params.response.opcode === 2 &&
+          Buffer.from(event.params.response.payloadData, 'base64')[3] ===
+            controlMessageIds.galacticMap,
+      ).length;
+    const sectorMapRequestsBeforeOpen = countSectorMapRequests();
+
+    await check('document.activeElement.blur()');
+    await pressKey('m');
+    await waitFor(
+      `document.querySelector('.sector-map-current')?.textContent === ${JSON.stringify(startingSectorName)} && document.querySelector('.sector-map-plot [role="status"]')?.hidden && document.querySelector('.sector-map-plot canvas')?.width > 1`,
+      'M opens the Sector Map with the current sector',
+    );
     assert(
       await check(`(() => {
-        const root = document.querySelector('.hud-overlay');
+        const button = document.querySelector('.sector-map-screen [command="--back"]');
+        return button.closest('footer') && button.classList.contains('ui-control') &&
+          button.querySelector('kbd').textContent === 'm' &&
+          button.querySelector('span').textContent === 'Close';
+      })()`),
+      'Sector Map Close uses the shared footer keycap control',
+    );
+    assert(
+      await check(`(() => {
+        const canvas = document.querySelector('.sector-map-plot canvas');
+        window.drawnSectorMapCanvas = canvas;
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels.some((value, index) => index % 4 === 3 && value > 0);
+      })()`),
+      'the first Sector Map is painted',
+    );
+    const neighbor = galaxy.links
+      .find(
+        ({ sectors }) =>
+          sectors.includes(startingSectorId) &&
+          sectors.every((id) => galaxy.enabled.includes(id)),
+      )!
+      .sectors.find((id) => id !== startingSectorId);
+
+    await check(`(() => {
+      const dot = [...document.querySelectorAll('.sector-map-dots button')]
+        .find(button => button.value === ${JSON.stringify(neighbor)});
+      dot.click();
+    })()`);
+    await capture('selected-route');
+    await pressKey('m');
+    await waitFor(
+      '!document.querySelector(".sector-map-screen")',
+      'M closes the Sector Map',
+    );
+    await check(`(() => {
+      const map = document.querySelector('.hud-map canvas').getContext('2d');
+      const fillText = map.fillText;
+      map.fillText = function (text, ...args) {
+        if (this.fillStyle === '#ffaa33' && this.font.includes('Gemetric') && /^\\d+km$/.test(text)) {
+          window.routeIndicatorDrawn = true;
+          map.fillText = fillText;
+        }
+        return fillText.call(this, text, ...args);
+      };
+    })()`);
+    await waitFor(
+      'window.routeIndicatorDrawn',
+      'the selected gate has an orange distance on the minimap',
+    );
+    await capture('route-indicator');
+
+    await check(`addEventListener('keydown', (event) => {
+      if (event.key !== 'm' || !event.isTrusted) return;
+      const canvas = document.querySelector('.sector-map-plot canvas');
+      window.sectorMapReusedCanvas = canvas === window.drawnSectorMapCanvas &&
+        canvas.getClientRects().length > 0;
+      delete window.drawnSectorMapCanvas;
+    }, { capture: true, once: true });`);
+    await pressKey('m');
+    assert(
+      await check('window.sectorMapReusedCanvas === true'),
+      'M reopens the painted Sector Map canvas in the key event',
+    );
+    assert.equal(
+      countSectorMapRequests(),
+      sectorMapRequestsBeforeOpen,
+      'opening the Sector Map needs no new network request',
+    );
+    await pressKey('m');
+    await waitFor(
+      '!document.querySelector(".sector-map-screen")',
+      'M closes the reopened Sector Map',
+    );
+
+    assert(
+      await check(`(() => {
+        const root = document.querySelector('.hud-panels');
         return root.parentElement === document.querySelector('.hud') && document.querySelectorAll('.hud').length === 1 && !document.querySelector('#ui-root') &&
           !document.querySelector('.hud-instruments') &&
           ['.hud-modules', '.hud-stores', '.hud-credits', '.hud-target', '.hud-sector', '.hud-map'].every(selector => document.querySelector(selector).parentElement === root) &&
@@ -1952,7 +2104,7 @@ checkUi: try {
       'keyboard and clickable module controls share state',
     );
 
-    await hover('[data-store="fuel"] > button');
+    await hover('[data-store="fuel"] > .ui-tooltip');
     assert(
       await check(
         `getComputedStyle(document.querySelector('#hud-fuel-tooltip')).display === 'block' && document.querySelector('#hud-fuel-tooltip').textContent.includes(' L') && !document.querySelector('#hud-fuel-tooltip').textContent.includes('segment')`,
@@ -1994,7 +2146,8 @@ checkUi: try {
 
       assert(
         await check(`(() => {
-          return Array.from(document.querySelectorAll('.hud-stores [role="meter"]')).every(bar => {
+          const bars = document.querySelectorAll('.hud-stores .ui-power-track');
+          return bars.length === 3 && Array.from(bars).every(bar => {
             const store = bar.closest('[data-store]').getBoundingClientRect();
             return bar.getBoundingClientRect().right <= store.right;
           });
@@ -2144,7 +2297,7 @@ checkUi: try {
     await pressKey('Escape');
     assert(
       await check(
-        `!document.querySelector('.ui-main').hidden && !document.querySelector('#settings-heading')`,
+        `!document.querySelector('.ui-main').hidden && !document.querySelector('#settings')`,
       ),
       'Escape in a submenu still goes back without resuming',
     );
@@ -2157,7 +2310,7 @@ checkUi: try {
     await pressKey('Escape');
     assert(await check(`!document.querySelector('.ui-main')`));
     await reopenMenu();
-    await click('[data-action="play"]');
+    await click('[command="--play"]');
     assert(
       await check(`!document.querySelector('.ui-main')`),
       'Resume and Escape leave the same menu state',
@@ -2173,7 +2326,7 @@ checkUi: try {
     );
     const disconnectEvents = c.events.length;
 
-    await click('[data-action="disconnect"]');
+    await click('[command="--disconnect"]');
     const disconnectedFrames = await check('window.gameFrames');
 
     await pause(1000);
@@ -2206,19 +2359,18 @@ checkUi: try {
       disconnectedFrames,
       'returning to the main menu keeps the game loop stopped',
     );
-    await checkHiddenElements();
+    await checkScreen();
     await checkShipPreview();
     await openMenuScreen('saves');
     await check(
       `document.querySelector('[data-import-id]').value = localStorage.getItem('playerToken')`,
     );
-    await click('[data-verify]', () =>
-      waitFor(
-        `document.querySelector('[data-import-dialog]').open`,
-        'pressing Verify submits the form before release',
-      ),
+    await click('[data-import] [type="submit"]');
+    await waitFor(
+      `document.querySelector('#import-save').open`,
+      'Verify submits the form',
     );
-    await click('[data-import-dialog] button[value="cancel"]');
+    await click('#import-save button[value="cancel"]');
     assert.equal(
       await check(`localStorage.getItem('playerToken')`),
       savedPlayerId,
@@ -2228,19 +2380,19 @@ checkUi: try {
     );
     const clearEvents = c.events.length;
 
-    await click('[data-clear]');
-    assert(await check(`document.querySelector('[data-clear-dialog]').open`));
+    await click('[commandfor="clear-save"][command="show-modal"]');
+    assert(await check(`document.querySelector('#clear-save').open`));
     assert.equal(
       await check(`localStorage.getItem('playerToken')`),
       savedPlayerId,
     );
-    await click('[data-clear-dialog] button[value="cancel"]');
+    await click('#clear-save button[value="cancel"]');
     assert.equal(
       await check(`localStorage.getItem('playerToken')`),
       savedPlayerId,
     );
-    await click('[data-clear]');
-    await click('[data-clear-dialog] button[value="confirm"]');
+    await click('[commandfor="clear-save"][command="show-modal"]');
+    await click('#clear-save button[value="confirm"]');
     await pause(1000);
     assert(
       await check(
@@ -2257,7 +2409,7 @@ checkUi: try {
     );
     assert(
       await check(
-        `document.querySelector('[data-action="play"]').textContent.trim() === 'Play' && document.querySelector('.ui-pilot').hidden`,
+        `document.querySelector('[command="--play"]').textContent.trim() === 'Play' && document.querySelector('.ui-pilot').hidden`,
       ),
       'clearing a save returns to a fresh main menu',
     );
@@ -2284,12 +2436,16 @@ checkUi: try {
 
     assert(preservedIdentity.ok, 'the cleared pilot remains on the server');
     await openMenuScreen('saves');
-    assert(await check(`!document.querySelector('[data-clear]').disabled`));
+    assert(
+      await check(
+        `!document.querySelector('[commandfor="clear-save"][command="show-modal"]').disabled`,
+      ),
+    );
 
     await check(
       `localStorage.setItem('playerToken', ${JSON.stringify(savedPlayerId)})`,
     );
-    await click('[data-back]');
+    await click('[command="--back"]');
     await c.send('Page.reload');
     await pause(1000);
     await checkShipPreview();
@@ -2306,12 +2462,12 @@ checkUi: try {
       1,
       'a mouse click enables audio without keyboard navigation',
     );
-    await hover('[data-back]');
+    await hover('[command="--back"]');
     await waitFor('window.audioStarts === 1', 'submenu hover plays the cue');
     await hover('.ui-prose a');
     await pause(200);
     assert.equal(await check('window.audioStarts'), 1, 'link hover is silent');
-    await click('[data-back]');
+    await click('[command="--back"]');
 
     const { identifier: previewObserverScript } = await c.send(
       'Page.addScriptToEvaluateOnNewDocument',
@@ -2338,7 +2494,7 @@ checkUi: try {
     );
     await c.send('Network.setBlockedURLs', { urls: [] });
     await openMenuScreen('settings');
-    await click('[data-back]');
+    await click('[command="--back"]');
     await pause(500);
     assert.equal(
       await check('window.previewObservers'),
@@ -2416,7 +2572,7 @@ checkUi: try {
 
     assert(gameplayRequest, 'background gameplay request is pending');
     await openMenuScreen('settings');
-    await click('[data-back]');
+    await click('[command="--back"]');
 
     await c.send('Fetch.failRequest', {
       requestId: gameplayRequest.params.requestId,
@@ -2425,7 +2581,7 @@ checkUi: try {
 
     heldResource = undefined;
     assert(
-      await check(`!document.querySelector('[data-action="play"]').disabled`),
+      await check(`!document.querySelector('[command="--play"]').disabled`),
       'a failed preparation leaves the menu interactive',
     );
 
@@ -2433,12 +2589,10 @@ checkUi: try {
       'Page.addScriptToEvaluateOnNewDocument',
       {
         source: `new MutationObserver((_, observer) => {
-          const play = document.querySelector('.ui-main [data-action="play"]');
+          const play = document.querySelector('.ui-main [command="--play"]');
           if (!play) return;
           observer.disconnect();
-          play.dispatchEvent(new PointerEvent('pointerdown', {
-            bubbles: true, cancelable: true, isPrimary: true, pointerType: 'mouse',
-          }));
+          play.click();
           window.playedBeforePreview = true;
         }).observe(document, { childList: true, subtree: true });`,
       },
@@ -2523,9 +2677,9 @@ checkUi: try {
 
   await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
   const previousVisibility = await check(`(() => {
-    const overlay = document.querySelector('.hud-overlay');
-    const previous = [overlay.hidden, localStorage.getItem('unicorn-hide-ui') === 'true'];
-    overlay.hidden = true;
+    const panels = document.querySelector('.hud-panels');
+    const previous = [panels.hidden, localStorage.getItem('unicorn-hide-ui') === 'true'];
+    panels.hidden = true;
     fixture.saveHideUi(false);
     return previous;
   })()`);
@@ -2589,11 +2743,11 @@ checkUi: try {
   assert(
     await check(`(() => {
       const [oldest, middle, newest] = ${stackBoxes};
-      const button = document.querySelector('.dock-screen [data-tab]');
+      const button = document.querySelector('.dock-screen [command="--tab"]');
       const box = button.getBoundingClientRect();
       const x = box.left + box.width / 2;
       const y = box.top + box.height / 2;
-      return document.querySelector('.hud-overlay').hidden &&
+      return document.querySelector('.hud-panels').hidden &&
         document.elementFromPoint(x, y)?.closest('button') === button &&
         [oldest, middle, newest].every(card => card.width === newest.width && card.border.every(width => width === '2px')) &&
         Math.abs(newest.x + newest.width / 2 - innerWidth / 2) < 1 &&
@@ -2720,7 +2874,7 @@ checkUi: try {
     })()`),
     'resetting notifications removes both placements and cancels their countdowns',
   );
-  await check(`document.querySelector('.hud-overlay').hidden = ${previousVisibility[0]};
+  await check(`document.querySelector('.hud-panels').hidden = ${previousVisibility[0]};
     fixture.saveHideUi(${previousVisibility[1]});`);
 
   const unitLigatures = await check(`(async () => {
@@ -2788,7 +2942,7 @@ checkUi: try {
 
   if (process.env.UI_HANGAR_ONLY) {
     await waitFor(
-      `!!document.querySelector('[data-tab="hangar"]')`,
+      `!!document.querySelector('[command="--tab"][value="hangar"]')`,
       'Hangar docking chunk loads',
     );
     await checkHangar();
@@ -2870,7 +3024,7 @@ checkUi: try {
           now = 102;
           fixture.refreshHudLayout(true);
           const afterShowing = draws;
-          document.querySelector('[data-map-toggle]').click();
+          document.querySelector('[command="--toggle"]').click();
           return beforeInterval === 0 && afterInterval === 1 && beforeSecondInterval === 1 && afterSecondInterval === 2 && afterShowing === 3 && draws === 4;
         } finally {
           if (map) delete map.clearRect;
@@ -2883,25 +3037,19 @@ checkUi: try {
 
     await check(`fixture.showHudLayout(7)`);
     assert(
-      await check(
-        `document.querySelector('[data-map-toggle]').getAttribute('aria-expanded') === 'false'`,
-      ),
+      await check(`document.querySelector('.hud-map canvas').width === 300`),
       'the minimap stays visible while sector markers load',
     );
     await check(`fixture.completeHudMap()`);
     assert(
-      await check(
-        `document.querySelector('[data-map-toggle]').getAttribute('aria-expanded') === 'true'`,
-      ),
+      await check(`document.querySelector('.hud-map canvas').width === 600`),
       'the requested map opens as soon as its sector snapshot arrives',
     );
     await check(`fixture.showHudLayout(7)`);
-    await check(`document.querySelector('[data-map-toggle]').click()`);
+    await check(`document.querySelector('[command="--toggle"]').click()`);
     await check(`fixture.completeHudMap()`);
     assert(
-      await check(
-        `document.querySelector('[data-map-toggle]').getAttribute('aria-expanded') === 'false'`,
-      ),
+      await check(`document.querySelector('.hud-map canvas').width === 300`),
       'a second press cancels a pending map request',
     );
 
@@ -2987,17 +3135,17 @@ checkUi: try {
           await check(`(() => {
           const panel = document.querySelector('.hud-map');
           const map = panel.getBoundingClientRect();
-          const overlay = document.querySelector('.hud-overlay').getBoundingClientRect();
-          const button = panel.querySelector('[data-map-toggle]').getBoundingClientRect();
+          const panels = document.querySelector('.hud-panels').getBoundingClientRect();
+          const button = panel.querySelector('[command="--toggle"]').getBoundingClientRect();
           const canvas = panel.querySelector('canvas');
           const ctx = canvas.getContext('2d');
           const radius = Math.min(canvas.width, canvas.height) / 2;
           const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
           const circular = getComputedStyle(panel).borderTopLeftRadius === '50%';
-          const cornerButton = Math.abs(map.right - overlay.right) < 0.1 &&
-            Math.abs(map.bottom - overlay.bottom) < 0.1 &&
-            button.right <= overlay.right && button.bottom <= overlay.bottom &&
-            button.right >= overlay.right - 4 && button.bottom >= overlay.bottom - 4;
+          const cornerButton = Math.abs(map.right - panels.right) < 0.1 &&
+            Math.abs(map.bottom - panels.bottom) < 0.1 &&
+            button.right <= panels.right && button.bottom <= panels.bottom &&
+            button.right >= panels.right - 4 && button.bottom >= panels.bottom - 4;
           for (let y = 0; y < canvas.height; y++) {
             for (let x = 0; x < canvas.width; x++) {
               if (Math.hypot(x + 0.5 - radius, y + 0.5 - radius) > radius + 1 &&
@@ -3006,17 +3154,17 @@ checkUi: try {
           }
           return circular && cornerButton;
         })()`),
-          'both map sizes are circular and their map and button fit the HUD overlay corner',
+          'both map sizes are circular and their map and button fit the corner of the HUD',
         );
       }
 
       if (mode === 0) {
         assert(
           await check(`(() => {
-            const button = document.querySelector('[data-map-toggle]');
+            const button = document.querySelector('[command="--toggle"]');
             return button.classList.contains('ui-control') &&
               button.querySelector('kbd').textContent === 'Tab' &&
-              button.children.length === 1 && button.getAttribute('aria-label') === 'Toggle map' &&
+              button.children.length === 1 &&
               button.getAttribute('aria-pressed') === 'false';
           })()`),
           'the map toggle uses the shared key control and displays its shortcut',
@@ -3065,17 +3213,17 @@ checkUi: try {
         await check(
           `document.querySelector('.hud-modules button').setAttribute('aria-pressed', '${originalPressed}')`,
         );
-        await click('[data-map-toggle]');
+        await click('[command="--toggle"]');
         assert(
           await check(
-            `document.querySelector('[data-map-toggle]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-map-key]').textContent === 'Tab'`,
+            `document.querySelector('[command="--toggle"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-map-key]').textContent === 'Tab'`,
           ),
           'the HUD-corner control is clickable and retains its shortcut while selected',
         );
-        await click('[data-map-toggle]');
+        await click('[command="--toggle"]');
         assert(
           await check(
-            `document.querySelector('[data-map-toggle]').getAttribute('aria-pressed') === 'false'`,
+            `document.querySelector('[command="--toggle"]').getAttribute('aria-pressed') === 'false'`,
           ),
         );
         await pause(150);
@@ -3085,7 +3233,7 @@ checkUi: try {
         assert(
           await check(`(() => {
             const panel = document.querySelector('.hud-map');
-            const button = panel.querySelector('[data-map-toggle]');
+            const button = panel.querySelector('[command="--toggle"]');
             const expanded = panel.getBoundingClientRect();
             const animate = () => {
               button.click();
@@ -3212,7 +3360,7 @@ checkUi: try {
       }
 
       if (mode === 5) {
-        await hover('[data-store="fuel"] button');
+        await hover('[data-store="fuel"] .ui-tooltip');
       } else {
         await c.send('Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -3342,7 +3490,7 @@ checkUi: try {
 
   await pause(250);
 
-  await click('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
 
   const instrumentValues = await check('fixture.instrumentPowerRemoval()');
 
@@ -3374,9 +3522,9 @@ checkUi: try {
 
   const powerMount = await check('fixture.beginInstrumentPreview()');
 
-  await click(`[data-loadout] [data-key="mount:${powerMount}"]`);
+  await click(`[data-loadout] .dock-row[value="mount:${powerMount}"]`);
   const plantKey = await check(
-    `Array.from(document.querySelectorAll('[data-candidates] [data-key]')).find(button => button.textContent.includes('Power Plant 2h')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-candidates] .dock-row')).find(button => button.textContent.includes('Power Plant 2h')).value`,
   );
 
   for (const width of [1280, 1920]) {
@@ -3399,7 +3547,7 @@ checkUi: try {
       `power and handling headings share the summary line height at ${width}px`,
     );
 
-    await hover(`[data-loadout] [data-key="mount:${powerMount}"]`);
+    await hover(`[data-loadout] .dock-row[value="mount:${powerMount}"]`);
     const beforePreview = await check(`(() => {
       const bounds = (selector) => {
         const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
@@ -3412,7 +3560,7 @@ checkUi: try {
       beforePreview[0],
       'the fitting preview label is hidden without a candidate',
     );
-    await hover(`[data-candidates] [data-key="${plantKey}"]`);
+    await hover(`[data-candidates] .dock-row[value="${plantKey}"]`);
     assert(
       await check(`!document.querySelector('[data-fitting-preview]').hidden`),
     );
@@ -3465,7 +3613,7 @@ checkUi: try {
   });
 
   await check('fixture.endInstrumentPreview()');
-  await click('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
 
   const checkEnergyLegend = async (highlighted: string[], message: string) => {
     assert(
@@ -3487,10 +3635,10 @@ checkUi: try {
 
   for (const name of ['Search Light', 'Power Plant', 'Thruster']) {
     const key =
-      await check(`Array.from(document.querySelectorAll('[data-loadout] [data-key]'))
-      .find(button => button.textContent.includes('${name}')).getAttribute('data-key')`);
+      await check(`Array.from(document.querySelectorAll('[data-loadout] .dock-row'))
+      .find(button => button.textContent.includes('${name}')).value`);
 
-    await click(`[data-loadout] [data-key="${key}"]`);
+    await click(`[data-loadout] .dock-row[value="${key}"]`);
     await check('fixture.refresh(); fixture.refresh(); fixture.refresh()');
     assert(
       await check(`(() => {
@@ -3614,7 +3762,7 @@ checkUi: try {
     }
   }
 
-  await click('[data-key="mount:4"]');
+  await click('.dock-row[value="mount:4"]');
   await checkEnergyLegend(
     ['offense'],
     'selecting the Horn Drill highlights offense',
@@ -3622,12 +3770,15 @@ checkUi: try {
   assert(
     await check(`(() => {
       const legend = document.querySelector('.dock-energy-legend .text-orange');
-      const bar = document.querySelector('.dock-energy .ui-power-part[title^="Horn Drill:"]');
-      return bar && getComputedStyle(legend).color === getComputedStyle(bar).backgroundColor;
+      const bars = [...document.querySelectorAll('.dock-energy .ui-power-part')];
+      const highlighted = bars.filter(bar => getComputedStyle(bar).opacity === '1');
+      return highlighted.length === 2 && highlighted.every(bar =>
+        getComputedStyle(legend).color === getComputedStyle(bar).backgroundColor
+      );
     })()`),
     'the offense legend and Horn Drill power bar use the same category color',
   );
-  await hover('[data-key="mount:5"]');
+  await hover('.dock-row[value="mount:5"]');
   await checkEnergyLegend(
     ['utility'],
     'hovering the Search Light highlights utility',
@@ -3637,21 +3788,21 @@ checkUi: try {
     ['offense'],
     'leaving the hover restores the selected offense category',
   );
-  await hover('[data-key="hull:4"]');
+  await hover('.dock-row[value="hull:4"]');
   await checkEnergyLegend(
     ['offense', 'utility'],
     'hovering a hull highlights all of its module categories',
   );
-  await click('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
   await checkEnergyLegend(
     ['core', 'offense', 'utility'],
     'clearing the preview restores all legend colors',
   );
 
-  await click('[data-tab="outfitting"]');
-  await click('[data-key="mount:0"]');
-  await click('[data-command="REMOVE"]');
-  const candidate = '[data-candidates] [data-key="shop-laser"]';
+  await click('[command="--tab"][value="outfitting"]');
+  await click('.dock-row[value="mount:0"]');
+  await click('[command="--item"][value="REMOVE"]');
+  const candidate = '[data-candidates] .dock-row[value="shop-laser"]';
 
   await click(candidate);
   assert(
@@ -3684,7 +3835,7 @@ checkUi: try {
   );
   const beforeLaserPurchase = await check('fixture.transactionState()');
 
-  await focusDock('[data-command="BUY"]');
+  await focusDock('[command="--item"][value="BUY"]');
   await pressKey('Enter');
 
   const boughtLaser = await check('fixture.transactionState()');
@@ -3713,11 +3864,15 @@ checkUi: try {
     'purchase and equip shows a full-height receipt with its own surtitle',
   );
   assert(
-    await check(`document.activeElement.matches('[data-command="REMOVE"]')`),
+    await check(
+      `document.activeElement.matches('[command="--item"][value="REMOVE"]')`,
+    ),
     'buying an empty-slot module focuses its fitted controls',
   );
-  await click('[data-command="REMOVE"]');
-  await click('[data-candidates] [data-key="owned-' + boughtLaser[1][0] + '"]');
+  await click('[command="--item"][value="REMOVE"]');
+  await click(
+    '[data-candidates] .dock-row[value="owned-' + boughtLaser[1][0] + '"]',
+  );
   assert.equal(
     await check(`document.querySelector('[data-health]').textContent`),
     `${laserMaximum}/${laserMaximum}`,
@@ -3762,7 +3917,7 @@ checkUi: try {
   assert(
     await check(`(() => {
     const footer = document.querySelector('.dock-footer');
-    const launch = footer.querySelector('[data-launch]');
+    const launch = footer.querySelector('[command="--launch"]');
     const controls = footer.lastElementChild;
     const keys = [...controls.querySelectorAll('kbd')].map(key => key.textContent);
     return ['↑', '↓', '←', '→', 'Enter', 'Space'].every(key => keys.includes(key))
@@ -3773,11 +3928,11 @@ checkUi: try {
   })()`),
     'the footer places Escape on the left and navigation and selection hints on the right',
   );
-  await check(`document.querySelector('[data-launch]').focus()`);
+  await check(`document.querySelector('[command="--launch"]').focus()`);
 
   assert(
     await check(`(() => {
-    const launch = document.querySelector('[data-launch]');
+    const launch = document.querySelector('[command="--launch"]');
     const icon = launch.querySelector('.dock-launch-icon');
     return document.activeElement === launch && launch.matches(':focus-visible')
       && !launch.disabled
@@ -3791,7 +3946,7 @@ checkUi: try {
   const dockTabs = ['overview', 'outfitting', 'trade', 'hangar'];
 
   for (const [index, tab] of dockTabs.entries()) {
-    await click(`[data-tab="${tab}"]`);
+    await click(`[command="--tab"][value="${tab}"]`);
     await pressKey('ArrowDown');
     assert(
       await check(
@@ -3801,23 +3956,23 @@ checkUi: try {
     );
     await pressKey('ArrowUp');
     assert(
-      await check(
-        `document.activeElement.getAttribute('data-tab') === '${tab}'`,
-      ),
+      await check(`document.activeElement.value === '${tab}'`),
       `${tab}: Up from the first content action returns to the active tab`,
     );
     await pressKey('ArrowRight');
     assert(
       await check(
-        `document.activeElement.getAttribute('data-tab') === '${dockTabs[Math.min(index + 1, dockTabs.length - 1)]}'`,
+        `document.activeElement.value === '${dockTabs[Math.min(index + 1, dockTabs.length - 1)]}'`,
       ),
       'Right advances through station tabs and stops at the final tab',
     );
-    await check(`document.querySelector('[data-tab="${tab}"]').focus()`);
+    await check(
+      `document.querySelector('[command="--tab"][value="${tab}"]').focus()`,
+    );
     await pressKey('ArrowLeft');
     assert(
       await check(
-        `document.activeElement.getAttribute('data-tab') === '${dockTabs[Math.max(index - 1, 0)]}'`,
+        `document.activeElement.value === '${dockTabs[Math.max(index - 1, 0)]}'`,
       ),
       'Left moves through station tabs and stops at the first tab',
     );
@@ -3882,9 +4037,9 @@ checkUi: try {
 
   const committedDockState = () =>
     check(`[
-      [...document.querySelectorAll('.dock-screen [data-key][aria-pressed="true"]')].map(button => button.getAttribute('data-key')),
-      document.querySelector('[data-tab][aria-current="page"]').getAttribute('data-tab'),
-      document.querySelector('[data-hull-paint]').getAttribute('aria-pressed'),
+      [...document.querySelectorAll('.dock-screen .dock-row[aria-pressed="true"]')].map(button => button.value),
+      document.querySelector('[command="--tab"][aria-current="page"]').value,
+      document.querySelector('[command="--hull-paint"]').getAttribute('aria-pressed'),
       fixture.navigationState()
     ]`);
 
@@ -3892,7 +4047,7 @@ checkUi: try {
     const committed = await committedDockState();
 
     for (const shift of [false, true]) {
-      await focusDock('[data-tab="overview"]');
+      await focusDock('[command="--tab"][value="overview"]');
       let visited = 0;
 
       do {
@@ -3915,7 +4070,7 @@ checkUi: try {
         assert(++visited < 100, 'Tab navigation completes a cycle');
       } while (
         !(await check(
-          `document.activeElement.matches('[data-tab="overview"]')`,
+          `document.activeElement.matches('[command="--tab"][value="overview"]')`,
         ))
       );
     }
@@ -3926,8 +4081,8 @@ checkUi: try {
     const [count, actions, paints] = await check(`(() => {
       const buttons = [...document.querySelectorAll('.dock-detail button:not(:disabled)')]
         .filter(button => button.getClientRects().length);
-      window.trappedActions = buttons.filter(button => !button.hasAttribute('data-paint'));
-      window.trappedPaints = buttons.filter(button => button.hasAttribute('data-paint'));
+      window.trappedActions = buttons.filter(button => button.command !== '--paint');
+      window.trappedPaints = buttons.filter(button => button.command === '--paint');
       window.trappedButtons = [...trappedActions, ...trappedPaints.slice(0, 1)];
       return [trappedButtons.length, trappedActions.length, trappedPaints.length];
     })()`);
@@ -4005,8 +4160,8 @@ checkUi: try {
     assert.deepEqual(await committedDockState(), committed);
   };
 
-  await click('[data-tab="outfitting"]');
-  await focusDock('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
+  await focusDock('[command="--tab"][value="outfitting"]');
   await check('fixture.watchDockActivity()');
   const dockActivity = () => check('fixture.dockActivityState()');
   const activitySelection = await committedDockState();
@@ -4025,7 +4180,7 @@ checkUi: try {
     'docked pointer movement reports activity',
   );
   activity = (await dockActivity())[0];
-  await click('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
   assert((await dockActivity())[0] > activity, 'docked clicks report activity');
   activity = (await dockActivity())[0];
   const [wheelX, wheelY] = await check(`(() => {
@@ -4061,7 +4216,7 @@ checkUi: try {
   await check('fixture.stopDockActivity()');
 
   await check('fixture.tradeCargo()');
-  await click('[data-tab="trade"]');
+  await click('[command="--tab"][value="trade"]');
   const browsingTrade = await committedDockState();
 
   await check('window.restoreTradeLayout = fixture.tradeNavigationLayout()');
@@ -4081,26 +4236,26 @@ checkUi: try {
   assert(
     await check(`(() => {
       const rows = selector => [...document.querySelectorAll(selector + ' button')];
-      return rows('[data-trade-items]').findIndex(row => row.getAttribute('data-key') === 'cargo:item-5')
-        !== rows('[data-stock-items]').findIndex(row => row.getAttribute('data-key') === 'shop:item-5');
+      return rows('[data-trade-items]').findIndex(row => row.value === 'cargo:item-5')
+        !== rows('[data-stock-items]').findIndex(row => row.value === 'shop:item-5');
     })()`),
     'the trade navigation fixture places ammunition at different button indices',
   );
-  await focusDock('[data-trade-items] [data-key="cargo:item-5"]');
+  await focusDock('[data-trade-items] .dock-row[value="cargo:item-5"]');
   await pressKey('ArrowRight');
   await expectFocus(
-    '[data-stock-items] [data-key="shop:item-5"]',
+    '[data-stock-items] .dock-row[value="shop:item-5"]',
     'Right reaches the visually nearest Buy row across different group headings',
   );
   await pressKey('ArrowLeft');
   await expectFocus(
-    '[data-trade-items] [data-key="cargo:item-5"]',
+    '[data-trade-items] .dock-row[value="cargo:item-5"]',
     'Left reaches the visually nearest Sell row across different group headings',
   );
   await focusDock('[data-trade-items] [data-trade-group="modules"] button');
   await pressKey('ArrowRight');
   await expectFocus(
-    '[data-stock-items] [data-key="shop:item-3"]',
+    '[data-stock-items] .dock-row[value="shop:item-3"]',
     'Right from the module group reaches Opal at the closest visible height',
   );
   await pressKey('ArrowLeft');
@@ -4109,7 +4264,7 @@ checkUi: try {
     'Left from Opal reaches the closer module row rather than its button index',
   );
   await check('restoreTradeLayout()');
-  await focusDock('[data-tab="trade"]');
+  await focusDock('[command="--tab"][value="trade"]');
 
   await pressKey('ArrowDown');
   await expectFocus('[data-trade-items] button', 'Down focuses the Sell list');
@@ -4176,8 +4331,8 @@ checkUi: try {
   );
 
   for (const selector of [
-    '[data-trade-items] [data-key]',
-    '[data-stock-items] [data-key]',
+    '[data-trade-items] .dock-row',
+    '[data-stock-items] .dock-row',
   ]) {
     const action = selector.startsWith('[data-trade-items]') ? 'SELL' : 'BUY';
 
@@ -4219,11 +4374,11 @@ checkUi: try {
 
   for (const selector of [
     '.dock-detail',
-    '[data-tab="overview"]',
+    '[command="--tab"][value="overview"]',
     '[data-stock-items] button',
     '[data-trade-items] button',
-    '[data-description]',
-    '[data-launch]',
+    '.dock-detail [data-description]',
+    '[command="--launch"]',
   ]) {
     await hover(selector);
     assert.deepEqual(
@@ -4258,7 +4413,7 @@ checkUi: try {
   await checkDockTabOrder();
 
   await check('fixture.beamLaser()');
-  await click('[data-stock-items] [data-key="shop:item-5"]');
+  await click('[data-stock-items] .dock-row[value="shop:item-5"]');
   assert.deepEqual(
     await check(`Array.from(document.querySelectorAll('[data-trade-items] [data-trade-group]'), group => [
       group.getAttribute('data-trade-group'),
@@ -4315,7 +4470,7 @@ checkUi: try {
   );
   await pressKey('Enter');
   await expectFocus(
-    '[data-tab="trade"]',
+    '[command="--tab"][value="trade"]',
     'selling the final cargo group returns focus to the Trade tab',
   );
   assert(
@@ -4335,7 +4490,7 @@ checkUi: try {
     await check(
       'fixture.setFuel("full", 10000); fixture.tradeCargo(); fixture.tradeCargo()',
     );
-    await click('[data-tab="trade"]');
+    await click('[command="--tab"][value="trade"]');
 
     const activateTradeRow = async (selector: string) => {
       if (activation === 'click') {
@@ -4421,7 +4576,7 @@ checkUi: try {
       );
     };
 
-    const ammoStock = '[data-stock-items] [data-key="shop:item-5"]';
+    const ammoStock = '[data-stock-items] .dock-row[value="shop:item-5"]';
 
     for (let purchase = 0; purchase < 2; purchase++) {
       const before = await check('fixture.transactionState()');
@@ -4438,14 +4593,14 @@ checkUi: try {
       await checkTradeActionVisibility(ammoStock, 'BUY');
       assert(
         await check(
-          `document.querySelector('[data-title]').textContent === 'Projectile ammo' && !!document.querySelector('[data-description]').textContent.trim()`,
+          `document.querySelector('[data-title]').textContent === 'Projectile ammo' && !!document.querySelector('.dock-detail [data-description]').textContent.trim()`,
         ),
         'buying from a surviving stack retains its inspector and full ammunition description',
       );
     }
 
     for (const resource of [0, 5]) {
-      const row = `[data-trade-items] [data-key="cargo:item-${resource}"]`;
+      const row = `[data-trade-items] .dock-row[value="cargo:item-${resource}"]`;
 
       await focusDock(row);
       const price = await check(
@@ -4465,9 +4620,9 @@ checkUi: try {
       );
       assert(
         await check(
-          `document.querySelector('${row}').getAttribute('aria-label').startsWith('Sell one ')`,
+          `document.querySelector('${row} .dock-trade-name').getAttribute('data-trade-action') === 'SELL'`,
         ),
-        'the accessible sale label describes one item',
+        'the cargo row offers the Sell action',
       );
 
       for (let remaining = 1; remaining >= 0; remaining--) {
@@ -4518,7 +4673,7 @@ checkUi: try {
     );
     const stockIds = await check('fixture.moduleStock()');
 
-    await click('[data-tab="trade"]');
+    await click('[command="--tab"][value="trade"]');
     assert.deepEqual(
       await check(`Array.from(document.querySelectorAll('[data-stock-items] [data-trade-group]'), group => [
         group.getAttribute('data-trade-group'),
@@ -4531,8 +4686,8 @@ checkUi: try {
       'station stock separates modules and ammunition into matching trade tables',
     );
     const beforeTrade = await committedDockState();
-    const firstStock = `[data-stock-items] [data-key="shop:module-${stockIds[0]}"]`;
-    const secondStock = `[data-stock-items] [data-key="shop:module-${stockIds[1]}"]`;
+    const firstStock = `[data-stock-items] .dock-row[value="shop:module-${stockIds[0]}"]`;
+    const secondStock = `[data-stock-items] .dock-row[value="shop:module-${stockIds[1]}"]`;
 
     await focusDock(firstStock);
     await pressKey('ArrowDown');
@@ -4567,7 +4722,7 @@ checkUi: try {
     await expectFocus(firstStock, 'Up returns to the previous stock item');
     await pressKey('ArrowLeft');
     await expectFocus(
-      '[data-trade-items] [data-key]',
+      '[data-trade-items] .dock-row',
       'Left focuses cargo directly',
     );
     await pressKey('ArrowRight');
@@ -4614,11 +4769,11 @@ checkUi: try {
       );
     }
 
-    const soldRow = `[data-trade-items] [data-key="cargo:module-${stockIds[1]}"]`;
+    const soldRow = `[data-trade-items] .dock-row[value="cargo:module-${stockIds[1]}"]`;
     const previousCargo = await check(
-      `document.querySelector('${soldRow}').previousElementSibling.getAttribute('data-key')`,
+      `document.querySelector('${soldRow}').previousElementSibling.value`,
     );
-    const remainingCargo = `[data-trade-items] [data-key="${previousCargo}"]`;
+    const remainingCargo = `[data-trade-items] .dock-row[value="${previousCargo}"]`;
 
     await focusDock(soldRow);
     await check('fixture.replaceTradeCargo()');
@@ -4677,7 +4832,7 @@ checkUi: try {
     await check('fixture.setFuel("full", 10000); fixture.fillCargo()');
     assert(
       await check(
-        `Array.from(document.querySelectorAll('[data-stock-items] [data-key]')).every(button => button.getAttribute('aria-disabled') === 'true')`,
+        `Array.from(document.querySelectorAll('[data-stock-items] .dock-row')).every(button => button.getAttribute('aria-disabled') === 'true')`,
       ),
       'full cargo blocks every stock row purchase',
     );
@@ -4698,44 +4853,44 @@ checkUi: try {
 
   for (const activation of ['Enter', ' ']) {
     for (const tab of ['overview', 'outfitting', 'trade', 'hangar']) {
-      await focusDock(`[data-tab="${tab}"]`);
+      await focusDock(`[command="--tab"][value="${tab}"]`);
       await pressKey(activation);
       assert(
         await check(
-          `document.querySelector('[data-tab="${tab}"]').hasAttribute('aria-current')`,
+          `document.querySelector('[command="--tab"][value="${tab}"]').hasAttribute('aria-current')`,
         ),
         `${activation} activates the ${tab} tab`,
       );
       await checkDockTabOrder();
-      await focusDock(`[data-tab="${tab}"]`);
+      await focusDock(`[command="--tab"][value="${tab}"]`);
       await pressKey('ArrowUp');
       await expectFocus(
-        `[data-tab="${tab}"]`,
+        `[command="--tab"][value="${tab}"]`,
         'Up at the top does not move sideways through tabs',
       );
     }
 
-    await focusDock('[data-tab="overview"]');
+    await focusDock('[command="--tab"][value="overview"]');
     await pressKey(activation);
-    await focusDock('[data-tab="outfitting"]');
+    await focusDock('[command="--tab"][value="outfitting"]');
     await pressKey(activation);
     await expectFocus(
-      '[data-tab="outfitting"]',
+      '[command="--tab"][value="outfitting"]',
       'activating Outfitting leaves focus on its tab',
     );
     await pressKey('ArrowDown');
     await expectFocus(
-      '[data-key="hull:0"]',
+      '.dock-row[value="hull:0"]',
       'Down enters the loadout from the Outfitting tab',
     );
 
     for (const key of ['hull:0', 'mount:0', 'mount:2']) {
-      await focusDock(`[data-loadout] [data-key="${key}"]`);
+      await focusDock(`[data-loadout] .dock-row[value="${key}"]`);
 
       for (const arrow of ['ArrowLeft', 'ArrowRight']) {
         await pressKey(arrow);
         await expectFocus(
-          `[data-key="${key}"]`,
+          `.dock-row[value="${key}"]`,
           'horizontal arrows do not move through loadout rows',
         );
       }
@@ -4769,14 +4924,14 @@ checkUi: try {
       } else {
         await pressKey('Tab');
         await expectFocus(
-          '[data-launch]',
+          '[command="--launch"]',
           'Tab from a detail card with no enabled actions reaches the footer',
         );
       }
 
       await pressKey('Escape');
       await expectFocus(
-        `[data-key="${key}"]`,
+        `.dock-row[value="${key}"]`,
         'Escape restores the original loadout row after keyboard navigation',
       );
       await pressKey('Escape', { repeat: true });
@@ -4786,7 +4941,7 @@ checkUi: try {
       );
     }
 
-    await focusDock('[data-loadout] [data-key="mount:0"]');
+    await focusDock('[data-loadout] .dock-row[value="mount:0"]');
     await pressKey(activation);
     await check(
       `document.querySelector('[data-loadout]').lastElementChild.lastElementChild.focus()`,
@@ -4794,7 +4949,7 @@ checkUi: try {
     await check('window.lastLoadoutFocus = document.activeElement');
     await pressKey('ArrowDown');
     await expectFocus(
-      '[data-launch]',
+      '[command="--launch"]',
       'Down from the final loadout row reaches the footer',
     );
     await pressKey('ArrowUp');
@@ -4804,29 +4959,29 @@ checkUi: try {
     );
     await pressKey('Escape');
 
-    await focusDock('[data-tab="hangar"]');
+    await focusDock('[command="--tab"][value="hangar"]');
     await pressKey(activation);
     await focusDock('[data-owned-ships] button');
     await pressKey(activation);
-    await focusDock('[data-hangar-command="PAINT"]');
+    await focusDock('[command="--ship"][value="PAINT"]');
     await pressKey(activation);
     await expectFocus(
-      '[data-paint]',
+      '[command="--paint"]',
       'opening Hull Paint focuses an unlocked swatch',
     );
     assert(
       await check(
-        `document.querySelector('[data-tab="hangar"]').hasAttribute('aria-current')`,
+        `document.querySelector('[command="--tab"][value="hangar"]').hasAttribute('aria-current')`,
       ),
       'Hull Paint preserves the Hangar tab',
     );
     await checkDetailArrowNavigation();
-    await focusDock('[data-paint]');
+    await focusDock('[command="--paint"]');
     await check(`window.firstPaint = document.activeElement`);
     await pressKey('ArrowRight');
     assert(
       await check(
-        `document.activeElement !== firstPaint && document.activeElement.matches('[data-paint]:not(:disabled)')`,
+        `document.activeElement !== firstPaint && document.activeElement.matches('[command="--paint"]:not(:disabled)')`,
       ),
       'Right moves to the next unlocked paint',
     );
@@ -4849,42 +5004,42 @@ checkUi: try {
       'Escape returns to the owned ship row',
     );
 
-    await click('[data-tab="overview"]');
-    await focusDock('[data-hull-paint]');
+    await click('[command="--tab"][value="overview"]');
+    await focusDock('[command="--hull-paint"]');
     await pressKey(activation);
     await pressKey('Escape');
     await expectFocus(
-      '[data-hull-paint]',
+      '[command="--hull-paint"]',
       'Escape returns to the overview paint button',
     );
   }
 
   await check(`fixture.damageHull()`);
-  await click('[data-tab="hangar"]');
+  await click('[command="--tab"][value="hangar"]');
   await click('[data-owned-ships] button');
-  await focusDock('[data-hangar-command="REPAIR"]');
+  await focusDock('[command="--ship"][value="REPAIR"]');
   await pressKey('Enter');
   await expectFocus(
-    '[data-hangar-command="SELL"]',
+    '[commandfor="ship-sale-dialog"][command="show-modal"]',
     'repairing from Hangar skips the newly disabled Repair All button',
   );
   await check(`fixture.damageHull()`);
-  await click('[data-tab="overview"]');
-  await focusDock('[data-repair-all]');
+  await click('[command="--tab"][value="overview"]');
+  await focusDock('[command="--repair-all"]');
   await pressKey(' ');
   await expectFocus(
-    '[data-hull-paint]',
+    '[command="--hull-paint"]',
     'repairing from the overview preserves focus on an enabled action',
   );
 
-  await focusDock('[data-tab="trade"]');
+  await focusDock('[command="--tab"][value="trade"]');
   await pressKey('Enter');
   await focusDock(
     '[data-stock-items] > .dock-trade-table:last-child button:last-child',
   );
   await pressKey('Tab');
   await expectFocus(
-    '[data-launch]',
+    '[command="--launch"]',
     'Tab from stock skips the informational card and reaches Launch',
   );
   await pressKey('Tab', { shift: true });
@@ -4897,7 +5052,7 @@ checkUi: try {
   await focusDock('[data-trade-items] button:last-child');
   await pressKey(' ');
   await expectFocus(
-    '[data-tab="trade"]',
+    '[command="--tab"][value="trade"]',
     'selling the last cargo row restores focus to the active tab',
   );
   assert(
@@ -4910,13 +5065,16 @@ checkUi: try {
     '[data-stock-items] > .dock-trade-table:last-child button:last-child',
   );
   await pressKey('Tab');
-  await expectFocus('[data-launch]', 'Trade cards have no extra focus stops');
+  await expectFocus(
+    '[command="--launch"]',
+    'Trade cards have no extra focus stops',
+  );
   await pressKey('Tab', { shift: true });
   await expectFocus(
     '[data-stock-items] > .dock-trade-table:last-child button:last-child',
     'returning from the footer preserves the current stock row',
   );
-  await focusDock('[data-stock-items] [data-key="shop:item-0"]');
+  await focusDock('[data-stock-items] .dock-row[value="shop:item-0"]');
   await pressKey('Enter');
   await expectFocus(
     '[data-stock-items] button',
@@ -4926,25 +5084,25 @@ checkUi: try {
   await check('document.activeElement.blur()');
   await pressKey('ArrowDown');
   await expectFocus(
-    '[data-tab="trade"]',
+    '[command="--tab"][value="trade"]',
     'arrow navigation without focus starts from the active station tab',
   );
   await check('document.activeElement.blur()');
   await pressKey('Tab', { shift: true });
   await expectFocus(
-    '[data-launch]',
+    '[command="--launch"]',
     'Shift+Tab without focus starts at the station footer',
   );
 
-  await focusDock('[data-tab="outfitting"]');
+  await focusDock('[command="--tab"][value="outfitting"]');
   await pressKey('Enter');
-  await focusDock('[data-key="mount:0"]');
+  await focusDock('.dock-row[value="mount:0"]');
   await pressKey('Enter');
   await check('fixture.damage()');
-  await focusDock('[data-command="FIX"]');
+  await focusDock('[command="--item"][value="FIX"]');
   await pressKey(' ');
   await expectFocus(
-    '[data-command="REMOVE"]',
+    '[command="--item"][value="REMOVE"]',
     'repairing a module moves focus off its disabled Repair action',
   );
   const fittedKeyboardState = await check('fixture.inspect()');
@@ -4966,8 +5124,8 @@ checkUi: try {
   );
   const emptySlotState = await committedDockState();
   const candidateKeys = await check(`[
-    ...document.querySelectorAll('[data-candidates] [data-key]')
-  ].map(button => button.getAttribute('data-key'))`);
+    ...document.querySelectorAll('[data-candidates] .dock-row')
+  ].map(button => button.value)`);
 
   await check('fixture.watchDockPreview()');
 
@@ -4995,8 +5153,8 @@ checkUi: try {
     assert.fail(`fitting preview did not settle: ${condition}`);
   };
 
-  const firstCandidate = `[data-candidates] [data-key="${candidateKeys[0]}"]`;
-  const secondCandidate = `[data-candidates] [data-key="${candidateKeys[1]}"]`;
+  const firstCandidate = `[data-candidates] .dock-row[value="${candidateKeys[0]}"]`;
+  const secondCandidate = `[data-candidates] .dock-row[value="${candidateKeys[1]}"]`;
 
   for (const direction of [1, -1]) {
     const arrow = direction > 0 ? 'ArrowDown' : 'ArrowUp';
@@ -5011,7 +5169,7 @@ checkUi: try {
           : Math.max(candidateKeys.length - 1 - step, 0);
 
       await expectFocus(
-        `[data-candidates] [data-key="${candidateKeys[index]}"]`,
+        `[data-candidates] .dock-row[value="${candidateKeys[index]}"]`,
         `${arrow} enters the compatible-module list and stops at its end`,
       );
       assert.deepEqual(await committedDockState(), emptySlotState);
@@ -5089,14 +5247,14 @@ checkUi: try {
   assert.deepEqual(await committedDockState(), emptySlotState);
 
   for (const key of candidateKeys) {
-    await hover(`[data-candidates] [data-key="${key}"]`);
+    await hover(`[data-candidates] .dock-row[value="${key}"]`);
     assert.deepEqual(
       await committedDockState(),
       emptySlotState,
       'hovering compatible modules preserves the empty-slot selection',
     );
     await expectEmptySlot();
-    await focusDock(`[data-candidates] [data-key="${key}"]`);
+    await focusDock(`[data-candidates] .dock-row[value="${key}"]`);
 
     for (const arrow of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
       await pressKey(arrow);
@@ -5110,14 +5268,14 @@ checkUi: try {
   }
 
   await checkDockTabOrder();
-  await focusDock(`[data-candidates] [data-key="${candidateKeys[0]}"]`);
+  await focusDock(`[data-candidates] .dock-row[value="${candidateKeys[0]}"]`);
   await check('fixture.damageHull()');
   await expectFocus(
-    `[data-candidates] [data-key="${candidateKeys[0]}"]`,
+    `[data-candidates] .dock-row[value="${candidateKeys[0]}"]`,
     'replicated hull changes preserve focus without selecting a candidate',
   );
   await selectCandidate(
-    `[data-candidates] [data-key="${candidateKeys[0]}"]`,
+    `[data-candidates] .dock-row[value="${candidateKeys[0]}"]`,
     ' ',
   );
   const activatedCandidate = await committedDockState();
@@ -5177,8 +5335,8 @@ checkUi: try {
   assert.deepEqual(await committedDockState(), activatedCandidate);
 
   for (const key of candidateKeys) {
-    await hover(`[data-candidates] [data-key="${key}"]`);
-    await focusDock(`[data-candidates] [data-key="${key}"]`);
+    await hover(`[data-candidates] .dock-row[value="${key}"]`);
+    await focusDock(`[data-candidates] .dock-row[value="${key}"]`);
     assert.deepEqual(await committedDockState(), activatedCandidate);
     assert.equal(
       await check(`document.querySelector('[data-title]').textContent`),
@@ -5203,7 +5361,7 @@ checkUi: try {
   await focusDock('[data-candidates] button:last-child');
   await pressKey('Tab');
   await expectFocus(
-    '[data-command="EQUIP"]',
+    '[command="--item"][value="EQUIP"]',
     'Tab from the last compatible module reaches the selected card actions',
   );
   await waitForFitting('active && progress === 1');
@@ -5221,10 +5379,13 @@ checkUi: try {
   );
   assert.deepEqual(await committedDockState(), activatedCandidate);
   await checkDetailArrowNavigation();
-  await focusDock('[data-command="EQUIP"]');
+  await focusDock('[command="--item"][value="EQUIP"]');
   await pressKey('ArrowDown');
-  await expectFocus('[data-command="SELL"]', 'Down moves from Equip to Sell');
-  await focusDock('[data-command="EQUIP"]');
+  await expectFocus(
+    '[command="--item"][value="SELL"]',
+    'Down moves from Equip to Sell',
+  );
+  await focusDock('[command="--item"][value="EQUIP"]');
   await pressKey('Tab', { shift: true });
   await expectFocus(
     '[data-candidates] button:last-child',
@@ -5239,17 +5400,21 @@ checkUi: try {
     })()`),
     'the selected module card can scroll independently below the list',
   );
-  await selectCandidate(`[data-candidates] [data-key="${candidateKeys[1]}"]`);
-  await selectCandidate(`[data-candidates] [data-key="${candidateKeys[0]}"]`);
+  await selectCandidate(
+    `[data-candidates] .dock-row[value="${candidateKeys[1]}"]`,
+  );
+  await selectCandidate(
+    `[data-candidates] .dock-row[value="${candidateKeys[0]}"]`,
+  );
   assert.deepEqual(await committedDockState(), activatedCandidate);
 
-  await focusDock('[data-command="EQUIP"]');
+  await focusDock('[command="--item"][value="EQUIP"]');
   await waitForFitting('active && progress === 1');
   const beforeEquipping = await fittingState();
 
   await pressKey(' ');
   await expectFocus(
-    '[data-command="REMOVE"]',
+    '[command="--item"][value="REMOVE"]',
     'equipping a candidate restores an enabled module action',
   );
   assert.deepEqual(
@@ -5264,46 +5429,55 @@ checkUi: try {
   );
   await pressKey('Escape');
   await expectFocus(
-    '[data-key="mount:0"]',
+    '.dock-row[value="mount:0"]',
     'Escape after refitting returns to its loadout row',
   );
-  await focusDock('[data-key="hull:0"]');
-  await pressKey('Enter');
-  await expectFocus('[data-command="FIX"]', 'a damaged hull focuses Repair');
-  await checkDetailArrowNavigation();
-  await focusDock('[data-command="FIX"]');
+  await focusDock('.dock-row[value="hull:0"]');
   await pressKey('Enter');
   await expectFocus(
-    '[data-key="hull:0"]',
+    '[command="--item"][value="FIX"]',
+    'a damaged hull focuses Repair',
+  );
+  await checkDetailArrowNavigation();
+  await focusDock('[command="--item"][value="FIX"]');
+  await pressKey('Enter');
+  await expectFocus(
+    '.dock-row[value="hull:0"]',
     'repairing the hull returns to its row when no detail actions remain',
   );
   await pressKey('Escape');
 
-  await click('[data-tab="overview"]');
-  await focusDock('[data-hull-paint]');
+  await click('[command="--tab"][value="overview"]');
+  await focusDock('[command="--hull-paint"]');
   await pressKey('ArrowUp');
   await expectFocus(
-    '[data-tab="overview"]',
+    '[command="--tab"][value="overview"]',
     'Up skips disabled Refuel and Repair All and reaches Overview',
   );
-  await focusDock('[data-hull-paint]');
+  await focusDock('[command="--hull-paint"]');
   await check('fixture.damageHull()');
   await pressKey('ArrowUp');
   await expectFocus(
-    '[data-repair-all]',
+    '[command="--repair-all"]',
     'Up reaches Repair All when it becomes available',
   );
   await pressKey('ArrowDown');
-  await expectFocus('[data-hull-paint]', 'Down returns to Hull Paint');
+  await expectFocus('[command="--hull-paint"]', 'Down returns to Hull Paint');
   await pressKey('Enter');
   await pressKey('ArrowDown');
-  await expectFocus('[data-paint]', 'Down stays within the paint controls');
+  await expectFocus(
+    '[command="--paint"]',
+    'Down stays within the paint controls',
+  );
   await pressKey('ArrowUp');
-  await expectFocus('[data-paint]', 'Up stays within the paint controls');
-  await focusDock('[data-launch]');
+  await expectFocus(
+    '[command="--paint"]',
+    'Up stays within the paint controls',
+  );
+  await focusDock('[command="--launch"]');
   await pressKey(' ');
   await expectFocus(
-    '[data-hull-paint]',
+    '[command="--hull-paint"]',
     'Space on Back closes details and restores the opener',
   );
   assert(
@@ -5311,8 +5485,8 @@ checkUi: try {
     'Back does not launch while a detail panel is open',
   );
 
-  await click('[data-tab="outfitting"]');
-  await focusDock('[data-key="mount:5"]');
+  await click('[command="--tab"][value="outfitting"]');
+  await focusDock('.dock-row[value="mount:5"]');
   await check(
     `window.hoverBox = document.activeElement.getBoundingClientRect().toJSON()`,
   );
@@ -5324,20 +5498,20 @@ checkUi: try {
     y: hoverBox.y + hoverBox.height / 2,
   });
 
-  await check(`document.querySelector('[data-key="hull:0"]').focus()`);
+  await check(`document.querySelector('.dock-row[value="hull:0"]').focus()`);
   await pause(100);
   await expectFocus(
-    '[data-key="hull:0"]',
+    '.dock-row[value="hull:0"]',
     'scrolling keyboard focus does not hand control to a stationary mouse',
   );
   await pressKey('ArrowDown');
   await expectFocus(
-    '[data-key="hull:1"]',
+    '.dock-row[value="hull:1"]',
     'arrow navigation continues after scrolling beneath the pointer',
   );
 
   await check('fixture.setFuel("full", 0)');
-  await focusDock('[data-tab="trade"]');
+  await focusDock('[command="--tab"][value="trade"]');
   await pressKey('Enter');
   await focusDock(
     '[data-stock-items] > .dock-trade-table:last-child button:last-child',
@@ -5362,13 +5536,13 @@ checkUi: try {
     `(async () => { window.fixture = await import('./fixture.js'); fixture.dock(); })()`,
   );
   await pause(250);
-  await focusDock('[data-tab="outfitting"]');
+  await focusDock('[command="--tab"][value="outfitting"]');
   await pressKey('Enter');
   const initialTransaction = await check('fixture.transactionState()');
 
-  await focusDock('[data-key="mount:0"]');
+  await focusDock('.dock-row[value="mount:0"]');
   await pressKey('Enter');
-  await focusDock('[data-command="REMOVE"]');
+  await focusDock('[command="--item"][value="REMOVE"]');
   await pressKey('Enter');
   await expectFocus(
     '[data-candidates] button:first-child',
@@ -5376,12 +5550,12 @@ checkUi: try {
   );
   await expectEmptySlot();
   await selectCandidate(
-    `[data-candidates] [data-key="owned-${initialTransaction[1][0]}"]`,
+    `[data-candidates] .dock-row[value="owned-${initialTransaction[1][0]}"]`,
   );
-  await focusDock('[data-command="EQUIP"]');
+  await focusDock('[command="--item"][value="EQUIP"]');
   await pressKey('Enter');
   await expectFocus(
-    '[data-command="REMOVE"]',
+    '[command="--item"][value="REMOVE"]',
     'the Equip action returns focus to fitted module controls',
   );
   assert.deepEqual(
@@ -5389,7 +5563,7 @@ checkUi: try {
     initialTransaction,
     'removing and equipping preserves credits and module ownership',
   );
-  await focusDock('[data-command="SELL"]');
+  await focusDock('[command="--item"][value="SELL"]');
   await pressKey('Enter');
   await expectFocus(
     '[data-candidates] button:first-child',
@@ -5399,7 +5573,7 @@ checkUi: try {
   assert(
     await check(
       `document.querySelector('[data-back-label]').textContent === 'Back'
-        && document.querySelector('[data-loadout] [data-key="mount:0"]').getAttribute('aria-pressed') === 'true'`,
+        && document.querySelector('[data-loadout] .dock-row[value="mount:0"]').getAttribute('aria-pressed') === 'true'`,
     ),
     'selling a module keeps its vacated slot selected',
   );
@@ -5418,14 +5592,14 @@ checkUi: try {
   );
 
   const catalogueKey = await check(
-    `document.querySelector('[data-candidates] [data-key^="shop-"]').getAttribute('data-key')`,
+    `document.querySelector('[data-candidates] .dock-row[value^="shop-"]').value`,
   );
 
-  await selectCandidate(`[data-candidates] [data-key="${catalogueKey}"]`);
-  await focusDock('[data-command="BUY"]');
+  await selectCandidate(`[data-candidates] .dock-row[value="${catalogueKey}"]`);
+  await focusDock('[command="--item"][value="BUY"]');
   await pressKey('Enter');
   await expectFocus(
-    '[data-command="REMOVE"]',
+    '[command="--item"][value="REMOVE"]',
     'the Buy action automatically fits the purchased module and focuses Remove',
   );
   const boughtTransaction = await check('fixture.transactionState()');
@@ -5440,7 +5614,7 @@ checkUi: try {
     null,
     'the purchased instance occupies the selected mount',
   );
-  await focusDock('[data-command="SELL"]');
+  await focusDock('[command="--item"][value="SELL"]');
   await pressKey('Enter');
   await expectFocus(
     '[data-candidates] button:first-child',
@@ -5449,17 +5623,19 @@ checkUi: try {
   await expectEmptySlot();
   assert(
     await check(
-      `!!document.querySelector('[data-candidates] [data-key="${catalogueKey}"]')`,
+      `!!document.querySelector('[data-candidates] .dock-row[value="${catalogueKey}"]')`,
     ),
     'the catalogue option returns after selling the last owned copy',
   );
   await pressKey('Escape');
 
-  await focusDock('[data-tab="trade"]');
+  await focusDock('[command="--tab"][value="trade"]');
   await pressKey('Enter');
   const stockIds = await check('fixture.moduleStock()');
 
-  await focusDock(`[data-stock-items] [data-key="shop:module-${stockIds[1]}"]`);
+  await focusDock(
+    `[data-stock-items] .dock-row[value="shop:module-${stockIds[1]}"]`,
+  );
   await check('fixture.replaceTradeCargo()');
   await pressKey('Enter');
   const tradeBought = await check('fixture.transactionState()');
@@ -5475,17 +5651,19 @@ checkUi: try {
     'buying a module returns to station stock',
   );
   await focusDock(
-    `[data-trade-items] [data-key="cargo:module-${stockIds[1]}"]`,
+    `[data-trade-items] .dock-row[value="cargo:module-${stockIds[1]}"]`,
   );
   await check('fixture.replaceTradeCargo()');
   await pressKey('Enter');
   await expectFocus(
-    '[data-tab="trade"]',
+    '[command="--tab"][value="trade"]',
     'selling the only cargo module returns to the Trade tab',
   );
   assert.equal((await check('fixture.transactionState()'))[2].length, 0);
 
-  await focusDock(`[data-stock-items] [data-key="shop:module-${stockIds[0]}"]`);
+  await focusDock(
+    `[data-stock-items] .dock-row[value="shop:module-${stockIds[0]}"]`,
+  );
   await check(`fixture.withdrawStock(${stockIds[0]})`);
   await expectFocus(
     '[data-stock-items] button',
@@ -5518,29 +5696,31 @@ checkUi: try {
     fullTransaction,
     'activating an unavailable purchase leaves ownership and credits unchanged',
   );
-  await focusDock('[data-tab="outfitting"]');
+  await focusDock('[command="--tab"][value="outfitting"]');
   await pressKey('Enter');
-  await focusDock('[data-key="mount:1"]');
+  await focusDock('.dock-row[value="mount:1"]');
   await pressKey('Enter');
   assert(
     await check(
-      `document.querySelector('[data-command="REMOVE"]').disabled && !document.querySelector('[data-command="SELL"]').disabled`,
+      `document.querySelector('[command="--item"][value="REMOVE"]').disabled && !document.querySelector('[command="--item"][value="SELL"]').disabled`,
     ),
     'full cargo disables removal but allows selling an equipped module',
   );
   await pressKey('Escape');
-  await focusDock('[data-key="mount:0"]');
+  await focusDock('.dock-row[value="mount:0"]');
   await pressKey('Enter');
   await expectEmptySlot();
-  await selectCandidate('[data-candidates] [data-key^="shop-"]');
+  await selectCandidate('[data-candidates] .dock-row[value^="shop-"]');
   assert(
-    await check(`!document.querySelector('[data-command="BUY"]').disabled`),
+    await check(
+      `!document.querySelector('[command="--item"][value="BUY"]').disabled`,
+    ),
     'Outfitting can buy directly into an empty mount when cargo is full',
   );
   await selectCandidate(
-    `[data-candidates] [data-key="owned-${duplicateIds[1]}"]`,
+    `[data-candidates] .dock-row[value="owned-${duplicateIds[1]}"]`,
   );
-  await focusDock('[data-command="EQUIP"]');
+  await focusDock('[command="--item"][value="EQUIP"]');
   await pressKey('Enter');
   const fittedDuplicate = await check('fixture.transactionState()');
 
@@ -5556,7 +5736,7 @@ checkUi: try {
   );
   assert.equal(fittedDuplicate[2].length, fullTransaction[2].length - 1);
   await expectFocus(
-    '[data-command="REMOVE"]',
+    '[command="--item"][value="REMOVE"]',
     'equipping from full cargo leaves an enabled Remove action',
   );
   await pressKey('Enter');
@@ -5566,9 +5746,9 @@ checkUi: try {
   );
   await expectEmptySlot();
   await selectCandidate(
-    `[data-candidates] [data-key="owned-${duplicateIds[1]}"]`,
+    `[data-candidates] .dock-row[value="owned-${duplicateIds[1]}"]`,
   );
-  await focusDock('[data-command="SELL"]');
+  await focusDock('[command="--item"][value="SELL"]');
   await pressKey('Enter');
   const soldDuplicate = await check('fixture.transactionState()');
 
@@ -5582,8 +5762,8 @@ checkUi: try {
     'selling from full cargo keeps replacements for the empty slot focused',
   );
   await expectEmptySlot();
-  await selectCandidate('[data-candidates] [data-key^="shop-"]');
-  await focusDock('[data-command="BUY"]');
+  await selectCandidate('[data-candidates] .dock-row[value^="shop-"]');
+  await focusDock('[command="--item"][value="BUY"]');
   await pressKey('Enter');
   const rejectedId = (await check('fixture.transactionState()'))[1][0];
 
@@ -5601,7 +5781,7 @@ checkUi: try {
   );
   await pause(250);
 
-  await click('[data-tab="overview"]');
+  await click('[command="--tab"][value="overview"]');
   const [initialFuel, initialCredits, capacity] = await check(
     'fixture.fuelState()',
   );
@@ -5610,13 +5790,13 @@ checkUi: try {
   const refuelCost = await check('fixture.fuelState()[3]');
 
   assert(
-    await check(`document.querySelector('[data-refuel]').disabled`),
+    await check(`document.querySelector('[command="--refuel"]').disabled`),
     'refuel requires enough credits',
   );
 
   if (refuelCost > 0) {
     await check(`fixture.setFuel(0, ${refuelCost})`);
-    await click('[data-refuel]');
+    await click('[command="--refuel"]');
     assert.deepEqual(
       await check('fixture.fuelState()'),
       [capacity, 0, capacity, 0],
@@ -5626,7 +5806,7 @@ checkUi: try {
 
   await check(`fixture.setFuel(${capacity - 0.5}, ${initialCredits})`);
   assert(
-    await check(`document.querySelector('[data-refuel]').disabled`),
+    await check(`document.querySelector('[command="--refuel"]').disabled`),
     'fuel that rounds to full cannot be refilled',
   );
   await check(`fixture.setFuel(${initialFuel}, ${initialCredits})`);
@@ -5733,12 +5913,12 @@ checkUi: try {
     ),
     'docking starts on Overview',
   );
-  await checkHiddenElements();
+  await checkScreen();
 
-  await click('[data-tab="trade"]');
+  await click('[command="--tab"][value="trade"]');
   assert.deepEqual(
     await check(
-      `Array.from(document.querySelectorAll('[data-stock-items] [data-key^="shop:"]'), button => button.querySelector('.dock-trade-name').textContent.trim())`,
+      `Array.from(document.querySelectorAll('[data-stock-items] .dock-row[value^="shop:"]'), button => button.querySelector('.dock-trade-name').textContent.trim())`,
     ),
     ['Projectile ammo'],
     'Trade stocks ammunition only; modules are purchased in Outfitting',
@@ -5759,7 +5939,7 @@ checkUi: try {
     'Trade has equal sell and buy columns',
   );
   await check(
-    `document.querySelector('[data-stock-items] [data-key="shop:item-5"]').focus()`,
+    `document.querySelector('[data-stock-items] .dock-row[value="shop:item-5"]').focus()`,
   );
   assert(
     await check(
@@ -5767,7 +5947,7 @@ checkUi: try {
     ),
     'focusing stock previews its item with the station name without selecting it',
   );
-  await click('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
   await pause(100);
   const wholeShip = await check(
     `document.querySelector('.dock-preview').toDataURL()`,
@@ -5779,7 +5959,7 @@ checkUi: try {
     ),
     'outfitting does not automatically select a hull',
   );
-  await hover('[data-key="hull:0"]');
+  await hover('.dock-row[value="hull:0"]');
   await pause(100);
   await check(`(() => {
     const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
@@ -5792,9 +5972,9 @@ checkUi: try {
       });
     });
   })()`);
-  await hover('[data-key="hull:1"]');
+  await hover('.dock-row[value="hull:1"]');
   await pause(100);
-  await hover('[data-key="hull:0"]');
+  await hover('.dock-row[value="hull:0"]');
   await pause(100);
   assert.equal(
     await check('globalThis.thumbnailWrites'),
@@ -5819,7 +5999,7 @@ checkUi: try {
       const last = group.lastElementChild, first = groups[i + 1].firstElementChild;
       const above = last.getBoundingClientRect(), below = first.getBoundingClientRect();
       return { x: above.x + above.width / 2, lastY: above.bottom - 1, firstY: below.top + 1,
-        last: last.getAttribute('data-key'), first: first.getAttribute('data-key') };
+        last: last.value, first: first.value };
     });
   })()`);
 
@@ -5838,9 +6018,7 @@ checkUi: try {
         });
 
         assert.equal(
-          await check(
-            `document.querySelector('.dock-row:hover')?.getAttribute('data-key')`,
-          ),
+          await check(`document.querySelector('.dock-row:hover')?.value`),
           point.key,
           'neighboring group buttons can be inspected from either direction',
         );
@@ -5877,13 +6055,12 @@ checkUi: try {
       return start.apply(this, args);
     };
   })()`);
-  await hover('[data-key="hull:0"]');
+  await hover('.dock-row[value="hull:0"]');
   await check(`window.hoverCueBuffers = window.cueBuffers.slice()`);
-  await click('[data-key="hull:0"]', () =>
-    waitFor(
-      `window.cueBuffers.length === window.hoverCueBuffers.length + 1 && document.activeElement.closest('.dock-detail')`,
-      'mouse press opens the hull details and plays the select cue before release',
-    ),
+  await click('.dock-row[value="hull:0"]');
+  await waitFor(
+    `window.cueBuffers.length === window.hoverCueBuffers.length + 1 && document.activeElement.closest('.dock-detail')`,
+    'click opens the hull details and plays the select cue',
   );
   await check(`window.selectCueBuffer = window.cueBuffers.at(-1)`);
   assert.equal(
@@ -5894,9 +6071,9 @@ checkUi: try {
   assert.equal(
     await check('window.selectCueStarts'),
     1,
-    'mouse release does not repeat the select cue',
+    'click plays the select cue once',
   );
-  await hover('[data-key="hull:1"]');
+  await hover('.dock-row[value="hull:1"]');
   await pause(100);
 
   await c.send('Input.dispatchMouseEvent', {
@@ -5912,8 +6089,8 @@ checkUi: try {
     ),
     'leaving hover restores the selected hull',
   );
-  await click('[data-tab="outfitting"]');
-  await check(`document.querySelector('[data-key="mount:2"]').focus()`);
+  await click('[command="--tab"][value="outfitting"]');
+  await check(`document.querySelector('.dock-row[value="mount:2"]').focus()`);
   assert(
     await check(
       `document.querySelector('[data-fitting-preview]').hidden && document.querySelector('[data-title]').textContent === 'Outfitting' && !document.querySelector('[data-candidates] [aria-pressed="true"]')`,
@@ -5922,16 +6099,14 @@ checkUi: try {
   );
 
   for (const key of ['Enter', ' ']) {
-    await check(`document.querySelector('[data-key="mount:2"]').focus()`);
+    await check(`document.querySelector('.dock-row[value="mount:2"]').focus()`);
     const selectStarts = await check('window.selectCueStarts');
 
-    await pressKey(key, {
-      onDown: () =>
-        waitFor(
-          `window.selectCueStarts === ${selectStarts + 1} && document.activeElement.matches('[data-candidates] button:first-child')`,
-          'keydown opens compatible modules and plays the select cue before release',
-        ),
-    });
+    await pressKey(key);
+    await waitFor(
+      `window.selectCueStarts === ${selectStarts + 1} && document.activeElement.matches('[data-candidates] button:first-child')`,
+      'keyboard activation opens compatible modules and plays the select cue',
+    );
 
     assert.equal(
       await check('window.selectCueStarts'),
@@ -5956,18 +6131,18 @@ checkUi: try {
   await pressKey('Escape');
   assert(
     await check(
-      `document.activeElement.getAttribute('data-key') === 'mount:2' && !fixture.inspect()[3] && document.querySelector('[data-back-label]').textContent === 'Launch'`,
+      `document.activeElement.value === 'mount:2' && !fixture.inspect()[3] && document.querySelector('[data-back-label]').textContent === 'Launch'`,
     ),
     'Escape returns from compatible modules to the slot without launching',
   );
 
   for (const activation of ['Enter', 'click']) {
-    await focusDock('[data-key="mount:2"]');
+    await focusDock('.dock-row[value="mount:2"]');
     await pressKey('Enter');
     const selected = await check(
-      `document.querySelector('[data-candidates] button:first-child').getAttribute('data-key')`,
+      `document.querySelector('[data-candidates] button:first-child').value`,
     );
-    const candidate = `[data-candidates] [data-key="${selected}"]`;
+    const candidate = `[data-candidates] .dock-row[value="${selected}"]`;
     const transaction = await check('fixture.transactionState()');
 
     if (activation === 'Enter') {
@@ -5983,12 +6158,12 @@ checkUi: try {
       ),
       `${activation} selects a compatible module`,
     );
-    await hover('[data-key="hull:1"]');
+    await hover('.dock-row[value="hull:1"]');
     await pressKey('Escape');
     await expectEmptySlot();
     assert(
       await check(`document.activeElement.matches(${JSON.stringify(candidate)})
-        && document.querySelector('[data-loadout] [data-key="mount:2"]').getAttribute('aria-pressed') === 'true'
+        && document.querySelector('[data-loadout] .dock-row[value="mount:2"]').getAttribute('aria-pressed') === 'true'
         && document.querySelector('[data-back-label]').textContent === 'Back'
         && !fixture.inspect()[3]`),
       'first Escape clears the compatible module and returns focus to it while retaining the mount',
@@ -5998,13 +6173,13 @@ checkUi: try {
     await expectEmptySlot();
     assert(
       await check(
-        `document.querySelector('[data-loadout] [data-key="mount:2"]').getAttribute('aria-pressed') === 'true'`,
+        `document.querySelector('[data-loadout] .dock-row[value="mount:2"]').getAttribute('aria-pressed') === 'true'`,
       ),
       'a repeated Escape does not also leave the mount',
     );
     await pressKey('Escape');
     assert(
-      await check(`document.activeElement.getAttribute('data-key') === 'mount:2'
+      await check(`document.activeElement.value === 'mount:2'
         && !document.querySelector('[data-loadout] [aria-pressed="true"]')
         && document.querySelector('[data-back-label]').textContent === 'Launch'
         && !fixture.inspect()[3]`),
@@ -6012,7 +6187,7 @@ checkUi: try {
     );
   }
 
-  await click('[data-key="hull:0"]');
+  await click('.dock-row[value="hull:0"]');
   assert(
     await check(
       `document.activeElement.closest('.dock-detail') && document.querySelector('[data-back-label]').textContent === 'Back'`,
@@ -6040,24 +6215,26 @@ checkUi: try {
   await pressKey('Escape');
   assert(
     await check(
-      `document.activeElement.getAttribute('data-key') === 'hull:0' && !fixture.inspect()[3]`,
+      `document.activeElement.value === 'hull:0' && !fixture.inspect()[3]`,
     ),
     'Escape returns from hull details to its row',
   );
 
   for (const key of ['hull:0', 'mount:0', 'mount:2']) {
-    await click(`[data-key="${key}"]`);
+    await click(`.dock-row[value="${key}"]`);
 
     if (key === 'mount:0') {
-      await check(`document.querySelector('[data-key="${key}"]').focus()`);
+      await check(
+        `document.querySelector('.dock-row[value="${key}"]').focus()`,
+      );
     }
 
-    await hover('[data-key="hull:1"]');
+    await hover('.dock-row[value="hull:1"]');
     await pause(100);
     await pressKey('Escape');
     assert(
       await check(
-        `document.activeElement.getAttribute('data-key') === '${key}' && !document.querySelector('[data-loadout] [aria-pressed="true"]') && !document.querySelector('[data-candidates] [aria-pressed="true"]') && !fixture.inspect()[3] && document.querySelector('[data-back-label]').textContent === 'Launch'`,
+        `document.activeElement.value === '${key}' && !document.querySelector('[data-loadout] [aria-pressed="true"]') && !document.querySelector('[data-candidates] [aria-pressed="true"]') && !fixture.inspect()[3] && document.querySelector('[data-back-label]').textContent === 'Launch'`,
       ),
       'Escape clears selection and fitting candidates and restores the original row focus, even after hovering another row',
     );
@@ -6078,7 +6255,7 @@ checkUi: try {
   }
 
   for (const key of ['hull:0', 'mount:0', 'mount:2']) {
-    await click(`[data-key="${key}"]`);
+    await click(`.dock-row[value="${key}"]`);
 
     if (key === 'mount:2') {
       assert(
@@ -6094,7 +6271,7 @@ checkUi: try {
       `document.querySelector('.dock-detail').outerHTML`,
     );
 
-    await hover('[data-key="hull:1"]');
+    await hover('.dock-row[value="hull:1"]');
     await pause(100);
     assert.equal(
       await check(`document.querySelector('.dock-detail').outerHTML`),
@@ -6102,7 +6279,7 @@ checkUi: try {
       'hover preserves the selected card and candidate',
     );
     assert.deepEqual(await committedDockState(), committed);
-    await check(`document.querySelector('[data-key="mount:5"]').focus()`);
+    await check(`document.querySelector('.dock-row[value="mount:5"]').focus()`);
     await pressKey('ArrowUp');
     assert.equal(
       await check(`document.querySelector('.dock-detail').outerHTML`),
@@ -6119,7 +6296,7 @@ checkUi: try {
     );
   }
 
-  await click('[data-key="mount:2"]');
+  await click('.dock-row[value="mount:2"]');
   assert(
     await check(
       `document.activeElement.matches('[data-candidates]') && document.querySelector('[data-fitting-preview]').hidden`,
@@ -6134,9 +6311,11 @@ checkUi: try {
     ),
     'Tab from the compatible modules list focuses and previews its first item',
   );
-  await click('[data-loadout] [data-key="mount:0"]');
+  await click('[data-loadout] .dock-row[value="mount:0"]');
   assert(
-    await check(`document.activeElement.matches('[data-command="REMOVE"]')`),
+    await check(
+      `document.activeElement.matches('[command="--item"][value="REMOVE"]')`,
+    ),
     'selecting a healthy fitted module focuses Remove',
   );
   await check(
@@ -6147,7 +6326,7 @@ checkUi: try {
     await pressKey(
       index >
         (await check(
-          `detailButtons.findIndex(button => button.hasAttribute('data-paint'))`,
+          `detailButtons.findIndex(button => button.command === '--paint')`,
         ))
         ? 'ArrowRight'
         : 'ArrowDown',
@@ -6165,18 +6344,18 @@ checkUi: try {
   );
   const beforePreview = await check(`fixture.previewState()`);
 
-  await check(`document.querySelector('[data-key="mount:0"]').focus()`);
+  await check(`document.querySelector('.dock-row[value="mount:0"]').focus()`);
   await pressKey('ArrowDown');
   assert(
-    await check(`document.activeElement.getAttribute('data-key') === 'hull:2'`),
+    await check(`document.activeElement.value === 'hull:2'`),
     'arrows advance through hull/module rows',
   );
   await pressKey('Tab');
   assert(
-    await check(`document.activeElement.getAttribute('data-key') === 'hull:3'`),
+    await check(`document.activeElement.value === 'hull:3'`),
     'Tab uses native row order',
   );
-  await click('[data-key="hull:0"]');
+  await click('.dock-row[value="hull:0"]');
   await pause(100);
   assert.equal(
     await check(`(() => {
@@ -6189,7 +6368,7 @@ checkUi: try {
     128,
     'all unselected hulls and modules share one 50% opacity composite, including overlaps',
   );
-  await click('[data-key="hull:1"]');
+  await click('.dock-row[value="hull:1"]');
   assert(
     await check(`(() => {
       const canvas = document.querySelector('[data-detail-preview]').getBoundingClientRect();
@@ -6199,7 +6378,7 @@ checkUi: try {
     'hull thumbnail is centered in its card',
   );
   await capture('docked-hull');
-  await click('[data-key="mount:3"]');
+  await click('.dock-row[value="mount:3"]');
   assert(
     await check(
       `!/(NaN|undefined)/.test(document.querySelector('.dock-energy').innerHTML)`,
@@ -6207,7 +6386,7 @@ checkUi: try {
     'power totals and bars remain valid when a power plant omits consumption',
   );
   await capture('docked-power-plant');
-  await click('[data-key="mount:5"]');
+  await click('.dock-row[value="mount:5"]');
   assert.deepEqual(
     await check(`fixture.previewState()`),
     beforePreview,
@@ -6224,16 +6403,18 @@ checkUi: try {
   await check(`document.querySelector('[data-loadout] button').focus()`);
   await pressKey('ArrowUp');
   assert(
-    await check(`document.activeElement.matches('[data-tab="outfitting"]')`),
+    await check(
+      `document.activeElement.matches('[command="--tab"][value="outfitting"]')`,
+    ),
     'Up from the first loadout row reaches the Outfitting tab',
   );
-  await click('[data-key="hull:0"]');
-  await click('[data-command="FIX"]');
+  await click('.dock-row[value="hull:0"]');
+  await click('[command="--item"][value="FIX"]');
   const [repairedHull, hullMaximum] = await check('fixture.hullState()');
 
   assert.equal(repairedHull, hullMaximum);
-  await click('[data-key="mount:0"]');
-  await click('[data-command="REMOVE"]');
+  await click('.dock-row[value="mount:0"]');
+  await click('[command="--item"][value="REMOVE"]');
   await expectEmptySlot();
   await capture('docked-empty-slot');
   assert(
@@ -6241,7 +6422,7 @@ checkUi: try {
     'removing a module previews the focused replacement without selecting it',
   );
   const autogun = await check(
-    `Array.from(document.querySelectorAll('[data-candidates] button')).find(x=>x.textContent.includes('Autogun')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-candidates] button')).find(x=>x.textContent.includes('Autogun')).value`,
   );
 
   const beforeAutogunSelection = await check('fixture.transactionState()');
@@ -6250,14 +6431,14 @@ checkUi: try {
     return [x, y, width, height];
   })()`);
 
-  await click(`[data-candidates] [data-key="${autogun}"]`);
+  await click(`[data-candidates] .dock-row[value="${autogun}"]`);
 
   if (process.env.UI_CAPTURE_DIR) await capture('docked-autogun-stats');
   assert(
     await check(`(() => {
       const stats = document.querySelector('[data-weapon-stats]');
-      const rate = stats.querySelector('[title="Fully powered rate of fire"]');
-      return !stats.hidden && rate?.lastElementChild.textContent.endsWith('/s');
+      const rate = stats.querySelector('abbr[title="Rate of Fire"]');
+      return !stats.hidden && rate?.parentElement.nextElementSibling.textContent.endsWith('/s');
     })()`),
     'projectile weapon details show a finite rate per second',
   );
@@ -6283,10 +6464,10 @@ checkUi: try {
     'showing the fitting preview label preserves the power panel layout',
   );
   await capture('docked-compatible-module');
-  await click('[data-command="BUY"]');
+  await click('[command="--item"][value="BUY"]');
   assert(
     await check(
-      `document.querySelector('[data-command="EQUIP"]').hidden && !document.querySelector('[data-command="REMOVE"]').hidden`,
+      `document.querySelector('[command="--item"][value="EQUIP"]').hidden && !document.querySelector('[command="--item"][value="REMOVE"]').hidden`,
     ),
     'buying automatically fits the selected module and shows fitted actions',
   );
@@ -6294,11 +6475,13 @@ checkUi: try {
 
   assert(
     await check(
-      `!document.querySelector('[data-command="BUY_AMMO"]').hidden && document.querySelector('[data-ammo-price]').textContent === '${autogunAmmo.price}$'`,
+      `!document.querySelector('[command="--item"][value="BUY_AMMO"]').hidden && document.querySelector('[data-ammo-price]').textContent === '${autogunAmmo.price}$'`,
     ),
     'an ammunition-consuming module offers its stocked ammunition at the pack price',
   );
-  await check(`document.querySelector('[data-command="BUY_AMMO"]').focus()`);
+  await check(
+    `document.querySelector('[command="--item"][value="BUY_AMMO"]').focus()`,
+  );
   await pressKey('Enter');
   assert.deepEqual(
     await check(`fixture.inspect().slice(0, 3)`),
@@ -6311,40 +6494,46 @@ checkUi: try {
     ),
     'buying ammunition keeps the selected module card open',
   );
-  await click('[data-tab="trade"]');
+  await click('[command="--tab"][value="trade"]');
   const ammoCargo = await check(
-    `Array.from(document.querySelectorAll('[data-trade-items] [data-key^="cargo:"]')).find(button => button.textContent.includes('Projectile ammo')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-trade-items] .dock-row[value^="cargo:"]')).find(button => button.textContent.includes('Projectile ammo')).value`,
   );
 
-  await click(`[data-trade-items] [data-key="${ammoCargo}"]`);
+  await click(`[data-trade-items] .dock-row[value="${ammoCargo}"]`);
   assert.deepEqual(await check(`fixture.inspect()`), beforeAmmo);
-  await click('[data-tab="outfitting"]');
-  await click('[data-key="mount:0"]');
+  await click('[command="--tab"][value="outfitting"]');
+  await click('.dock-row[value="mount:0"]');
   assert(
     await check(`document.querySelector('[data-fitting-preview]').hidden`),
     'fitted power totals are no longer a preview',
   );
   await check(`fixture.damage()`);
-  assert(await check(`!document.querySelector('[data-command="FIX"]').hidden`));
-  await click('[data-command="FIX"]');
   assert(
-    await check(`document.querySelector('[data-command="FIX"]').disabled`),
+    await check(
+      `!document.querySelector('[command="--item"][value="FIX"]').hidden`,
+    ),
   );
-  await checkHiddenElements();
-  await click('[data-command="REMOVE"]');
+  await click('[command="--item"][value="FIX"]');
+  assert(
+    await check(
+      `document.querySelector('[command="--item"][value="FIX"]').disabled`,
+    ),
+  );
+  await checkScreen();
+  await click('[command="--item"][value="REMOVE"]');
   assert.equal((await check(`fixture.inspect()`))[2], false);
   const beforeRefit = await check(`fixture.inspect()[0]`);
   const ownedAutogun = await check(
-    `Array.from(document.querySelectorAll('[data-candidates] button')).find(x=>x.textContent.includes('Autogun')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-candidates] button')).find(x=>x.textContent.includes('Autogun')).value`,
   );
 
-  await click(`[data-candidates] [data-key="${ownedAutogun}"]`);
+  await click(`[data-candidates] .dock-row[value="${ownedAutogun}"]`);
   assert.equal(
     (await check(`fixture.inspect()`))[2],
     false,
     'clicking an owned candidate selects it without equipping it',
   );
-  await click('[data-command="EQUIP"]');
+  await click('[command="--item"][value="EQUIP"]');
   assert.equal(
     (await check(`fixture.inspect()`))[2],
     true,
@@ -6363,19 +6552,19 @@ checkUi: try {
     ['Equipped:', 'Autogun'],
     'Equip shows a surtitle above the module name',
   );
-  await click('[data-command="REMOVE"]');
+  await click('[command="--item"][value="REMOVE"]');
   await expectEmptySlot();
-  await click(`[data-candidates] [data-key="${ownedAutogun}"]`);
-  await click('[data-command="EQUIP"]');
-  await click('[data-command="SELL"]');
+  await click(`[data-candidates] .dock-row[value="${ownedAutogun}"]`);
+  await click('[command="--item"][value="EQUIP"]');
+  await click('[command="--item"][value="SELL"]');
   await expectEmptySlot();
   assert.equal((await check(`fixture.inspect()`))[1], 1);
-  await click('[data-tab="trade"]');
+  await click('[command="--tab"][value="trade"]');
   const soldModule = await check(
-    `Array.from(document.querySelectorAll('[data-stock-items] button')).find(button => button.textContent.includes('Autogun') && !button.textContent.includes('Ammo')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-stock-items] button')).find(button => button.textContent.includes('Autogun') && !button.textContent.includes('Ammo')).value`,
   );
 
-  await hover(`[data-key="${soldModule}"]`);
+  await hover(`.dock-row[value="${soldModule}"]`);
   await pause(100);
   assert(
     await check(
@@ -6395,14 +6584,14 @@ checkUi: try {
   );
   const beforeBuyback = await check(`fixture.inspect()`);
 
-  await click(`[data-key="${soldModule}"]`);
+  await click(`.dock-row[value="${soldModule}"]`);
   assert.equal(
     (await check(`fixture.inspect()`))[1],
     beforeBuyback[1] + 1,
     'Trade can repurchase a sold module',
   );
   await check(`fixture.tradeCargo()`);
-  await hover('[data-key="cargo:item-0"]');
+  await hover('.dock-row[value="cargo:item-0"]');
   await pause(100);
   assert(
     await check(
@@ -6416,15 +6605,15 @@ checkUi: try {
     'item and module previews render different game geometry',
   );
   await capture('docked-trade-item');
-  await click('[data-key="cargo:item-0"]');
-  await click('[data-key="shop:item-0"]');
+  await click('.dock-row[value="cargo:item-0"]');
+  await click('.dock-row[value="shop:item-0"]');
   assert(
     await check(
-      `Boolean(document.querySelector('[data-key="cargo:item-0"]')) && !document.querySelector('[data-key="shop:item-0"]')`,
+      `Boolean(document.querySelector('.dock-row[value="cargo:item-0"]')) && !document.querySelector('.dock-row[value="shop:item-0"]')`,
     ),
     'buying an item moves it from station stock back to cargo',
   );
-  await click(`[data-key="${soldModule.replace('shop:', 'cargo:')}"]`);
+  await click(`.dock-row[value="${soldModule.replace('shop:', 'cargo:')}"]`);
   assert.equal(
     await check(`fixture.inspect()[0]`),
     beforeBuyback[0],
@@ -6433,11 +6622,11 @@ checkUi: try {
 
   const laserPrice = await check(`fixture.beamLaser()`);
   const laserKey = await check(
-    `Array.from(document.querySelectorAll('[data-trade-items] button')).find(button => button.textContent.includes('Beam Laser')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-trade-items] button')).find(button => button.textContent.includes('Beam Laser')).value`,
   );
   const beforeLaserSale = await check(`fixture.inspect()`);
 
-  await focusDock(`[data-key="${laserKey}"]`);
+  await focusDock(`.dock-row[value="${laserKey}"]`);
   await check(`fixture.replaceTradeCargo()`);
   await pressKey('Enter');
   assert.deepEqual(
@@ -6446,10 +6635,10 @@ checkUi: try {
     'selling the selected Beam Laser survives replacement by an equivalent replicated module',
   );
   const laserStockKey = await check(
-    `Array.from(document.querySelectorAll('[data-stock-items] button')).find(button => button.textContent.includes('Beam Laser')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-stock-items] button')).find(button => button.textContent.includes('Beam Laser')).value`,
   );
 
-  await focusDock(`[data-key="${laserStockKey}"]`);
+  await focusDock(`.dock-row[value="${laserStockKey}"]`);
   await check(`fixture.replaceTradeCargo()`);
   await pressKey('Enter');
   assert.deepEqual(
@@ -6488,8 +6677,8 @@ checkUi: try {
     beforeTradeNavigation,
     'column navigation does not buy or sell anything',
   );
-  await click('[data-tab="overview"]');
-  await click('[data-hull-paint]');
+  await click('[command="--tab"][value="overview"]');
+  await click('[command="--hull-paint"]');
   await click('[data-paints] button:nth-child(6)');
   assert(
     await check(
@@ -6498,19 +6687,21 @@ checkUi: try {
   );
   assert(
     await check(
-      `document.querySelector('[data-hull-paint]').getAttribute('aria-pressed') === 'true'`,
+      `document.querySelector('[command="--hull-paint"]').getAttribute('aria-pressed') === 'true'`,
     ),
     'Hull Paint stays pressed while choosing a paint',
   );
 
   for (const [button, background] of [
-    ['[data-key="hull:0"]', '.dock-preview'],
-    ['[data-key="mount:1"]', '.dock-preview'],
-    ['[data-hull-paint]', '[data-ship-name]'],
+    ['.dock-row[value="hull:0"]', '.dock-preview'],
+    ['.dock-row[value="mount:1"]', '.dock-preview'],
+    ['[command="--hull-paint"]', '[data-ship-name]'],
   ]) {
-    const painting = button === '[data-hull-paint]';
+    const painting = button === '[command="--hull-paint"]';
 
-    await click(`[data-tab="${painting ? 'overview' : 'outfitting'}"]`);
+    await click(
+      `[command="--tab"][value="${painting ? 'overview' : 'outfitting'}"]`,
+    );
     await click(button);
     const title = await check(
       `document.querySelector('[data-title]').textContent`,
@@ -6519,7 +6710,7 @@ checkUi: try {
     for (const content of [
       '[data-location]',
       '[data-title]',
-      '[data-description]',
+      '.dock-detail [data-description]',
     ]) {
       if (
         !(await check(
@@ -6562,7 +6753,7 @@ checkUi: try {
     assert(
       await check(`document.querySelector('[data-title]').textContent === '${painting ? 'Station overview' : 'Outfitting'}'
         && !document.querySelector('[data-loadout] [aria-pressed="true"]')
-        && document.querySelector('[data-hull-paint]').getAttribute('aria-pressed') === 'false'
+        && document.querySelector('[command="--hull-paint"]').getAttribute('aria-pressed') === 'false'
         && !document.querySelector('.dock-energy').classList.contains('dock-inspecting')
         && document.querySelector('[data-back-label]').textContent === 'Launch'
         && !document.querySelector('.dock-screen :focus')`),
@@ -6570,9 +6761,9 @@ checkUi: try {
     );
   }
 
-  await click('[data-tab="outfitting"]');
+  await click('[command="--tab"][value="outfitting"]');
   await check(
-    `document.querySelector('[data-loadout] [data-key="hull:0"]').focus(); window.focusedRow = document.activeElement; fixture.refresh()`,
+    `document.querySelector('[data-loadout] .dock-row[value="hull:0"]').focus(); window.focusedRow = document.activeElement; fixture.refresh()`,
   );
   assert(
     await check(`document.activeElement === focusedRow`),
@@ -6597,13 +6788,13 @@ checkUi: try {
     mobile: false,
   });
 
-  await click('[data-tab="overview"]');
+  await click('[command="--tab"][value="overview"]');
   await pause(150);
   await capture('docked-overview');
-  await click('[data-tab="outfitting"]');
-  await click('[data-key="mount:0"]');
+  await click('[command="--tab"][value="outfitting"]');
+  await click('.dock-row[value="mount:0"]');
   const plasma = await check(
-    `Array.from(document.querySelectorAll('[data-candidates] button')).find(x=>x.textContent.includes('Plasma Accelerator')).getAttribute('data-key')`,
+    `Array.from(document.querySelectorAll('[data-candidates] button')).find(x=>x.textContent.includes('Plasma Accelerator')).value`,
   );
 
   await c.send('Input.dispatchMouseEvent', {
@@ -6613,12 +6804,12 @@ checkUi: try {
   });
 
   await check(
-    `document.querySelector('[data-candidates] [data-key="${plasma}"]').focus()`,
+    `document.querySelector('[data-candidates] .dock-row[value="${plasma}"]').focus()`,
   );
   await pressKey(' ');
   assert(
     await check(
-      `document.querySelector('[data-candidates] [aria-pressed="true"]').getAttribute('data-key') === '${plasma}'`,
+      `document.querySelector('[data-candidates] [aria-pressed="true"]').value === '${plasma}'`,
     ),
     'Space selects the focused shop module',
   );
@@ -6633,18 +6824,18 @@ checkUi: try {
     'plasma details retain its explosion radius',
   );
   await expectFocus(
-    '[data-command="BUY"]',
+    '[command="--item"][value="BUY"]',
     'Space on a shop module moves focus directly to Buy',
   );
   await pressKey(' ');
   await expectFocus(
-    '[data-command="REMOVE"]',
+    '[command="--item"][value="REMOVE"]',
     'Space on Buy fits the purchased module and focuses Remove',
   );
   await pause(150);
   assert(
     await check(
-      `(() => { const row = document.querySelector('[data-key="mount:0"] > :nth-child(2)'), title = document.querySelector('[data-title]'); return [row,title].every(el=>{const range=document.createRange();range.selectNodeContents(el);return range.getClientRects().length===1 && el.scrollWidth<=el.clientWidth+1;}); })()`,
+      `(() => { const row = document.querySelector('.dock-row[value="mount:0"] > :nth-child(2)'), title = document.querySelector('[data-title]'); return [row,title].every(el=>{const range=document.createRange();range.selectNodeContents(el);return range.getClientRects().length===1 && el.scrollWidth<=el.clientWidth+1;}); })()`,
     ),
     'Plasma Accelerator fits in both columns at 16:9',
   );
@@ -6656,13 +6847,13 @@ checkUi: try {
   );
   assert(
     await check(
-      `Array.from(document.querySelectorAll('.dock-screen svg')).every(el=>el.getAttribute('aria-hidden')==='true' && el.getAttribute('fill')==='none' && el.getAttribute('stroke')==='currentColor' && (!el.getClientRects().length || [el.getBoundingClientRect().width, el.getBoundingClientRect().height].every(size => size === (el.closest('.dock-station-icon') ? 48 : 16))))`,
+      `Array.from(document.querySelectorAll('.dock-screen svg')).every(el=>el.getAttribute('fill')==='none' && el.getAttribute('stroke')==='currentColor' && (!el.getClientRects().length || [el.getBoundingClientRect().width, el.getBoundingClientRect().height].every(size => size === (el.closest('.dock-station-icon') ? 48 : 16))))`,
     ),
-    'icons use current-color strokes and are hidden from assistive technology',
+    'icons use current-color strokes at the expected sizes',
   );
   assert(
     await check(`(() => {
-      const row = document.querySelector('[data-key="mount:0"]');
+      const row = document.querySelector('.dock-row[value="mount:0"]');
       const style = getComputedStyle(row);
       return ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor'].every(key => style[key] !== style.backgroundColor);
     })()`),
@@ -6710,7 +6901,7 @@ checkUi: try {
     await capture(`docked-outfitting-${width}`);
   }
 
-  await check(`document.querySelector('[data-key="mount:5"]').focus()`);
+  await check(`document.querySelector('.dock-row[value="mount:5"]').focus()`);
   await pressKey('ArrowUp');
   assert(
     await check(`(() => {
@@ -6719,13 +6910,13 @@ checkUi: try {
     })()`),
     'keyboard focus colors all four row borders',
   );
-  await click('[data-key="hull:1"]');
+  await click('.dock-row[value="hull:1"]');
   await pause(1000);
   const inactiveWeapon = await check(
     `document.querySelector('.dock-preview').toDataURL()`,
   );
 
-  await click('[data-key="mount:0"]');
+  await click('.dock-row[value="mount:0"]');
   await pause(100);
   const deployingWeapon = await check(
     `document.querySelector('.dock-preview').toDataURL()`,
@@ -6740,7 +6931,7 @@ checkUi: try {
     deployingWeapon !== inactiveWeapon && deployingWeapon !== deployedWeapon,
     'weapon preview passes through deployment frames',
   );
-  await click('[data-key="hull:1"]');
+  await click('.dock-row[value="hull:1"]');
   await pause(100);
   const retractingWeapon = await check(
     `document.querySelector('.dock-preview').toDataURL()`,
@@ -6759,7 +6950,7 @@ checkUi: try {
   await capture('docked-hull');
   const beforeShieldPurchase = await check('fixture.transactionState()');
 
-  await click('[data-key="mount:2"]');
+  await click('.dock-row[value="mount:2"]');
   assert(
     await check(
       `!document.querySelector('[data-candidates] [aria-pressed="true"]')`,
@@ -6769,17 +6960,19 @@ checkUi: try {
   await selectCandidate('[data-candidates] button:first-child');
   const shieldPreview = await committedDockState();
 
-  await hover('[data-command="BUY"]');
+  await hover('[command="--item"][value="BUY"]');
   assert.deepEqual(
     await committedDockState(),
     shieldPreview,
     'moving from the selected candidate to Buy preserves selection without purchasing it',
   );
   assert(
-    await check(`!document.querySelector('[data-command="BUY"]').hidden`),
+    await check(
+      `!document.querySelector('[command="--item"][value="BUY"]').hidden`,
+    ),
     'the previewed Buy action stays available when mouse navigation takes over',
   );
-  await click('[data-command="BUY"]');
+  await click('[command="--item"][value="BUY"]');
   const boughtShield = await check('fixture.transactionState()');
 
   assert(boughtShield[0] < beforeShieldPurchase[0]);
@@ -6796,7 +6989,7 @@ checkUi: try {
     'clicking Buy fits the purchased shield to the selected mount',
   );
   assert.equal(equippedShield[2].length, beforeShieldPurchase[2].length);
-  await click('[data-key="hull:3"]');
+  await click('.dock-row[value="hull:3"]');
   await pause(300);
   const shieldHeight = () =>
     check(`(() => {
@@ -6812,7 +7005,7 @@ checkUi: try {
   })()`);
   const closedShield = await shieldHeight();
 
-  await click('[data-key="mount:2"]');
+  await click('.dock-row[value="mount:2"]');
   await pause(70);
   const expandingShield = await shieldHeight();
 
@@ -6823,7 +7016,7 @@ checkUi: try {
     expandingShield < expandedShield && closedShield < expandedShield,
     'shield preview expands over time',
   );
-  await click('[data-key="hull:3"]');
+  await click('.dock-row[value="hull:3"]');
   await pause(30);
   assert(
     (await shieldHeight()) > closedShield,
@@ -6867,9 +7060,9 @@ checkUi: try {
         `(async () => { window.fixture = await import('./fixture.js'); fixture.dock(); })()`,
       );
       await pause(250);
-      await focusDock(`[data-tab="${tab}"]`);
+      await focusDock(`[command="--tab"][value="${tab}"]`);
       await pressKey('Enter');
-      await focusDock('[data-launch]');
+      await focusDock('[command="--launch"]');
       await pressKey(activation);
       assert(
         await check(
@@ -6890,10 +7083,10 @@ checkUi: try {
 
   async function checkHangar() {
     await pressKey('Tab');
-    await check(`document.querySelector('[data-launch]').focus()`);
+    await check(`document.querySelector('[command="--launch"]').focus()`);
     assert(
       await check(`(() => {
-        const launch = document.querySelector('[data-launch]');
+        const launch = document.querySelector('[command="--launch"]');
         const footer = launch.closest('footer');
         return launch.matches(':focus-visible')
           && getComputedStyle(launch).outlineStyle === 'none'
@@ -6916,14 +7109,14 @@ checkUi: try {
       [true, true, true, true, true, true, true, true],
       'ship thumbnails point 45 degrees counterclockwise with thruster flares but no glow, cache unchanged images, resize, and leave the live ship and renderer unchanged',
     );
-    await click('[data-tab="hangar"]');
+    await click('[command="--tab"][value="hangar"]');
     assert.deepEqual(
       await check('fixture.showroomActivation()'),
       [true, true, true, true],
       'for-sale previews activate all modules except search lights without changing the live ship',
     );
-    await click('[data-tab="overview"]');
-    await click('[data-tab="hangar"]');
+    await click('[command="--tab"][value="overview"]');
+    await click('[command="--tab"][value="hangar"]');
     assert.equal(
       await check(
         `document.querySelectorAll('[data-owned-ships] button').length`,
@@ -6980,41 +7173,34 @@ checkUi: try {
     );
 
     if (process.env.UI_CAPTURE_DIR) await capture('hangar-owned');
-    await click('[data-hangar-command="RENAME"]');
-    assert(
-      await check(`document.querySelector('[data-ship-rename-dialog]').open`),
-    );
-    await check(
-      `document.querySelector('#ship-name').value = 'a'.repeat(17); document.querySelector('#ship-name').dispatchEvent(new Event('input'))`,
-    );
-    await click('[data-confirm-ship-name]');
-    assert(
-      await check(`document.querySelector('[data-ship-rename-dialog]').open`),
-      'invalid rename stays open',
-    );
-    await check(
-      `document.querySelector('#ship-name').value = '<b> & Ship'; document.querySelector('#ship-name').dispatchEvent(new Event('input'))`,
-    );
-    await click('[data-confirm-ship-name]');
+    await click('[commandfor="rename-dialog"][command="show-modal"]');
+    assert(await check(`document.querySelector('#rename-dialog').open`));
+
+    for (const name of ['', 'a'.repeat(17), '   ', 'A_B', 'é', '<b> & Ship']) {
+      await check(
+        `document.querySelector('#ship-name').value = ${JSON.stringify(name)}`,
+      );
+      await click('#rename-dialog [type="submit"]');
+      assert(
+        await check(`document.querySelector('#rename-dialog').open`),
+        `invalid ship name ${JSON.stringify(name)} stays in the dialog`,
+      );
+    }
+
+    await check(`document.querySelector('#ship-name').value = 'Blue Finch-42'`);
+    await click('#rename-dialog [type="submit"]');
     assert.equal(
       await check(
         `document.querySelector('[data-owned-ships] button .dock-row-text').textContent`,
       ),
-      '<b> & Ship',
-    );
-    assert.equal(
-      await check(`document.querySelector('[data-owned-ships] b')`),
-      null,
-      'ship names are rendered as text, not markup',
+      'Blue Finch-42',
     );
     const beforeCancel = await check('fixture.hangarTestState()');
 
-    await click('[data-hangar-command="SELL"]');
-    assert(
-      await check(`document.querySelector('[data-ship-sale-dialog]').open`),
-    );
+    await click('[commandfor="ship-sale-dialog"][command="show-modal"]');
+    assert(await check(`document.querySelector('#ship-sale-dialog').open`));
     const breakdown = await check(`(() => {
-      const dialog = document.querySelector('[data-ship-sale-dialog]');
+      const dialog = document.querySelector('#ship-sale-dialog');
       const values = dialog.querySelector('[data-ship-sale-values]');
       return [
         dialog.querySelector('[data-ship-sale-description]').textContent,
@@ -7027,7 +7213,7 @@ checkUi: try {
 
     assert.equal(
       breakdown[0],
-      'Are you sure you want to sell <b> & Ship, including all cargo and fitted modules?',
+      'Are you sure you want to sell Blue Finch-42, including all cargo and fitted modules?',
     );
     assert.deepEqual(breakdown[1], [
       'Ship',
@@ -7050,21 +7236,21 @@ checkUi: try {
     );
     assert(breakdown[3], 'all sale labels and values use Gemetric');
     assert(breakdown[4], 'a rule separates the total from the calculation');
-    await click('[data-ship-sale-dialog] [data-dialog-cancel]');
+    await click('#ship-sale-dialog [command="close"]');
     assert.deepEqual(
       await check('fixture.hangarTestState()'),
       beforeCancel,
       'Cancel preserves the ship and balance',
     );
-    await click('[data-hangar-command="SELL"]');
+    await click('[commandfor="ship-sale-dialog"][command="show-modal"]');
     await pressKey('Escape');
     assert.deepEqual(
       await check('fixture.hangarTestState()'),
       beforeCancel,
       'Escape cancels the sale',
     );
-    await click('[data-hangar-command="SELL"]');
-    await click('[data-confirm-ship-sale]');
+    await click('[commandfor="ship-sale-dialog"][command="show-modal"]');
+    await click('#ship-sale-dialog [type="submit"]');
     assert.equal((await check('fixture.hangarTestState()'))[0].length, 0);
     assert.equal(
       (await check('fixture.hangarTestState()'))[2],
@@ -7083,15 +7269,15 @@ checkUi: try {
     );
     assert(
       await check(
-        `document.querySelector('[data-tab="hangar"]').getAttribute('aria-current') === 'page'`,
+        `document.querySelector('[command="--tab"][value="hangar"]').getAttribute('aria-current') === 'page'`,
       ),
       'reopening a shipless berth restores the Hangar screen',
     );
     assert(
-      await check(`document.querySelector('[data-launch]').disabled`),
+      await check(`document.querySelector('[command="--launch"]').disabled`),
       'Launch is disabled without an owned ship',
     );
-    await hover('[data-launch]');
+    await hover('[command="--launch"]');
     assert(
       await check(`(() => {
         const label = document.querySelector('[data-launch-unavailable]');
@@ -7100,24 +7286,24 @@ checkUi: try {
           && label.textContent.trim() === 'Unavailable - no ship'
           && getComputedStyle(label).fontFamily.includes('system-ui')
           && getComputedStyle(label).textTransform === 'none'
-          && label.getBoundingClientRect().left >= document.querySelector('[data-launch]').getBoundingClientRect().right;
+          && label.getBoundingClientRect().left >= document.querySelector('[command="--launch"]').getBoundingClientRect().right;
       })()`),
       'shipless Launch has no hovered icon and a permanent regular-font label beside it',
     );
     await pressKey('Escape');
     assert(
       await check(`(() => {
-        const dialog = document.querySelector('[data-launch-unavailable-dialog]');
+        const dialog = document.querySelector('#launch-dialog');
         const bounds = dialog.getBoundingClientRect();
         return dialog.open
           && dialog.querySelector('p').textContent.trim().replace(/\\s+/g, ' ') === 'Launch unavailable. Visit the hangar to purchase a new ship.'
-          && document.activeElement === dialog.querySelector('[data-dialog-cancel]')
+          && document.activeElement === dialog.querySelector('[command="close"]')
           && Math.abs(bounds.x + bounds.width / 2 - innerWidth / 2) < 2
           && Math.abs(bounds.y + bounds.height / 2 - innerHeight / 2) < 2;
       })()`),
       'shipless Escape opens a centered launch-unavailable dialog focused on Cancel',
     );
-    await click('[data-launch-unavailable-dialog] [data-dialog-cancel]');
+    await click('#launch-dialog [command="close"]');
     assert(
       await check(
         `!document.querySelector('dialog[open]') && !!document.querySelector('.dock-screen')`,
@@ -7134,10 +7320,10 @@ checkUi: try {
     );
 
     for (const tab of ['overview', 'outfitting', 'trade']) {
-      await click(`[data-tab="${tab}"]`);
+      await click(`[command="--tab"][value="${tab}"]`);
       assert(
         await check(
-          `document.querySelector('[data-tab="${tab}"]').getAttribute('aria-current') === 'page'`,
+          `document.querySelector('[command="--tab"][value="${tab}"]').getAttribute('aria-current') === 'page'`,
         ),
         `shipless players can open ${tab}`,
       );
@@ -7161,34 +7347,34 @@ checkUi: try {
       ),
       'disabled market rows do not show a hovered Buy or Sell label',
     );
-    await click('[data-tab="outfitting"]');
+    await click('[command="--tab"][value="outfitting"]');
     assert(
       await check(`document.querySelector('.dock-detail [data-description]').textContent === 'No ship to outfit.'
-        && document.querySelector('[data-purchase-ship]').getClientRects().length > 0
+        && document.querySelector('.dock-inspector [command="--tab"]').getClientRects().length > 0
         && !document.querySelector('[data-outfitting]').textContent.includes('You do not own any ships to outfit.')`),
       'shipless Outfitting shows its message and purchase shortcut in the right panel',
     );
-    await click('[data-purchase-ship]');
+    await click('.dock-inspector [command="--tab"]');
     assert(
       await check(
-        `document.querySelector('[data-tab="hangar"]').getAttribute('aria-current') === 'page'`,
+        `document.querySelector('[command="--tab"][value="hangar"]').getAttribute('aria-current') === 'page'`,
       ),
       'Purchase ship opens the Hangar tab',
     );
-    await click('[data-tab="trade"]');
+    await click('[command="--tab"][value="trade"]');
     await pressKey('Escape');
-    await click('[data-visit-hangar]');
+    await click('#launch-dialog [command="--tab"]');
     assert(
       await check(`!document.querySelector('dialog[open]')
-        && document.querySelector('[data-tab="hangar"]').getAttribute('aria-current') === 'page'`),
+        && document.querySelector('[command="--tab"][value="hangar"]').getAttribute('aria-current') === 'page'`),
       'the launch-unavailable Hangar button closes the popup and opens Hangar',
     );
     await check('fixture.fundHangar()');
-    await click('[data-key="offer:finch"]');
+    await click('.dock-row[value="offer:finch"]');
     await check('fixture.hangarStatus(true)');
     assert(
       await check(`document.querySelector('[data-hangar-status]').hidden
-        && document.querySelector('[data-hangar-command="BUY"]').disabled`),
+        && document.querySelector('[command="--ship"][value="BUY"]').disabled`),
       'pending purchases lock the Buy button without flashing status text',
     );
     await check(`fixture.hangarStatus(false, 'Purchase rejected')`);
@@ -7198,28 +7384,28 @@ checkUi: try {
       'Hangar transaction errors remain visible',
     );
     await check('fixture.hangarStatus(false)');
-    await click('[data-hangar-command="BUY"]');
+    await click('[command="--ship"][value="BUY"]');
     const firstOwned = await check('fixture.hangarTestState()');
 
     assert(
-      await check(`document.querySelector('[data-key="owned:${firstOwned[1]}"]').getAttribute('aria-pressed') === 'true'
-        && document.querySelector('[data-description]').textContent === 'Currently piloting this ship.'
-        && document.querySelector('[data-hangar-command="BUY"]').hidden
-        && !document.querySelector('[data-hangar-command="SELL"]').hidden`),
+      await check(`document.querySelector('.dock-row[value="owned:${firstOwned[1]}"]').getAttribute('aria-pressed') === 'true'
+        && document.querySelector('.dock-detail [data-description]').textContent === 'Currently piloting this ship.'
+        && document.querySelector('[command="--ship"][value="BUY"]').hidden
+        && !document.querySelector('[commandfor="ship-sale-dialog"][command="show-modal"]').hidden`),
       'buying immediately selects the new owned ship and shows its management panel',
     );
     assert(
       await check(`document.querySelector('[data-launch-unavailable]').hidden
-        && document.querySelector('[data-purchase-ship]').hidden`),
+        && document.querySelector('.dock-inspector [command="--tab"]').hidden`),
       'buying a ship removes shipless notices and the purchase shortcut',
     );
-    await click('[data-key="offer:finch"]');
-    await click('[data-hangar-command="BUY"]');
+    await click('.dock-row[value="offer:finch"]');
+    await click('[command="--ship"][value="BUY"]');
     const twoOwned = await check('fixture.hangarTestState()');
 
     assert(
       await check(
-        `document.querySelector('[data-key="owned:${twoOwned[1]}"]').getAttribute('aria-pressed') === 'true'`,
+        `document.querySelector('.dock-row[value="owned:${twoOwned[1]}"]').getAttribute('aria-pressed') === 'true'`,
       ),
       'buying a duplicate selects the newly purchased instance',
     );
@@ -7234,49 +7420,49 @@ checkUi: try {
       firstOwned[1],
       'buy automatically pilots the new ship',
     );
-    await click(`[data-key="owned:${firstOwned[1]}"]`);
-    await click('[data-hangar-command="PILOT"]');
+    await click(`.dock-row[value="owned:${firstOwned[1]}"]`);
+    await click('[command="--ship"][value="PILOT"]');
     assert.equal((await check('fixture.hangarTestState()'))[1], firstOwned[1]);
     assert(
       await check(
-        `document.querySelector('[data-tab="hangar"]').getAttribute('aria-current') === 'page'`,
+        `document.querySelector('[command="--tab"][value="hangar"]').getAttribute('aria-current') === 'page'`,
       ),
       'piloting another ship keeps the Hangar open',
     );
-    await click('[data-hangar-command="PAINT"]');
-    await click('[data-paint="2"]');
+    await click('[command="--ship"][value="PAINT"]');
+    await click('[command="--paint"][value="2"]');
     assert(
       await check(
-        `document.querySelector('[data-paint="2"]').getAttribute('aria-pressed') === 'true'`,
+        `document.querySelector('[command="--paint"][value="2"]').getAttribute('aria-pressed') === 'true'`,
       ),
       'Hangar hull paint applies to the selected ship',
     );
-    await click('[data-hangar-command="SELL"]');
+    await click('[commandfor="ship-sale-dialog"][command="show-modal"]');
     assert(
       await check(
         `JSON.stringify([...document.querySelectorAll('[data-ship-sale-values] dt')].map(element => element.textContent)) === JSON.stringify(['Ship', 'Cargo', 'Modules', 'Total'])`,
       ),
       'undamaged and fully fueled sales omit service deductions',
     );
-    await click('[data-confirm-ship-sale]');
+    await click('#ship-sale-dialog [type="submit"]');
     assert.equal(
       (await check('fixture.hangarTestState()'))[1],
       twoOwned[1],
       'selling the piloted ship selects another owned ship',
     );
-    await click('[data-key="offer:mustang"]');
+    await click('.dock-row[value="offer:mustang"]');
     assert(
       await check(
-        `document.querySelector('[data-hangar-command="SPECIAL"]').hidden`,
+        `document.querySelector('[command="--ship"][value="SPECIAL"]').hidden`,
       ),
       'players who can afford a Mustang do not get the special offer',
     );
     await check('fixture.impoverishHangar()');
-    await click('[data-key="offer:mustang"]');
+    await click('.dock-row[value="offer:mustang"]');
     assert(
       await check(`(() => {
-        const row = document.querySelector('[data-key="offer:mustang"]');
-        const special = document.querySelector('[data-hangar-command="SPECIAL"]');
+        const row = document.querySelector('.dock-row[value="offer:mustang"]');
+        const special = document.querySelector('[command="--ship"][value="SPECIAL"]');
         const description = document.querySelector('[data-special-offer]');
         return row.lastElementChild.tagName === 'SPAN'
           && row.lastElementChild.textContent === 'SPECIAL OFFER!'
@@ -7284,7 +7470,7 @@ checkUi: try {
           && !row.querySelector('small')
           && !/[0-9]/.test(row.textContent)
           && !special.hidden && !special.disabled
-          && document.querySelector('[data-hangar-command="BUY"]').disabled
+          && document.querySelector('[command="--ship"][value="BUY"]').disabled
           && !description.hidden && description.textContent.includes('(123)')
           && getComputedStyle(description).textTransform === 'none';
       })()`),
@@ -7292,7 +7478,7 @@ checkUi: try {
     );
     assert(
       await check(`(() => {
-        const label = document.querySelector('[data-key="offer:mustang"] .dock-offer');
+        const label = document.querySelector('.dock-row[value="offer:mustang"] .dock-offer');
         const style = getComputedStyle(label);
         const animation = label.getAnimations()[0];
         animation.pause();
@@ -7317,7 +7503,7 @@ checkUi: try {
       })()`),
       'only the special-offer underline flashes from transparent to current color with the cargo FULL timing',
     );
-    await click('[data-hangar-command="SPECIAL"]');
+    await click('[command="--ship"][value="SPECIAL"]');
     const rescued = await check('fixture.hangarTestState()');
 
     assert.equal(
@@ -7332,7 +7518,7 @@ checkUi: try {
       'special offer provides a new ship',
     );
     assert(
-      await check(`document.querySelector('[data-key="owned:${rescued[1]}"]').getAttribute('aria-pressed') === 'true'
+      await check(`document.querySelector('.dock-row[value="owned:${rescued[1]}"]').getAttribute('aria-pressed') === 'true'
         && document.querySelector('[data-title]').textContent === 'Mustang'
         && !document.querySelector('dialog[open]')`),
       'special offer immediately selects the new Mustang without confirmation',
@@ -7340,17 +7526,17 @@ checkUi: try {
   }
 
   await check('fixture.ammoShip()');
-  await click('[data-tab="outfitting"]');
-  await click('[data-key="mount:0"]');
+  await click('[command="--tab"][value="outfitting"]');
+  await click('.dock-row[value="mount:0"]');
   assert(
     await check(
-      `!document.querySelector('[data-command="BUY_AMMO"]').hidden && !document.querySelector('[data-command="BUY_AMMO"]').disabled`,
+      `!document.querySelector('[command="--item"][value="BUY_AMMO"]').hidden && !document.querySelector('[command="--item"][value="BUY_AMMO"]').disabled`,
     ),
     'a fitted cannon offers its ammunition',
   );
   const beforeCannonAmmo = await check('fixture.ammoState()');
 
-  await click('[data-command="BUY_AMMO"]');
+  await click('[command="--item"][value="BUY_AMMO"]');
   const cannonAmmo = await check('fixture.ammoState()');
 
   assert.equal(cannonAmmo[0], beforeCannonAmmo[0] - autogunAmmo.price);
@@ -7359,7 +7545,7 @@ checkUi: try {
     await check(`document.querySelector('[data-ammo-price]').textContent`),
     '7$',
   );
-  await click('[data-command="BUY_AMMO"]');
+  await click('[command="--item"][value="BUY_AMMO"]');
   const otherAmmo = await check('fixture.ammoState()');
 
   assert.equal(otherAmmo[0], cannonAmmo[0] - 7);

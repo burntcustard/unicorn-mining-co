@@ -3,13 +3,17 @@ import {
   encodeServerControl,
 } from '../../../src/client/protocol/binary-control';
 import { emptyPlayerInput } from '../../../src/client/protocol/input';
-import type { ClientMessage } from '../../../src/client/protocol/network';
+import type {
+  ClientMessage,
+  GalacticMap,
+} from '../../../src/client/protocol/network';
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 const playerId = '01234567-89ab-cdef-0123-456789abcdef';
 
 const client: ClientMessage[] = [
   { type: 'sectorMap', position: { x: -12500.25, y: 62000.5 } },
+  { type: 'galacticMap' },
   { type: 'hangar', command: 'LIST', shipId: 0, value: '' },
   { type: 'hangar', command: 'BUY', shipId: 0, value: 'kestrel' },
   { type: 'hangar', command: 'RENAME', shipId: 2 ** 48, value: '🦄 <&> ship' },
@@ -96,6 +100,20 @@ const client: ClientMessage[] = [
   { type: 'activity' },
 ];
 
+const fullWelcome = {
+  type: 'welcome' as const,
+  playerNumber: 2,
+  shipId: 5,
+  serverTick: 80,
+  playerId,
+  worldSeed: 25,
+  spawn: { x: -400, y: 250 },
+  unlockedPaints: 486,
+  credits: 500,
+  displayName: 'aé🦄 <&>\u0000',
+  sectorName: 'Hippokoon',
+};
+
 const server = [
   {
     type: 'sectorMap' as const,
@@ -112,6 +130,18 @@ const server = [
       ...(kind === 'ship' ? { senderRole: 'admin' } : {}),
     })),
   },
+  {
+    type: 'galacticMap',
+    sectors: [
+      { id: 'patroclus', name: 'Axius', cell: [0, 0] },
+      { id: 'acamas', name: 'Méntor', cell: [-1, 1] },
+      { id: 'amphios', name: 'Dares', cell: [1, -1] },
+    ],
+    links: [[0, 2]],
+    wormholeLinks: [[0, 1]],
+    currentSector: 1,
+    enabledCount: 2,
+  } satisfies { type: 'galacticMap' } & GalacticMap,
   ...['user', 'owner', 'friendly', 'admin', 'hostile'].map((senderRole) => ({
     type: 'chat' as const,
     channel: 1,
@@ -137,18 +167,10 @@ const server = [
     cargoDemand,
   })),
   { type: 'profile' as const, displayName: 'aé🦄 <&>\u0000' },
+  fullWelcome,
   {
-    type: 'welcome' as const,
-    playerNumber: 2,
-    shipId: 5,
-    serverTick: 80,
-    playerId,
-    worldSeed: 25,
-    spawn: { x: -400, y: 250 },
-    unlockedPaints: 486,
-    credits: 500,
-    displayName: 'aé🦄 <&>\u0000',
-    sectorName: 'Hippokoon',
+    ...fullWelcome,
+    traversedWormholeIds: [2 ** 32 + 3, 2 ** 45 + 1],
   },
   {
     type: 'welcome' as const,

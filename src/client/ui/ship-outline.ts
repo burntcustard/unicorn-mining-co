@@ -22,15 +22,20 @@ export const shipOutlines = ({
     )
     .map((segment) => {
       const size = segment.flareSize;
-      const points = size
-        ? [
-            [0, -size],
-            [-size * 2.5, 0],
-            [0, size],
-          ]
-        : typeof segment.points === 'function'
-          ? segment.points(segment)
-          : segment.points;
+      let points: number[][];
+
+      if (size) {
+        points = [
+          [0, -size],
+          [-size * 2.5, 0],
+          [0, size],
+        ];
+      } else {
+        points =
+          typeof segment.points === 'function'
+            ? segment.points(segment)
+            : segment.points;
+      }
 
       return rotatePoints(
         points || [],

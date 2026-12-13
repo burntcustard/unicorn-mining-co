@@ -153,13 +153,15 @@ export class Ship extends Craft {
             ),
           )
         : 1;
-      const progress =
-        ramp *
-        (speedLimit
-          ? booster.cooldown > 0
-            ? Math.min(1, module.fireCooldown / booster.cooldown)
-            : 1
-          : Number(module.fireCooldown > booster.cooldown + 1e-9));
+      let boost = 1;
+
+      if (!speedLimit) {
+        boost = Number(module.fireCooldown > booster.cooldown + 1e-9);
+      } else if (booster.cooldown > 0) {
+        boost = Math.min(1, module.fireCooldown / booster.cooldown);
+      }
+
+      const progress = ramp * boost;
 
       return mount.health >= 1 &&
         mount.hull.health >= 1 &&
@@ -242,19 +244,17 @@ export class Ship extends Craft {
           module.rechargeDuration &&
           healthActivated < module.healthActivated - 1e-9);
 
-      return [
-        {
-          module,
-          value:
-            (firing
-              ? module.powerFiring
-              : module.powerCharging && charging
-                ? module.powerCharging
-                : active
-                  ? module.powerActivated
-                  : module.power) ?? 0,
-        },
-      ];
+      let value: number;
+
+      if (firing) {
+        value = module.powerFiring;
+      } else if (module.powerCharging && charging) {
+        value = module.powerCharging;
+      } else {
+        value = active ? module.powerActivated : module.power;
+      }
+
+      return [{ module, value: value ?? 0 }];
     });
   }
 
@@ -325,7 +325,8 @@ export class Ship extends Craft {
   }
 
   get fuelThrottle() {
-    return this.fuel <= 0 ? 0 : this.lowFuel ? flight.lowFuelSpeed : 1;
+    if (this.fuel <= 0) return 0;
+    return this.lowFuel ? flight.lowFuelSpeed : 1;
   }
 
   get refuelCost() {
@@ -652,12 +653,14 @@ export class Ship extends Craft {
       }
     } else if (action.action === 'paint') {
       const shades = paintColors[action.paint];
-      const module =
-        action.moduleId === undefined
-          ? undefined
-          : action.mount === undefined
+      let module: Module | 0 | undefined;
+
+      if (action.moduleId !== undefined) {
+        module =
+          action.mount === undefined
             ? this.modules.find(({ id }) => id === action.moduleId)
             : mount?.module;
+      }
 
       if (
         !shades ||
@@ -796,7 +799,7 @@ export class Ship extends Craft {
       for (const points of segment.mounts || []) {
         if (
           points.some((point) =>
-            point.fits.some((id) => moduleTypesById.get(id)?.forwardThrust),
+            point.fits.some((id) => moduleTypesById.get(id).forwardThrust),
           )
         ) {
           count++;
@@ -816,12 +819,14 @@ export class Ship extends Craft {
 
       for (const { module, health } of segment.mounts) {
         if (!module || !module.forwardThrust || health < 1) continue;
-        total +=
-          kind === 'forward'
-            ? module.forwardThrust
-            : kind === 'rotation'
-              ? module.rotationalThrust || 0
-              : module.fuelUsage || 0;
+
+        if (kind === 'forward') {
+          total += module.forwardThrust;
+        } else if (kind === 'rotation') {
+          total += module.rotationalThrust || 0;
+        } else {
+          total += module.fuelUsage || 0;
+        }
       }
     }
 
@@ -833,21 +838,24 @@ export class Ship extends Craft {
     this.turn = turn;
 
     this.segments.forEach((segment) => {
-      if (segment.module.forwardThrust) {
+      if (!segment.module.forwardThrust) return;
+
+      if (!turn) {
+        segment.active = forward;
+      } else if (segment.thrusterNozzleSide) {
         segment.active =
-          turn && segment.thrusterNozzleSide
-            ? turn === -segment.thrusterNozzleSide
-              ? 1
-              : forward * flight.steeringEase
-            : turn
-              ? Math.max(
-                  forward * (1 - Math.abs(turn) * (1 - flight.steeringEase)),
-                  Math.abs(turn) * flight.steeringEase,
-                )
-              : forward;
-        segment.active *=
-          this.launchThrottle * this.fuelThrottle * this.thrusterPower;
+          turn === -segment.thrusterNozzleSide
+            ? 1
+            : forward * flight.steeringEase;
+      } else {
+        segment.active = Math.max(
+          forward * (1 - Math.abs(turn) * (1 - flight.steeringEase)),
+          Math.abs(turn) * flight.steeringEase,
+        );
       }
+
+      segment.active *=
+        this.launchThrottle * this.fuelThrottle * this.thrusterPower;
     });
   }
 
@@ -895,21 +903,18 @@ export class Ship extends Craft {
 
     contacts.forEach((contact) => {
       const { collider, other } = contact;
-      const own =
-        collider.owner === this
-          ? collider
-          : other.owner === this
-            ? other
-            : undefined;
+      const own = collider.owner === this ? collider : other;
 
-      if (own?.segment?.module instanceof CargoHatch) {
+      if (own.owner !== this) return;
+
+      if (own.segment?.module instanceof CargoHatch) {
         own.segment.module.collect({ ship: this, contact, events, world });
       }
 
       const drillTip = own;
 
       if (
-        !drillTip?.segment ||
+        !drillTip.segment ||
         !(drillTip.segment.module instanceof HornDrill) ||
         !this.isDrillTip(drillTip)
       ) {
@@ -974,21 +979,19 @@ export class Ship extends Craft {
     const { ctx } = game;
     const pose = options.pose || this;
     const scaleDuration = portalSpec.transitScaleDuration / 1000;
-    const scale =
-      this.transitTime < 0
-        ? Math.min(1, -this.transitTime / scaleDuration)
-        : this.transitTime > 0
-          ? Math.max(
-              0,
-              Math.min(
-                1,
-                (scaleDuration +
-                  portalSpec.arrivalHoldDuration / 1000 -
-                  this.transitTime) /
-                  scaleDuration,
-              ),
-            )
-          : 1;
+    let scale = 1;
+
+    if (this.transitTime < 0) {
+      scale = Math.min(1, -this.transitTime / scaleDuration);
+    } else if (this.transitTime > 0) {
+      const remaining =
+        scaleDuration +
+        portalSpec.arrivalHoldDuration / 1000 -
+        this.transitTime;
+
+      scale = Math.max(0, Math.min(1, remaining / scaleDuration));
+    }
+
     const eased = easeProgress(scale);
 
     if (eased < 1e-8) return;

@@ -1,4 +1,42 @@
 import { withAlpha } from '../utilities/color';
+import { createPolygon } from '../utilities/polygon';
+import * as Vec from '../utilities/vector';
+
+export const cornerHexagonPath = ({
+  center,
+  reach,
+  cornerLength,
+}: {
+  center: Vec.Value;
+  reach: number;
+  cornerLength: number;
+}) => {
+  const path = new Path2D();
+  const fraction = cornerLength / reach;
+
+  const points = createPolygon({ pointCount: 6, radius: reach }).map(([x, y]) =>
+    Vec.create(center.x + x, center.y + y),
+  );
+
+  points.forEach((point, index) => {
+    const start = Vec.addScaled(
+      point,
+      Vec.subtract(points[(index + 5) % 6], point),
+      fraction,
+    );
+    const end = Vec.addScaled(
+      point,
+      Vec.subtract(points[(index + 1) % 6], point),
+      fraction,
+    );
+
+    path.moveTo(start.x, start.y);
+    path.lineTo(point.x, point.y);
+    path.lineTo(end.x, end.y);
+  });
+
+  return path;
+};
 
 export interface PathOutlineOptions {
   ctx: CanvasRenderingContext2D;
