@@ -13,6 +13,8 @@ fn find_max_separation(
     let transform = xf_b.detransform(xf_a);
     let mut best_index = 0;
     let mut max_separation = f64::NEG_INFINITY;
+    let vertices = b.base.vertices();
+    let mut support = 0;
     let count = a.base.count();
     for index in 0..count {
         let mut i = start + index;
@@ -24,16 +26,25 @@ fn find_max_separation(
         let offset = normal.dot(point);
         let mut separation = f64::INFINITY;
         if offset.is_finite() {
+            // A single vertex can prove that this edge cannot improve the result.
+            // Walk the full polygon when the preceding support vertex cannot.
+            if let Some(&vertex) = vertices.get(support) {
+                let witness = normal.dot(vertex) - offset;
+                if witness < max_separation || witness == max_separation && i >= best_index {
+                    continue;
+                }
+            }
             // Subtracting the same finite offset preserves projection order.
-            for &vertex in b.base.vertices() {
+            for (index, &vertex) in vertices.iter().enumerate() {
                 let candidate = normal.dot(vertex);
                 if candidate < separation {
                     separation = candidate;
+                    support = index;
                 }
             }
             separation -= offset;
         } else {
-            for &vertex in b.base.vertices() {
+            for &vertex in vertices {
                 let candidate = normal.dot(vertex) - offset;
                 if candidate < separation {
                     separation = candidate;

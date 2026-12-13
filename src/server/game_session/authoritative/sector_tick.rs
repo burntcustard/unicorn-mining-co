@@ -13,6 +13,10 @@ impl AuthoritativeSession {
     pub(super) fn refresh_sector_positions(&mut self, index: usize) {
         let sector = &mut self.sectors[index];
         sector.positions.clear();
+        #[cfg(feature = "benchmark-fixtures")]
+        sector
+            .positions
+            .extend_from_slice(sector.npcs.benchmark_miner_positions());
         sector.positions.extend(
             self.accounts
                 .values()
@@ -70,6 +74,10 @@ impl AuthoritativeSession {
         #[cfg(feature = "benchmark-fixtures")]
         self.update_pirate_benchmark(index);
         self.update_gate_access(index, duration);
+        #[cfg(feature = "benchmark-fixtures")]
+        if ticks > 1 {
+            self.record_npc_benchmark(index, benchmark_fixtures::NpcSample::BeforeCatchup);
+        }
         self.sectors[index].running.update(
             WorldStepOptions {
                 ticks,
@@ -82,7 +90,7 @@ impl AuthoritativeSession {
 
         self.run_npcs(index, NpcPhase::AfterTick);
         #[cfg(feature = "benchmark-fixtures")]
-        self.record_benchmarks(index);
+        self.record_benchmarks(index, ticks);
         self.sectors.commit_ids(index);
         self.finish_portals(index);
 

@@ -197,18 +197,35 @@ pub(super) fn send_snapshot(
             forced.push(docked);
         }
     }
+    let (focus, rules) = (account.ship_id, &catalog.simulation);
+    #[cfg(feature = "benchmark-fixtures")]
+    let (focus, rules) = if let Some((home, rules)) = sector.miner_watch.as_mut()
+        && let Some(miner) = sector.npcs.benchmark_miner(*home)
+        && let Some(entity) = world.entity(miner.ship_id)
+    {
+        // Center replication on the miner and keep the docked observer in range.
+        let position = entity.model.object().position;
+        let distance = position.distance(account.position).ceil() + 1.0;
+        let range = catalog.simulation.replication;
+        rules.replication.entity_load = distance.max(range.entity_load);
+        rules.replication.entity_unload = distance.max(range.entity_unload);
+        forced.push(miner.ship_id);
+        (miner.ship_id, &*rules)
+    } else {
+        (focus, rules)
+    };
     account
         .selection
         .set_snapshot_deltas(socket.snapshot_deltas());
     let selection = account.selection.select(
         &mut sector.view,
-        &catalog.simulation,
+        rules,
         SelectOptions {
             tick,
             load: plan.load,
             players: world.players.len(),
             position: account.position,
-            owned: account.ship_id,
+            owned: focus,
             force_update: &forced,
         },
     );

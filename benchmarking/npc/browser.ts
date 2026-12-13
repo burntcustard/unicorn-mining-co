@@ -279,7 +279,8 @@ export function installNPCCamera({
   label.id = 'npc-benchmark-debug';
   label.style.cssText =
     'position:fixed;z-index:29;white-space:pre-line;font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;pointer-events:none';
-  document.body.append(label);
+
+  if (!capturing) document.body.append(label);
 
   const visibleNPCs = () =>
     [

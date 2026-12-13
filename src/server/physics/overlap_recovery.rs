@@ -275,6 +275,15 @@ impl<T> World<T> {
         {
             return false;
         }
+        if contact.separation_until > 0.0
+            && self
+                .pairs
+                .get_mut(&contact.pair)
+                .expect("recovery contact pair is live")
+                .known_separated(contact, a, b)
+        {
+            return false;
+        }
         let mut manifold = Manifold::default();
         let slop = self.rules.linear_slop;
         evaluate(

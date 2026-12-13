@@ -376,6 +376,78 @@ try {
     }),
     /measured window must include/,
   );
+
+  const scenario = 'miner-active-4';
+
+  const readMiners = (captureTicks: { start: number; end: number }) =>
+    readNPCReport({ ...request, shipId: 3, scenario, captureTicks });
+
+  await writeFile(
+    join(directory, 'npc-3.json'),
+    JSON.stringify({
+      scenario,
+      items: 0,
+      maximumActive: 4,
+      requestedMiners: 4,
+      simulationStep: 0.1,
+      catchupBatches: [
+        { tick: 10, ticks: 3 },
+        { tick: 14, ticks: 3 },
+        { tick: 16, ticks: 2 },
+      ],
+      minerActivity: [
+        { tick: 10, roster: 4, airborne: 2, pirates: 0, collectors: 0 },
+        { tick: 12, roster: 4, airborne: 4, pirates: 2, collectors: 1 },
+        { tick: 16, roster: 3, airborne: 3, pirates: 0, collectors: 0 },
+      ],
+      events: [
+        { At: 950, Tick: 10, Kind: 'launch', ShipID: 7, ItemID: 0 },
+        { At: 950, Tick: 10, Kind: 'launch', ShipID: 8, ItemID: 0 },
+        { At: 960, Tick: 11, Kind: 'mine', ShipID: 7, ItemID: 10 },
+        { At: 970, Tick: 12, Kind: 'launch', ShipID: 9, ItemID: 0 },
+        { At: 970, Tick: 12, Kind: 'launch', ShipID: 10, ItemID: 0 },
+        { At: 970, Tick: 12, Kind: 'pickup', ShipID: 7, ItemID: 10 },
+        { At: 975, Tick: 14, Kind: 'pickup', ShipID: 7, ItemID: 11 },
+        { At: 980, Tick: 16, Kind: 'destroyed', ShipID: 7, ItemID: 0 },
+      ],
+    }),
+  );
+
+  const { mining } = await readMiners({ start: 10, end: 14 });
+
+  assert.partialDeepStrictEqual(mining, {
+    updateCalls: 2,
+    catchupTicks: 2,
+    meanAirborne: 3.5,
+    mined: { events: 1 },
+    pickedUp: { events: 2, miners: 1 },
+    destroyed: { events: 0 },
+    firstPickupSeconds: { samples: 1, mean: 0.2 },
+  });
+
+  // The launches at tick 12 apply to all three ticks of the catch-up.
+  assert.partialDeepStrictEqual(
+    (await readMiners({ start: 11, end: 14 })).mining,
+    {
+      updateCalls: 1,
+      meanRoster: 4,
+      meanAirborne: 4,
+    },
+  );
+
+  // The destruction at tick 16 only affects the final tick.
+  assert.partialDeepStrictEqual(
+    (await readMiners({ start: 14, end: 16 })).mining,
+    {
+      updateCalls: 1,
+      meanRoster: 3.5,
+      meanAirborne: 3.5,
+    },
+  );
+
+  await assert.rejects(readMiners({ start: 5, end: 7 }), /miner roster/);
+  await assert.rejects(readMiners({ start: 10, end: 11 }), /4 distinct miner/);
+  await assert.rejects(readMiners({ start: 10, end: 10 }), /positive miner/);
 } finally {
   if (previousManifest === undefined) {
     delete process.env.NPC_BENCHMARK_FIXTURE;

@@ -9,7 +9,7 @@ use crate::utilities::vector::Vector;
 use crate::utilities::vector_math::TransformValue;
 
 use super::body::{Position, Velocity};
-use super::{Body, BodyId, Fixture, FixtureId, PairKey, PhysicsRules};
+use super::{Body, BodyId, Fixture, FixtureId, PairId, PhysicsRules};
 
 const VELOCITY_IMPULSE_TOLERANCE: f64 = 1e-7;
 
@@ -69,7 +69,7 @@ pub struct Contact {
     pub physical: bool,
     pub(super) list_index: usize,
     pub(super) separation_until: f64,
-    pub(super) pair: PairKey,
+    pub(super) pair: PairId,
     pub(super) separation_cache: [u8; 2],
     pub(super) island: bool,
     pub(super) toi: f64,
@@ -92,6 +92,7 @@ impl Contact {
         first: (FixtureId, &Fixture<T>),
         second: (FixtureId, &Fixture<T>),
         list_index: usize,
+        pair: impl FnOnce(BodyId, BodyId) -> PairId,
     ) -> Self {
         let (a, b) = if matches!(
             (&first.1.shape, &second.1.shape),
@@ -115,7 +116,7 @@ impl Contact {
             physical: a.1.physical && b.1.physical,
             list_index,
             separation_until: 0.0,
-            pair: PairKey::new(a.1.body, b.1.body),
+            pair: pair(a.1.body, b.1.body),
             separation_cache: [0; 2],
             island: false,
             toi: 1.0,

@@ -143,39 +143,31 @@ impl Controller {
             }
             return Input::default();
         }
-        if self.state.activity == Activity::Stranded {
-            self.state.activity = Activity::Returning;
+        if matches!(
+            self.state.activity,
+            Activity::Stranded | Activity::Returning
+        ) {
+            return self.return_home(None, environment);
         }
-        if self.state.activity != Activity::Returning {
-            let reason = if ship.cargo_contents.len() >= ship.cargo_space {
-                Some(&dialog.cargo_full)
-            } else if ship.hull_segments < self.state.hull_segments
-                || ship.modules < self.state.modules
-            {
-                Some(&dialog.damaged)
-            } else if ship
-                .motion
-                .position
-                .distance_squared(self.state.home.position)
-                > rules.operating_radius * rules.operating_radius
-            {
-                Some(&dialog.outside_radius)
-            } else {
-                None
-            };
-            if let Some(reason) = reason {
-                self.return_home(reason, environment);
-            }
+        if ship.cargo_contents.len() >= ship.cargo_space {
+            return self.return_home(Some(&dialog.cargo_full), environment);
         }
-        if self.state.activity == Activity::Returning {
-            return self.return_controls(rules.operating_radius, environment);
+        if ship.hull_segments < self.state.hull_segments || ship.modules < self.state.modules {
+            return self.return_home(Some(&dialog.damaged), environment);
+        }
+        if ship
+            .motion
+            .position
+            .distance_squared(self.state.home.position)
+            > rules.operating_radius * rules.operating_radius
+        {
+            return self.return_home(Some(&dialog.outside_radius), environment);
         }
         for &id in &ship.cargo_contents {
             self.finish(id);
         }
         if self.state.items.is_empty() {
-            self.return_home(&dialog.finished, environment);
-            return self.return_controls(rules.operating_radius, environment);
+            return self.return_home(Some(&dialog.finished), environment);
         }
         if ship.launching {
             return Input {
@@ -186,13 +178,15 @@ impl Controller {
         if self.state.inspect.is_some() {
             return self.inspect_item(now, catalog, ship.motion, environment);
         }
-        let (item, target) = self.pickup_target(now, ship.motion, environment);
+        let (index, target) = self.pickup_target(now, ship.motion, environment);
+        let item = &self.state.items[index];
         if now - self.state.attempt_started_at + 1e-9 >= rules.pickup_timeout {
             environment.say(self.ship_id, &dialog.unreachable, Some(&item.name));
             self.finish(item.id);
             return Input::default();
         }
-        let distance_squared = ship.motion.position.distance_squared(item.position);
+        let (id, position) = (item.id, item.position);
+        let distance_squared = ship.motion.position.distance_squared(position);
         self.notice(
             now,
             ship.motion.position,
@@ -206,7 +200,7 @@ impl Controller {
             if distance_squared > rules.arrival_distance * rules.arrival_distance {
                 return self.steer(
                     Movement {
-                        position: item.position,
+                        position,
                         ..Movement::default()
                     },
                     rules.operating_radius,
@@ -227,7 +221,7 @@ impl Controller {
                 lines[self.state.missing.min(lines.len()) - 1],
                 None,
             );
-            self.finish(item.id);
+            self.finish(id);
             if self.state.items.is_empty() {
                 self.state.activity = Activity::Returning;
             }
@@ -237,14 +231,14 @@ impl Controller {
             .state
             .items
             .iter()
-            .filter(|position| position.id != item.id && !position.taken)
-            .filter_map(|position| environment.item(position.id).filter(|item| eligible(item)))
+            .filter(|item| item.id != id && !item.taken)
+            .filter_map(|item| environment.item(item.id).filter(|item| eligible(item)))
             .map(|item| item.position)
             .collect();
         let movement = environment.pickup_approach(
             ship.motion,
             self.state.home.position,
-            Movement::pickup(item.id, item.position, velocity),
+            Movement::pickup(id, position, velocity),
             next_positions,
         );
         environment.collect(
@@ -329,24 +323,23 @@ impl Controller {
         self.steer(movement, rules.operating_radius, environment)
     }
 
-    fn return_home(&mut self, reason: &[String], environment: &mut impl CollectorEnvironment) {
-        self.state.activity = Activity::Returning;
-        self.state.inspect = None;
-        environment.say(self.ship_id, reason, None);
-    }
-
-    fn return_controls(
+    fn return_home(
         &mut self,
-        radius: f64,
+        reason: Option<&[String]>,
         environment: &mut impl CollectorEnvironment,
     ) -> Input {
+        self.state.activity = Activity::Returning;
+        if let Some(reason) = reason {
+            self.state.inspect = None;
+            environment.say(self.ship_id, reason, None);
+        }
         let movement = environment.return_movement(
             self.ship_id,
             &self.state.home,
             self.state.home_id,
             &mut self.docking,
         );
-        self.steer(movement, radius, environment)
+        environment.steer(self.ship_id, &mut self.pilot, movement, None)
     }
 
     fn steer(
@@ -355,8 +348,7 @@ impl Controller {
         radius: f64,
         environment: &mut impl CollectorEnvironment,
     ) -> Input {
-        let area = (self.state.activity != Activity::Returning)
-            .then_some((self.state.home.position, radius));
+        let area = Some((self.state.home.position, radius));
         environment.steer(self.ship_id, &mut self.pilot, movement, area)
     }
 }

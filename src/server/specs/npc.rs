@@ -20,7 +20,9 @@ pub struct Miner {
     pub ship: String,
     pub operating_radius: f64,
     pub threat_radius: f64,
-    pub launch_interval: f64,
+    pub check_interval: f64,
+    pub launch_interval_min: f64,
+    pub launch_interval_max: f64,
     #[serde(default)]
     pub item_filter: Option<String>,
 }

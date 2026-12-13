@@ -428,7 +428,7 @@ const drawSector = () => {
       ctx.setLineDash([]);
       text(
         site.position,
-        `${connection.label} · ${destination?.name || 'reserved site'}`,
+        `${connection.label} - ${destination?.name || 'reserved site'}`,
         connection.color,
       );
 
@@ -491,7 +491,7 @@ const requestScene = () => {
   }
 
   if (state.view === 'world') {
-    status.textContent = `${map.enabled.length} initially enabled · ${map.sectors.length} total sectors · ${map.links.length} Jump Gate links · ${map.wormholeLinks.length} wormhole links`;
+    status.textContent = `${map.enabled.length} initially enabled, ${map.sectors.length} total sectors, ${map.links.length} Jump Gate links, ${map.wormholeLinks.length} wormhole links`;
     return;
   }
 
@@ -515,7 +515,7 @@ const requestScene = () => {
 
       scene = data.scene!;
       status.textContent = scene.overview
-        ? `${scene.fields.length} fields · ${scene.stations.length} stations · ${scene.wrecks.length} wrecks · ${Math.round(data.duration)} ms. ${scene.detailed ? `${scene.asteroids.length} asteroids.` : 'Zoom in for individual asteroids.'}`
+        ? `${scene.fields.length} fields, ${scene.stations.length} stations, ${scene.wrecks.length} wrecks in ${Math.round(data.duration)} ms. ${scene.detailed ? `${scene.asteroids.length} asteroids.` : 'Zoom in for individual asteroids.'}`
         : 'Zoom in to sample individual features.';
       redraw();
     };
@@ -573,7 +573,7 @@ const updateControls = () => {
   sectorInput.value = state.sectorId;
   const entry = sector();
 
-  parameters.textContent = `Seed ${entry.seed} · radii ${format(entry.radiusX)} × ${format(entry.radiusY)} · ${Math.round((entry.rotation * 180) / Math.PI)}° · ${((entry.radiusX * 2) / sectorGeneration.cruiseSpeed / 60).toFixed(1)} min across · ${map.links.filter((link) => link.sectors.includes(entry.id)).length} Jump Gates · ${map.wormholeLinks.filter((link) => link.sectors.includes(entry.id)).length} wormholes (including future connections)`;
+  parameters.textContent = `Seed ${entry.seed}, radii ${format(entry.radiusX)} × ${format(entry.radiusY)}, ${Math.round((entry.rotation * 180) / Math.PI)}°, ${((entry.radiusX * 2) / sectorGeneration.cruiseSpeed / 60).toFixed(1)} min across, ${map.links.filter((link) => link.sectors.includes(entry.id)).length} Jump Gates, ${map.wormholeLinks.filter((link) => link.sectors.includes(entry.id)).length} wormholes (including future connections)`;
 };
 
 const selectSector = (id: string) => {

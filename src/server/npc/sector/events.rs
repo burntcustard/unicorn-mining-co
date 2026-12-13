@@ -12,7 +12,7 @@ impl SectorNpcs {
     pub fn after_tick(&mut self, world: NpcWorld<'_>, events: &[SimulationEvent]) {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut access = WorldAccess::new(world, &mut self.access);
-        access.miners = self.miners_enabled.then_some(&mut self.miners);
+        access.miners = (!self.miners.is_empty()).then_some(&mut self.miners);
         self.pirates.items_collected(events, &catalog, &mut access);
         for controller in &mut self.collectors {
             controller.items_collected(events);

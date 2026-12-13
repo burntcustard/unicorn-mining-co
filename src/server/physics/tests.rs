@@ -2,11 +2,12 @@ use std::f64::consts::PI;
 
 use serde::Deserialize;
 
-use crate::collision::{ManifoldType, Shape};
+use crate::collision::{ManifoldType, PolygonShape, Shape};
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
 
-use super::{Body, ContactContext, ContactListener, FixtureOptions, World};
+use super::arena::Key;
+use super::{Body, BodyId, ContactContext, ContactListener, FixtureId, FixtureOptions, World};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 struct RecordedBody {
@@ -235,6 +236,96 @@ fn physics_world_replays_typescript_poses_and_contact_order() {
     }
 }
 
+fn add_circle(world: &mut World<()>, body: BodyId) -> FixtureId {
+    let circle = Shape::circle(Vector::ZERO, 1.0);
+    world
+        .create_fixture(body, circle, Default::default())
+        .unwrap()
+}
+
+#[test]
+fn body_pair_keeps_first_contact_orientation_until_last_fixture_is_removed() {
+    let mut world = World::new(&Catalog::load().unwrap().simulation);
+    let [a, b, c] = std::array::from_fn(|_| world.create_body());
+    let [a_box, b_box] = [a, b].map(|body| {
+        let shape = Shape::Polygon(PolygonShape::as_box(1.0, 1.0, 0.0));
+        world
+            .create_fixture(body, shape, Default::default())
+            .unwrap()
+    });
+    let [a_ball, b_ball, c_ball] = [a, b, c].map(|body| add_circle(&mut world, body));
+
+    // Polygon first means the two contacts between A and B have opposite orientations.
+    world.create_contact(a_ball, b_box, &mut ());
+    let pair = world.bodies[&a].pairs[0];
+    world.create_contact(a_box, c_ball, &mut ());
+    let other = world.bodies[&c].pairs[0];
+    world.create_contact(b_ball, a_box, &mut ());
+    let newest = world.contacts().next().unwrap();
+    assert_eq!((newest.body_a, newest.body_b, newest.pair), (a, b, pair));
+    assert_eq!(world.bodies[&a].pairs, [other, pair]);
+    assert_eq!((world.pairs[&pair].a, world.pairs[&pair].b), (b, a));
+
+    world.destroy_fixture(b_ball);
+    assert_eq!(world.bodies[&a].pairs, [pair, other]);
+    assert_eq!(world.pairs[&pair].contacts.len(), 1);
+    world.destroy_fixture(b_box);
+    assert_eq!(world.bodies[&a].pairs, [other]);
+    assert!(world.bodies[&b].pairs.is_empty());
+
+    let replacement = add_circle(&mut world, b);
+    world.create_contact(replacement, a_box, &mut ());
+    let new_pair = world.bodies[&b].pairs[0];
+    assert_eq!(new_pair.slot(), pair.slot());
+    assert!(world.pairs.get(&pair).is_none());
+    assert_eq!((world.pairs[&new_pair].a, world.pairs[&new_pair].b), (a, b));
+}
+
+#[test]
+fn equal_toi_impacts_follow_contact_creation_order_after_slot_reuse() {
+    struct Impacts(Vec<(BodyId, u64)>);
+    impl ContactListener<()> for Impacts {
+        fn pre_solve(&mut self, context: ContactContext<'_, ()>) {
+            let contact = context.contact;
+            if 0.0 < contact.toi
+                && contact.toi < 1.0
+                && !self.0.iter().any(|&(id, _)| id == contact.body_a)
+            {
+                self.0.push((contact.body_a, contact.toi.to_bits()));
+            }
+        }
+    }
+
+    let mut world = World::new(&Catalog::load().unwrap().simulation);
+    let [first, middle, last] = [0.0, 64.0, 128.0].map(|y| {
+        let moving = world.create_body();
+        let blocker = world.create_body();
+        world.set_transform(moving, Vector::new(0.0, y), 0.0);
+        world.set_transform(blocker, Vector::new(4.0, y), 0.0);
+        world.set_inverse_mass(moving, 1.0, 0.0);
+        world.body_mut(moving).unwrap().linear_velocity = Vector::new(6.0, 0.0);
+        let ball = add_circle(&mut world, moving);
+        let wall = add_circle(&mut world, blocker);
+        world.create_contact(ball, wall, &mut ());
+        moving
+    });
+
+    // Reuse the middle slot so neither ascending nor descending slot order works.
+    let old = world.bodies[&middle].contacts[0];
+    let contact = &world.contacts[&old];
+    let (ball, wall, blocker) = (contact.fixture_a, contact.fixture_b, contact.body_b);
+    world.destroy_fixture(wall);
+    let replacement = add_circle(&mut world, blocker);
+    world.create_contact(ball, replacement, &mut ());
+    assert_eq!(replacement.slot(), wall.slot());
+    assert_eq!(world.bodies[&middle].contacts[0].slot(), old.slot());
+
+    let mut impacts = Impacts(Vec::new());
+    world.step_with(1.0, 8, 3, &mut impacts);
+    let time = impacts.0[0].1;
+    assert_eq!(impacts.0, [(middle, time), (last, time), (first, time)]);
+}
+
 #[test]
 fn nearest_collision_neighbors_count_bodies_and_reconsider_exclusions() {
     let catalog = Catalog::load().unwrap();
@@ -245,7 +336,9 @@ fn nearest_collision_neighbors_count_bodies_and_reconsider_exclusions() {
         physical: false,
     };
     let center = world.create_body();
-    world.create_fixture(center, Shape::circle(Vector::ZERO, 20.0), options);
+    let center_fixture = world
+        .create_fixture(center, Shape::circle(Vector::ZERO, 20.0), options)
+        .unwrap();
     let neighbors: [_; 9] = std::array::from_fn(|index| {
         let body = world.create_body();
         world.set_transform(body, Vector::new((index + 1) as f64, 0.0), 0.0);
@@ -261,7 +354,27 @@ fn nearest_collision_neighbors_count_bodies_and_reconsider_exclusions() {
     world.create_fixture(neighbors[8], Shape::circle(Vector::ZERO, 0.5), options);
     world.step(0.0, 8, 3);
     assert!(!world.body(center).unwrap().allows_collision(neighbors[8]));
+
+    // New contacts reach TOI before discrete filtering. The previous ranking
+    // still applies when the limit has just been turned off.
+    world.limit_collision_neighbors = false;
+    let [excluded, allowed] = [neighbors[8], neighbors[0]].map(|neighbor| {
+        let fixture = world
+            .create_fixture(neighbor, Shape::circle(Vector::ZERO, 0.7), options)
+            .unwrap();
+        world.create_contact(center_fixture, fixture, &mut ());
+        *world.bodies[&neighbor].contacts.last().unwrap()
+    });
+    assert!(world.contacts[&excluded].enabled);
+    world.start_toi_candidates();
+    assert!(!world.contacts[&excluded].enabled && !world.toi_pending.contains(&excluded));
+    assert!(world.contacts[&allowed].enabled && world.toi_pending.contains(&allowed));
+    world.step(0.0, 8, 3);
+    assert!(!world.contacts[&excluded].enabled);
+
+    world.limit_collision_neighbors = true;
     world.set_transform(neighbors[0], Vector::new(100.0, 0.0), 0.0);
     world.step(0.0, 8, 3);
     assert!(world.body(center).unwrap().allows_collision(neighbors[8]));
+    assert!(world.contacts[&excluded].enabled);
 }

@@ -50,21 +50,16 @@ impl RoutePlan {
         } = options;
         let radius = ship_radius + rules.clearance_distance;
         self.obstacles.clear();
-        self.obstacles.extend(
-            obstacles
-                .iter()
-                .filter(|obstacle| {
-                    obstacle.polygon.is_some()
-                        || obstacle.velocity.length_squared() < minimum_speed_squared
-                })
-                .cloned(),
-        );
-        let obstacles = &self.obstacles;
-        if clear_segment(position, target, radius, obstacles, true) {
+        let route_obstacles = obstacles.iter().filter(|obstacle| {
+            obstacle.polygon.is_some() || obstacle.velocity.length_squared() < minimum_speed_squared
+        });
+        if clear_segment(position, target, radius, route_obstacles.clone(), true) {
             self.points.clear();
             self.partial = false;
             return (target, false);
         }
+        self.obstacles.extend(route_obstacles.cloned());
+        let obstacles = &self.obstacles;
         let stale = tick.wrapping_sub(self.tick) as f64 * simulation_step > 4.0;
         let arrived = self.partial
             && self

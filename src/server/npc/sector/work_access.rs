@@ -1,6 +1,7 @@
 //! Live entity queries and pickup controls used by miners and collectors.
 
-use crate::npc::sector::flight_context::{flight_context, pickup_in_range, verify_pickup};
+use crate::npc::roles::miner::MinerEnvironment;
+use crate::npc::sector::flight_context::{pickup_in_range, verify_pickup};
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::shared::approach_pickup::{PickupRequirement, pickup_forecast};
 use crate::npc::shared::docking::{DockingGuide, DockingStation, docking_station};
@@ -85,13 +86,12 @@ impl WorkEnvironment for WorldAccess<'_, '_> {
         if !pickup_in_range(running, id, movement) {
             return None;
         }
-        let context = flight_context(
-            running,
-            self.state.obstacles.entry(id).or_default(),
-            id,
-            movement,
-        );
+        let shared = matches!(requirement, PickupRequirement::Any)
+            && pilot.careful()
+            && self.share_planning(id);
+        let context = self.state.flight_context(running, id, movement);
         let mut forecast = pickup_forecast(running, context.ship, id, movement.ignore_id, true)?;
+        forecast.shared_search = shared;
         verify_pickup(pilot, context, &mut forecast, movement, requirement)
     }
 

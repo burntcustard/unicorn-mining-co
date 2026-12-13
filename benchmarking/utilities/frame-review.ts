@@ -161,7 +161,7 @@ ${videoRate ? `<details><summary>Play flight video</summary><video controls prel
 <figure><img alt="Recorded game frame"><div id="markers" aria-hidden="true"></div></figure>
 <nav><button id="prev">Previous</button><input id="frame" type="range" min="0" value="0" aria-label="Frame"><button id="next">Next</button><button id="impact">Next impact</button></nav>
 <pre id="caption"></pre>
-<p>${hasReport ? '<a href="report.json">Shift report</a> · ' : ''}<a href="frames.jsonl">Frame telemetry file</a></p>
+<p>${hasReport ? '<a href="report.json">Shift report</a> / ' : ''}<a href="frames.jsonl">Frame telemetry file</a></p>
 <script type="application/json" id="frames">${JSON.stringify(frames).replaceAll('<', '\\u003c')}</script><script>(${review.toString()})()</script></html>`,
   );
 }

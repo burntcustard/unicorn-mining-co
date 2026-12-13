@@ -1,10 +1,9 @@
 //! Estimate the cost of collecting the assigned items.
 
 use crate::npc::shared::approach_pickup::eligible;
-use crate::npc::shared::docking::DockingStation;
-use crate::npc::shared::docking::return_waypoints;
+use crate::npc::shared::docking::{DockingStation, return_waypoints};
 use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::route_pickup::pickup_departure;
+use crate::npc::shared::route_pickup::{PickupRoute, pickup_departure};
 use crate::utilities::vector::Vector;
 
 use super::controller::{Activity, CollectorEnvironment, Controller, Inspection};
@@ -20,30 +19,24 @@ pub fn pickup_route(
     if n == 0 {
         return None;
     }
+    let entry = positions
+        .iter()
+        .map(|&position| pickup_departure(ship, position));
+    if n > 12 {
+        return entry
+            .enumerate()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index);
+    }
     let speed = ship.maximum_speed.max(1.0);
     let mut elapsed = n as f64 * ship.model_radius / speed;
     for &position in positions {
         elapsed += home.distance(position) / speed;
     }
     let bays = return_waypoints(ship, home, station, elapsed, None);
-    let mut selected = 0;
-    let mut best = f64::INFINITY;
-    if n > 12 {
-        for (index, &position) in positions.iter().enumerate() {
-            let cost = pickup_departure(ship, position);
-            if cost < best {
-                selected = index;
-                best = cost;
-            }
-        }
-        return Some(selected);
-    }
-    crate::npc::shared::route_pickup::PickupRoute {
+    PickupRoute {
         items: (0..n).collect(),
-        entry: positions
-            .iter()
-            .map(|&position| pickup_departure(ship, position))
-            .collect(),
+        entry: entry.collect(),
         legs: positions
             .iter()
             .map(|from| {
@@ -73,50 +66,40 @@ impl Controller {
         now: f64,
         ship: ShipMotion,
         environment: &impl CollectorEnvironment,
-    ) -> (PickupItem, Option<Vector>) {
+    ) -> (usize, Option<Vector>) {
         let items = &mut self.state.items;
-        let positions: Vec<(Vector, Option<Vector>)> = items
-            .iter()
-            .map(|item| {
-                if !item.taken
-                    && let Some(target) =
-                        environment.item(item.id).filter(|target| eligible(target))
-                {
-                    return (target.position, Some(target.velocity));
-                }
-                (item.position, None)
-            })
-            .collect();
+        let target = |item: &PickupItem| {
+            if item.taken {
+                None
+            } else {
+                environment.item(item.id).filter(|object| eligible(object))
+            }
+        };
         let current = items
             .iter()
             .position(|item| Some(item.id) == self.state.target_id);
-        let mut selected = if let Some(current) = current {
-            items[current].position = positions[current].0;
-            current
-        } else {
-            let points: Vec<_> = positions.iter().map(|&(position, _)| position).collect();
-            pickup_route(
-                ship,
-                self.state.home.position,
-                environment.return_station(self.state.home.position),
-                &points,
-            )
-            .expect("pickup requires an assigned item")
-        };
-        if let Some(current) = current
-            && positions[current].1.is_some()
+        let mut selected = current.unwrap_or_else(|| {
+            let points: Vec<_> = items
+                .iter()
+                .map(|item| target(item).map_or(item.position, |object| object.position))
+                .collect();
+            let home = self.state.home.position;
+            pickup_route(ship, home, environment.return_station(home), &points)
+                .expect("pickup requires an assigned item")
+        });
+        if let Some(index) = current
+            && let Some(object) = target(&items[index])
         {
-            let distance = ship.position.distance(positions[current].0);
+            items[index].position = object.position;
+            let distance = ship.position.distance(object.position);
             if distance > 300.0_f64.max(ship.model_radius * 6.0) {
-                let mut best = pickup_departure(ship, positions[current].0) / 1.3;
-                for (index, &(position, target)) in positions.iter().enumerate() {
-                    if index == current
-                        || target.is_none()
-                        || distance < ship.position.distance(position) * 1.8 + 120.0
-                    {
+                let mut best = pickup_departure(ship, object.position) / 1.3;
+                for (index, item) in items.iter().enumerate() {
+                    let Some(other) = target(item) else { continue };
+                    if distance < ship.position.distance(other.position) * 1.8 + 120.0 {
                         continue;
                     }
-                    let duration = pickup_departure(ship, position);
+                    let duration = pickup_departure(ship, other.position);
                     if duration < best {
                         selected = index;
                         best = duration;
@@ -135,8 +118,11 @@ impl Controller {
             self.state.attempt_started_at =
                 now - self.state.attempts.get(&id).copied().unwrap_or_default();
         }
-        items[selected].position = positions[selected].0;
-        (items[selected].clone(), positions[selected].1)
+        let velocity = target(&items[selected]).map(|object| {
+            items[selected].position = object.position;
+            object.velocity
+        });
+        (selected, velocity)
     }
 
     pub(super) fn notice(

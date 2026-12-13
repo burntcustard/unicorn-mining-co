@@ -14,7 +14,8 @@ use super::body_pair::BodyPair;
 use super::contact::{ToiQueue, evaluate};
 use super::solver::{MAX_TOI_SUBSTEPS, Solver, TimeStep};
 use super::{
-    Body, BodyId, Contact, ContactId, Fixture, FixtureId, FixtureOptions, PairKey, PhysicsRules,
+    Body, BodyId, Contact, ContactId, Fixture, FixtureId, FixtureOptions, PairId, PairKey,
+    PhysicsRules,
 };
 
 pub struct ContactContext<'a, T> {
@@ -57,7 +58,8 @@ pub struct World<T = u64> {
     pub(super) fixtures: Arena<FixtureId, Fixture<T>>,
     pub(super) contacts: Arena<ContactId, Contact>,
     fixture_pairs: HashSet<(FixtureId, FixtureId)>,
-    pub(super) pairs: HashMap<PairKey, BodyPair>,
+    pub(super) pairs: Arena<PairId, BodyPair>,
+    pair_ids: HashMap<PairKey, PairId>,
     pub(super) body_order: Vec<BodyId>,
     // Body IDs increase in creation order. The solver visits the newest first.
     pub(super) active_bodies: Vec<BodyId>,
@@ -89,7 +91,8 @@ impl<T> World<T> {
             fixtures: Arena::default(),
             contacts: Arena::default(),
             fixture_pairs: HashSet::new(),
-            pairs: HashMap::new(),
+            pairs: Arena::default(),
+            pair_ids: HashMap::new(),
             body_order: Vec::new(),
             active_bodies: Vec::new(),
             contact_order: Vec::new(),
@@ -452,7 +455,7 @@ impl<T> World<T> {
             let mut ranked = [(id, f64::INFINITY); 8];
             let mut size = 0;
             for &pair in body.pairs.iter().rev() {
-                let other = pair.other(id);
+                let other = self.pairs[&pair].other(id);
                 let distance = body.xf.p.distance_squared(self.bodies[&other].xf.p);
                 let mut index = size;
                 if index == ranked.len() {
@@ -497,7 +500,18 @@ impl<T> World<T> {
         if !listener.can_contact(fixture_b, fixture_a) {
             return;
         }
-        let mut contact = Contact::new((a, fixture_a), (b, fixture_b), self.contact_order.len());
+        let mut contact = Contact::new(
+            (a, fixture_a),
+            (b, fixture_b),
+            self.contact_order.len(),
+            |a, b| {
+                *self
+                    .pair_ids
+                    .entry(key)
+                    .or_insert_with(|| self.pairs.insert(BodyPair::new(a, b)))
+            },
+        );
+        let pair_id = contact.pair;
         if let Some(previous) = self.contact_pool.pop_front() {
             contact.reuse_constraint(previous);
         }
@@ -505,25 +519,33 @@ impl<T> World<T> {
         self.contact_order.push(Some(id));
         fixtures.insert();
         self.pairs
-            .entry(key)
-            .or_insert_with(|| BodyPair::new(self.contacts[&id].body_a, self.contacts[&id].body_b))
+            .get_mut(&pair_id)
+            .expect("contact pair is live")
             .contacts
             .push(id);
         for body_id in [body_a, body_b] {
             let body = self.bodies.get_mut(&body_id).expect("contact body is live");
             body.contacts.push(id);
-            body.pairs.retain(|&pair| pair != key);
-            body.pairs.push(key);
+            body.pairs.retain(|&pair| pair != pair_id);
+            body.pairs.push(pair_id);
         }
         if self.collecting_toi {
             self.add_toi_candidate(id);
         }
     }
 
+    fn contact_neighbor_epoch(&self) -> Option<u64> {
+        if self.limit_collision_neighbors {
+            Some(self.neighbor_epoch)
+        } else {
+            // An epoch of zero forces an uncached lookup. Keep existing
+            // neighborhood lists active if this world previously ranked them.
+            (self.neighbor_epoch != 0).then_some(0)
+        }
+    }
+
     fn update_contacts(&mut self, listener: &mut impl ContactListener<T>) {
-        let neighbor_epoch = self
-            .limit_collision_neighbors
-            .then_some(self.neighbor_epoch);
+        let neighbor_epoch = self.contact_neighbor_epoch();
         for index in (0..self.contact_order.len()).rev() {
             let Some(id) = self.contact_order[index] else {
                 continue;
@@ -571,6 +593,7 @@ impl<T> World<T> {
         id: ContactId,
         listener: &mut impl ContactListener<T>,
     ) -> &mut Contact {
+        let neighbor_epoch = self.contact_neighbor_epoch();
         let contact = self.contacts.get_mut(&id).expect("updated contact is live");
         let pair = self
             .pairs
@@ -585,8 +608,7 @@ impl<T> World<T> {
             pair,
             &self.bodies,
             fixtures,
-            self.limit_collision_neighbors
-                .then_some(self.neighbor_epoch),
+            neighbor_epoch,
             self.rules.linear_slop,
             listener,
         );
@@ -610,14 +632,7 @@ impl<T> World<T> {
         }
         contact.enabled = true;
         let (a, b) = (&bodies[&contact.body_a], &bodies[&contact.body_b]);
-        // The pair's motion cache keeps the body order of its first contact.
-        let (pair_a, pair_b) = if pair.a == contact.body_a {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        if contact.separation_until > 0.0 && contact.separation_until > pair.motion(pair_a, pair_b)
-        {
+        if pair.known_separated(contact, a, b) {
             contact.manifold.point_count = 0;
             contact.touching = false;
             return;
@@ -633,7 +648,7 @@ impl<T> World<T> {
         );
         contact.separation_until = 0.0;
         if gap > 0.0 && a.proxy_radius < 1e100 && b.proxy_radius < 1e100 {
-            let motion = pair.motion(pair_a, pair_b);
+            let motion = pair.motion(contact, a, b);
             contact.separation_until = motion + gap * 0.9999999 - 1e-5 - 1e-12 * motion;
         }
         contact.touching = contact.manifold.point_count > 0;
@@ -648,17 +663,37 @@ impl<T> World<T> {
         }
     }
 
-    pub(super) fn allows_collision(&mut self, id: ContactId) -> bool {
-        let contact = &self.contacts[&id];
-        let pair = self
-            .pairs
-            .get_mut(&contact.pair)
-            .expect("contact pair is live");
-        pair.allows_collision(
-            &self.bodies,
-            self.limit_collision_neighbors
-                .then_some(self.neighbor_epoch),
-        )
+    pub(super) fn start_toi_candidates(&mut self) {
+        let neighbor_epoch = self.contact_neighbor_epoch();
+        for &id in self.contact_order.iter().rev().flatten() {
+            let contact = self.contacts.get_mut(&id).expect("ordered contact is live");
+            contact.toi_valid = false;
+            contact.island = false;
+            contact.toi_count = if contact.touching {
+                MAX_TOI_SUBSTEPS + 1
+            } else {
+                0
+            };
+            contact.toi = 1.0;
+            contact.toi_queue = ToiQueue::None;
+            if neighbor_epoch.is_some()
+                && !self
+                    .pairs
+                    .get_mut(&contact.pair)
+                    .expect("contact pair is live")
+                    .allows_collision(&self.bodies, neighbor_epoch)
+            {
+                contact.enabled = false;
+                contact.touching = false;
+                continue;
+            }
+            if contact.toi_count <= MAX_TOI_SUBSTEPS {
+                // The initial queue follows descending contact creation order.
+                contact.toi_queue = ToiQueue::Pending;
+                contact.toi_index = self.toi_pending.len();
+                self.toi_pending.push(id);
+            }
+        }
     }
 
     fn destroy_contact(&mut self, id: ContactId) {
@@ -679,6 +714,8 @@ impl<T> World<T> {
         let latest = pair.contacts.last().copied();
         if latest.is_none() {
             self.pairs.remove(&contact.pair);
+            self.pair_ids
+                .remove(&PairKey::new(contact.body_a, contact.body_b));
         }
         for body_id in [contact.body_a, contact.body_b] {
             let body = self.bodies.get_mut(&body_id).expect("contact body is live");

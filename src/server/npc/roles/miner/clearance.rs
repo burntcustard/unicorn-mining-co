@@ -265,62 +265,6 @@ pub(super) fn survey_viewpoint(
         .map(|(_, _, point)| point)
 }
 
-pub(super) fn ore_viewpoint(
-    ship: ShipMotion,
-    known: &[(i64, Vector)],
-    environment: &impl MinerEnvironment,
-) -> Option<Vector> {
-    let (_, farthest) = known.last()?;
-    let reach = ship.model_radius;
-    let terrain = terrain_near(
-        environment,
-        ship.position,
-        ship.position.distance(*farthest) + reach * 4.0,
-    );
-    let radius = ship.radius;
-    let mut candidates = Vec::new();
-    for &(id, position) in known {
-        for angle in 0..16 {
-            let angle = f64::from(angle) * std::f64::consts::TAU / 16.0;
-            let point = position + Vector::new(angle.cos(), angle.sin()) * (reach * 2.3);
-            let offset = point - ship.position;
-            if offset.length_squared() <= (reach * 1.5).powi(2)
-                || !clear_segment(point, point, radius, &terrain, false)
-                || !environment.clear_view(point, position, id)
-                || environment.pirate_near(point, radius * 2.4)
-            {
-                continue;
-            }
-            let turn = heading_error(offset.y.atan2(offset.x) - ship.rotation).abs() * reach * 0.55;
-            candidates.push((offset.length() + turn, turn, point));
-        }
-    }
-    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, _, point)) = candidates
-        .iter()
-        .find(|&&(_, _, point)| clear_segment(ship.position, point, radius, &terrain, true))
-    {
-        return Some(*point);
-    }
-    candidates
-        .into_iter()
-        .take(3)
-        .filter_map(|(_, turn, point)| {
-            let route = plan_route(ship.position, point, radius, &terrain);
-            let end = *route.last()?;
-            (end.distance_squared(point) < reach.powi(2)
-                && clear_segment(end, point, radius, &terrain, false))
-            .then(|| {
-                (
-                    route_distance(ship.position, &route) + end.distance(point) + turn,
-                    point,
-                )
-            })
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, point)| point)
-}
-
 fn hull_path_clear(
     hulls: &[Vec<Vector>],
     from: Vector,
@@ -464,12 +408,12 @@ fn hatch_layout(craft: &Ship, ship: ShipMotion) -> HatchLayout {
 
 fn pickup_lanes(
     hulls: &[Vec<Vector>],
-    mouths: Vec<(Vector, f64)>,
+    mouths: &[(Vector, f64)],
     ship_radius: f64,
     item_radius: f64,
 ) -> Vec<PickupLane> {
     let mut lanes = Vec::new();
-    for (index, (mouth, radius)) in mouths.into_iter().enumerate() {
+    for (index, &(mouth, radius)) in mouths.iter().enumerate() {
         // The item's center enters the sensor, while the item's outline
         // still has to pass the solid door and the rest of the wing.
         let reach = (radius - 0.6).max(0.0);
@@ -525,7 +469,7 @@ pub(super) fn pickup_batch_route(
     let reach = ship.model_radius;
     let terrain = terrain_near(environment, ship.position, reach * 13.0);
     let (hulls, mouths) = hatch_layout(craft, ship);
-    let (poses, accessible) = pickup_batch_poses(reach, batch, &hulls, &mouths, &terrain);
+    let (poses, accessible) = pickup_batch_poses(reach, batch, &hulls, &mouths, &terrain, false);
     if accessible == 0 || accessible == 1 && batch.len() != 2 {
         return None;
     }
@@ -584,7 +528,13 @@ pub(super) fn pickup_batch_route(
         .map(|from| {
             poses
                 .iter()
-                .map(|to| leg(from.catch, from.heading, to))
+                .map(|to| {
+                    if from.item == to.item {
+                        f64::INFINITY
+                    } else {
+                        leg(from.catch, from.heading, to)
+                    }
+                })
                 .collect()
         })
         .collect();
@@ -610,6 +560,7 @@ fn pickup_batch_poses(
     hulls: &[Vec<Vector>],
     mouths: &[(Vector, f64)],
     terrain: &[Obstacle],
+    count_only: bool,
 ) -> (Vec<PickupPose>, usize) {
     let middle = batch
         .iter()
@@ -617,7 +568,9 @@ fn pickup_batch_poses(
         * (1.0 / batch.len() as f64);
     let mut poses = Vec::new();
     let mut accessible = 0;
-    for (index, item) in batch.iter().enumerate() {
+    let mut radius = None;
+    let mut lanes = Vec::new();
+    'items: for (index, item) in batch.iter().enumerate() {
         let nearby: Vec<_> = terrain
             .iter()
             .filter(|rock| {
@@ -625,7 +578,10 @@ fn pickup_batch_poses(
             })
             .cloned()
             .collect();
-        let lanes = pickup_lanes(hulls, mouths.to_vec(), reach, item.radius);
+        if radius != Some(item.radius) {
+            lanes = pickup_lanes(hulls, mouths, reach, item.radius);
+            radius = Some(item.radius);
+        }
         let mut directions: [Option<(f64, PickupPose)>; 8] = [None; 8];
         for heading in hatch_bearings(&nearby, item.position, reach) {
             let quadrant =
@@ -642,6 +598,11 @@ fn pickup_batch_poses(
                     || !hull_path_clear(hulls, stage, catch, heading, &nearby, false)
                 {
                     continue;
+                }
+                // Counting reachable pieces only needs one clear pass per item.
+                if count_only {
+                    accessible += 1;
+                    continue 'items;
                 }
                 *direction = Some((
                     score,
@@ -675,7 +636,7 @@ pub(super) fn collectable_ore(
     let reach = ship.model_radius;
     let terrain = terrain_near(environment, ship.position, reach * 13.0);
     let (hulls, mouths) = hatch_layout(craft, ship);
-    let (_, accessible) = pickup_batch_poses(reach, batch, &hulls, &mouths, &terrain);
+    let (_, accessible) = pickup_batch_poses(reach, batch, &hulls, &mouths, &terrain, true);
     accessible
 }
 
@@ -740,7 +701,7 @@ fn fragments_blocking_hatches(
         .item(item.ignore_id)
         .map_or(0.0, |object| object.radius);
     let (hulls, mouths) = hatch_layout(craft, ship);
-    let lanes = pickup_lanes(&hulls, mouths, radius, item_radius);
+    let lanes = pickup_lanes(&hulls, &mouths, radius, item_radius);
     let mut scores: HashMap<i64, f64> = HashMap::new();
     let predicted = item.position.add_scaled(item.velocity, 0.7);
     for angle in hatch_bearings(&terrain, predicted, radius) {
@@ -828,7 +789,7 @@ fn pickup_opening_segments(
         })
         .collect();
     let (hulls, mouths) = hatch_layout(craft, ship);
-    let lanes = pickup_lanes(&hulls, mouths, radius, item_radius);
+    let lanes = pickup_lanes(&hulls, &mouths, radius, item_radius);
     let target = item.position.add_scaled(item.velocity, 0.6);
     let mut scores = vec![f64::INFINITY; segments.len()];
     let mut open = f64::INFINITY;
@@ -1704,46 +1665,6 @@ fn first_cut(
     )
 }
 
-fn wall_before_pickup(ship: ShipMotion, item: &Movement, rock: &Asteroid) -> Option<Vector> {
-    let radius = ship.model_radius;
-    let object = &rock.object;
-    if object.radius <= radius * 1.85 {
-        return None;
-    }
-    let local = |point| rotate_point(point - object.position, -object.rotation);
-    let from = local(ship.position);
-    let to = local(item.position);
-    let ray = to - from;
-    let length = ray.length();
-    if length > radius * 5.5 || contains(rock, from) || contains(rock, to) {
-        return None;
-    }
-    let mut crossings: Vec<_> = edges(rock)
-        .filter_map(|(a, b)| {
-            segment_crossing(from, to, a, b, 1e-8).filter(|fraction| (0.0..1.0).contains(fraction))
-        })
-        .collect();
-    crossings.sort_unstable_by(f64::total_cmp);
-    crossings.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    let [entry, exit] = crossings.as_slice() else {
-        return None;
-    };
-    let depth = (exit - entry) * length;
-    // Drill through the near wall only if the other side opens beside the
-    // item. A cut on a different wall can leave the same pocket blocked.
-    if !(radius * 2.35..=radius * 2.85).contains(&((1.0 - entry) * length))
-        || entry * length > radius * 2.4
-        || depth > radius * 2.0
-        || (1.0 - exit) * length > radius * 0.9
-    {
-        return None;
-    }
-    Some(
-        ship.position
-            .add_scaled(item.position - ship.position, *entry),
-    )
-}
-
 fn pickup_lip_face(ship: ShipMotion, item: &Movement, rock: &Asteroid) -> Option<(f64, Vector)> {
     let reach = ship.model_radius;
     if rock.object.radius <= reach * 1.85
@@ -1757,106 +1678,6 @@ fn pickup_lip_face(ship: ShipMotion, item: &Movement, rock: &Asteroid) -> Option
     let turn = heading_error(offset.y.atan2(offset.x) - ship.rotation).abs();
     (face.distance_squared(item.position) < (reach * 1.9).powi(2) && turn < 1.25)
         .then_some((offset.length() + turn * reach, face))
-}
-
-pub(super) fn cut_hatch_lane_fragment(
-    ship_id: i64,
-    ship: ShipMotion,
-    item: &Movement,
-    entry: &Movement,
-    damage_rate: f64,
-    source: i64,
-    environment: &impl MinerEnvironment,
-) -> Option<PickupCut> {
-    let reach = ship.model_radius;
-    if ship.position.distance_squared(item.position) > (reach * 4.6).powi(2)
-        || (ship.velocity - item.velocity).length_squared() > 43.0_f64.powi(2)
-        || damage_rate <= 0.0
-        || !item
-            .next_positions
-            .iter()
-            .any(|&point| point.distance_squared(item.position) < (reach * 2.9).powi(2))
-        || entry.approach_speed.is_none_or(|speed| speed < 25.0)
-    {
-        return None;
-    }
-    let craft = environment.ship(ship_id)?;
-    let horn = horn_position(craft)?;
-    let mut faces: Vec<_> = environment
-        .asteroids()
-        .filter(|rock| {
-            let body = &rock.object;
-            rock.source_id == source
-                && body.id != source
-                && !body.dead
-                && body.decay == 0.0
-                && near_catch_terrain(item.position, reach * 1.45, rock)
-                && near_catch_terrain(ship.position, reach * 2.45, rock)
-                && rock
-                    .segments()
-                    .is_some_and(|parts| (2..=5).contains(&parts.len()))
-        })
-        .filter_map(|rock| {
-            let (id, face) = rock_near_horn(craft, reach, std::iter::once(rock))?;
-            let blocks_hatch_lane = [entry.position, item.position]
-                .into_iter()
-                .any(|point| first_cut(ship.position, ship.radius, point, rock).is_some());
-            (blocks_hatch_lane && face.distance_squared(item.position) < (reach * 1.65).powi(2))
-                .then_some((horn.distance_squared(face), id, face))
-        })
-        .collect();
-    faces.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    faces.into_iter().take(2).find_map(|(_, id, face)| {
-        // One section can open the approach. Check what the installed horn
-        // will touch and how long that section will take to cut.
-        let drill = environment.verified_drill_approach(
-            ship_id,
-            ship,
-            id,
-            face,
-            Some(item.ignore_id),
-            None,
-        )?;
-        let section = environment.asteroid(id)?.segments()?.get(drill.segment?)?;
-        (section.health / damage_rate <= 1.1).then(|| PickupCut {
-            movement: Movement {
-                position: face,
-                ignore_id: id,
-                drilling: true,
-                controls: Some(drill.input()),
-                ..Movement::default()
-            },
-            approach: Some(drill),
-        })
-    })
-}
-
-fn paired_triangle_faces(
-    ship: ShipMotion,
-    stage: Vector,
-    approach_speed: f64,
-    damage_rate: f64,
-    detour_seconds: f64,
-    [a, b]: [&Asteroid; 2],
-) -> Option<[(i64, Vector); 2]> {
-    if a.source_id != b.source_id
-        || ![a, b]
-            .into_iter()
-            .all(|rock| intact_split_triangle(rock, ship.model_radius))
-    {
-        return None;
-    }
-    let first = first_cut(ship.position, ship.radius, stage, a)?;
-    let second = first_cut(ship.position, ship.radius, stage, b)?;
-    let mut faces = [(a.object.id, first), (b.object.id, second)];
-    faces.sort_by(|(_, a), (_, b)| {
-        ship.position
-            .distance_squared(*a)
-            .total_cmp(&ship.position.distance_squared(*b))
-    });
-    let feed = (ship.position.distance(faces[0].1) - ship.model_radius).max(0.0) / approach_speed;
-    let cut_time = (a.object.health + b.object.health) / damage_rate + feed + 0.7;
-    (cut_time < detour_seconds + 1.0).then_some(faces)
 }
 
 /// Cut beside the pickup when it lies between the drill and the rock.
@@ -2286,6 +2107,10 @@ pub(super) fn departure_blocked(
     !clear_segment(ship.position, end, ship.radius * 0.9, &terrain, true)
 }
 
+pub(super) fn pirate_crossing(pirate: &GameObject) -> Vector {
+    pirate.position.add_scaled(pirate.velocity, 0.65)
+}
+
 pub(super) fn return_bypass(
     ship: ShipMotion,
     home: Vector,
@@ -2303,7 +2128,7 @@ pub(super) fn return_bypass(
         return None;
     }
     let terrain = terrain_near(environment, ship.position, ship.model_radius * 20.0);
-    let crossing = pirate.position.add_scaled(pirate.velocity, 0.65);
+    let crossing = pirate_crossing(pirate);
     let separation = ship.radius + pirate.radius + ship.model_radius;
     [-1.6, -1.3, -1.0, -0.7, 0.7, 1.0, 1.3, 1.6]
         .into_iter()
@@ -2348,7 +2173,7 @@ pub(super) fn return_bypass_rejoin(
         return None;
     }
     let terrain = terrain_near(environment, ship.position, radius * 21.0);
-    let crossing = pirate.position.add_scaled(pirate.velocity, 0.65);
+    let crossing = pirate_crossing(pirate);
     bypass_rejoin(ship, home, crossing, pirate.radius, &terrain)
 }
 
@@ -2557,12 +2382,6 @@ pub(super) fn reachable_flank(
 /// drill approach once neither the relative pose nor the cut has progressed.
 #[derive(Default)]
 pub(super) struct PickupApproach {
-    id: i64,
-    offset: Vector,
-    checked: f64,
-    pub rock: Option<i64>,
-    progress: Option<(i64, u64, f64)>,
-    detour: Option<(Vector, Vector, f64)>,
     cut: Option<CutPlan>,
     cut_attempt: TargetAttempt,
     cut_backoff: HashMap<i64, f64>,
@@ -2573,9 +2392,6 @@ pub(super) struct PickupApproach {
     fragment_in_reach: Option<(i64, i64)>,
     passage: Option<(i64, f64, Vec<i64>)>,
     recovery: PickupRecovery,
-    closest: f64,
-    approached: f64,
-    last_flank: Vector,
 }
 
 #[derive(Clone, Copy)]
@@ -2667,85 +2483,13 @@ impl PickupApproach {
         }
     }
 
-    pub fn exhausted(&self) -> bool {
-        self.recovery.attempts >= 3
+    fn back_off_cut(&mut self, rock: i64, until: f64) {
+        self.cut_backoff.insert(rock, until);
+        self.cut_attempt = TargetAttempt::default();
     }
 
-    pub fn stage_transit_fragment(
-        &mut self,
-        now: f64,
-        ship_id: i64,
-        ship: ShipMotion,
-        item: &Movement,
-        damage_rate: f64,
-        environment: &impl MinerEnvironment,
-    ) -> Option<PickupCut> {
-        let reach = ship.model_radius;
-        if !((reach * 4.0).powi(2)..=(reach * 9.0).powi(2))
-            .contains(&ship.position.distance_squared(item.position))
-            || item.velocity.length_squared() > 20.0_f64.powi(2)
-        {
-            return None;
-        }
-        let (rock, face) = environment
-            .asteroids()
-            .filter(|rock| !rock.object.dead)
-            .filter_map(|rock| {
-                let face = first_cut(ship.position, ship.radius, item.position, rock)?;
-                Some((rock, face))
-            })
-            .min_by(|(a, face_a), (b, face_b)| {
-                ship.position
-                    .distance_squared(*face_a)
-                    .total_cmp(&ship.position.distance_squared(*face_b))
-                    .then_with(|| a.object.id.cmp(&b.object.id))
-            })?;
-        let object = &rock.object;
-        if !intact_split_triangle(rock, reach)
-            || object.health > damage_rate * 1.1
-            || face.distance_squared(item.position) > (reach * 2.4).powi(2)
-            || self
-                .cut_backoff
-                .get(&object.id)
-                .is_some_and(|&until| now < until)
-        {
-            return None;
-        }
-        // Reach the face by a clear leg before comparing detours around the
-        // whole field. The same installed horn and item guards apply here.
-        let craft = environment.ship(ship_id)?;
-        let previous = self.cut.filter(|cut| cut.item == item.ignore_id);
-        let (mut movement, plan) =
-            reachable_cut(ship, item, craft, rock, environment, previous, true)?;
-        if self.cut_attempt.stalled(
-            object.id,
-            ship.position,
-            movement.position,
-            object.health,
-            rock.segment_state_revision(),
-            now,
-        ) {
-            self.cut_backoff.insert(object.id, now + 8.0);
-            self.cut_attempt = TargetAttempt::default();
-            self.cut = None;
-            return None;
-        }
-        let approach = if movement.drilling {
-            let checked = environment.verified_drill_approach(
-                ship_id,
-                ship,
-                object.id,
-                movement.position,
-                Some(item.ignore_id),
-                None,
-            )?;
-            movement.controls = Some(checked.input());
-            Some(checked)
-        } else {
-            None
-        };
-        self.cut = Some(plan);
-        Some(PickupCut { movement, approach })
+    pub fn exhausted(&self) -> bool {
+        self.recovery.attempts >= 3
     }
 
     /// A wall beside two pieces can block both hatch approaches even with
@@ -2783,10 +2527,10 @@ impl PickupApproach {
             .filter(|rock| {
                 rock.object.decay == 0.0
                     && rock.outline().points.len() >= 4
-                    && !self
+                    && self
                         .cut_backoff
                         .get(&rock.object.id)
-                        .is_some_and(|&until| now < until)
+                        .is_none_or(|until| now >= *until)
                     && near_catch_terrain(
                         ship.position,
                         reach * if cluster { 2.75 } else { 2.15 },
@@ -2871,16 +2615,11 @@ impl PickupApproach {
                 movement.controls = Some(drill.input());
                 approach = Some(drill);
             }
-            if self.cut_attempt.stalled(
-                object.id,
-                ship.position,
-                movement.position,
-                object.health,
-                rock.segment_state_revision(),
-                now,
-            ) {
-                self.cut_backoff.insert(object.id, now + 8.0);
-                self.cut_attempt = TargetAttempt::default();
+            if self
+                .cut_attempt
+                .stalled_at(rock, ship.position, movement.position, now)
+            {
+                self.back_off_cut(object.id, now + 8.0);
                 continue;
             }
             self.cut = plan;
@@ -2960,16 +2699,17 @@ impl PickupApproach {
             recovery.attempts = 0;
             return None;
         }
+        let escape = |position| Movement {
+            position,
+            target_id: item.ignore_id,
+            protected_pickup: Some(item.ignore_id),
+            approach_speed: Some(52.0),
+            escape_terrain: true,
+            ..Movement::default()
+        };
         if let Some((position, until)) = recovery.exit {
             if now < until && ship.position.distance(position) > ship.radius * 0.8 {
-                return Some(Movement {
-                    position,
-                    target_id: item.ignore_id,
-                    protected_pickup: Some(item.ignore_id),
-                    approach_speed: Some(52.0),
-                    escape_terrain: true,
-                    ..Movement::default()
-                });
+                return Some(escape(position));
             }
             recovery.exit = None;
             recovery.closest = recovery.closest.min(distance);
@@ -3013,17 +2753,9 @@ impl PickupApproach {
         })?;
         recovery.flank = (position - ship.position).normalized();
         recovery.exit = Some((position, now + 6.0));
-        self.cut = None;
         self.cut_attempt = TargetAttempt::default();
         self.abandon_hatch_route(now, item.ignore_id);
-        Some(Movement {
-            position,
-            target_id: item.ignore_id,
-            protected_pickup: Some(item.ignore_id),
-            approach_speed: Some(52.0),
-            escape_terrain: true,
-            ..Movement::default()
-        })
+        Some(escape(position))
     }
 
     /// A clear sightline through a pocket does not guarantee hull clearance.
@@ -3144,23 +2876,16 @@ impl PickupApproach {
         // when the standard staging approach runs around the asteroid.
         for &(rock, _) in cuts {
             let object = &rock.object;
-            let nearest = [horn, ship.position]
-                .into_iter()
-                .filter_map(|from| {
-                    nearest_face(rock, rotate_point(from - object.position, -object.rotation))
-                })
-                .map(|face| (object.position + rotate_point(face, object.rotation), false));
-            let through_wall = wall_before_pickup(ship, item, rock).map(|face| (face, true));
             let mut last = None;
-            for (face, across_wall) in nearest.chain(through_wall) {
-                if !across_wall
-                    && last.is_some_and(|previous: Vector| previous.distance_squared(face) < 1.0)
-                {
+            for face in [horn, ship.position]
+                .into_iter()
+                .filter_map(|from| nearest_world_face(rock, from))
+            {
+                if last.is_some_and(|previous: Vector| previous.distance_squared(face) < 1.0) {
                     continue;
                 }
                 last = Some(face);
-                if (across_wall
-                    || face.distance_squared(item.position) < (ship.model_radius * 2.35).powi(2))
+                if face.distance_squared(item.position) < (ship.model_radius * 2.35).powi(2)
                     && let Some(approach) = environment.verified_drill_approach(
                         ship_id,
                         ship,
@@ -3193,16 +2918,11 @@ impl PickupApproach {
             if let Some((mut movement, plan)) =
                 reachable_cut(ship, item, craft, rock, environment, previous, direct)
             {
-                if self.cut_attempt.stalled(
-                    rock.object.id,
-                    ship.position,
-                    movement.position,
-                    rock.object.health,
-                    rock.segment_state_revision(),
-                    now,
-                ) {
-                    self.cut_backoff.insert(rock.object.id, now + 8.0);
-                    self.cut_attempt = TargetAttempt::default();
+                if self
+                    .cut_attempt
+                    .stalled_at(rock, ship.position, movement.position, now)
+                {
+                    self.back_off_cut(rock.object.id, now + 8.0);
                     continue;
                 }
                 let mut approach = None;
@@ -3231,8 +2951,7 @@ impl PickupApproach {
                                 && module.parts.iter().any(|part| part.biting)
                         });
                     if movement.controls.is_none() && still && !biting {
-                        self.cut_backoff.insert(rock.object.id, now + 2.0);
-                        self.cut_attempt = TargetAttempt::default();
+                        self.back_off_cut(rock.object.id, now + 2.0);
                         continue;
                     }
                 }
@@ -3285,7 +3004,13 @@ impl PickupApproach {
         let item_radius = environment
             .item(item.ignore_id)
             .map_or(0.0, |object| object.radius);
-        let lanes = pickup_lanes(&hulls, mouths, ship.model_radius, item_radius);
+        let lanes = pickup_lanes(&hulls, &mouths, ship.model_radius, item_radius);
+        let to_item = item.position - ship.position;
+        let local = rotate_point(to_item, -ship.rotation);
+        let near_hatch =
+            failed.is_none() && mouths.iter().any(|(mouth, _)| mouth.y * local.y > 0.0);
+        let near_edge = to_item.length() - item_radius;
+        let in_bow_sweep = local.x > 0.0 && hulls.iter().flatten().any(|point| point.x > near_edge);
         let mut best = None;
         let mut around = Vec::new();
         let bearings = hatch_bearings(&terrain, item.position, ship.model_radius);
@@ -3295,7 +3020,17 @@ impl PickupApproach {
             .chain([ship.rotation])
         {
             let direction = Vector::new(angle.cos(), angle.sin());
+            let turn = heading_error(angle - ship.rotation);
+            let crosses_item =
+                in_bow_sweep && turn * local.y > 0.0 && local.y * direction.cross(to_item) <= 0.0;
+            let turn = turn.abs();
+            let mut can_turn = None;
             for lane in &lanes {
+                // When pivoting for a catch, keep the ore on the side of
+                // the open hatch instead of carrying it across the bow.
+                if turn > 0.3 && near_hatch && lane.contact.y * local.y < 0.0 {
+                    continue;
+                }
                 if failed.is_some_and(|(entry, _)| {
                     lane.mouth == entry.mouth && heading_error(angle - entry.angle).abs() < 0.45
                 }) {
@@ -3306,15 +3041,21 @@ impl PickupApproach {
                 let catch = item.position.add_scaled(item.velocity, 0.6)
                     - rotate_point(lane.contact, angle);
                 let offset = ship.position - catch;
-                let entering = offset.cross(direction).abs() < 7.0
-                    && (-ship.model_radius * 2.0..=2.0).contains(&offset.dot(direction))
-                    && hull_can_turn(ship, &hulls, angle, &terrain);
+                let in_lane = offset.cross(direction).abs() < 7.0
+                    && (-ship.model_radius * 2.0..=2.0).contains(&offset.dot(direction));
+                // A clear lane can still require swinging the horn through
+                // the item to face it. Check before committing to the pivot.
+                if in_lane && crosses_item {
+                    continue;
+                }
+                let entering = in_lane
+                    && *can_turn
+                        .get_or_insert_with(|| hull_can_turn(ship, &hulls, angle, &terrain));
                 let stage = catch.add_scaled(direction, -ship.model_radius * 1.1);
                 let from = if entering { ship.position } else { stage };
                 if !hull_path_clear(&hulls, from, catch, angle, &terrain, entering) {
                     continue;
                 }
-                let turn = heading_error(angle - ship.rotation).abs();
                 let same = previous.filter(|entry| {
                     heading_error(entry.angle - angle).abs() < 0.1
                         && entry.lane.distance_squared(lane.contact) < 0.01
@@ -3473,301 +3214,6 @@ impl PickupApproach {
         self.recovery.cutting = None;
         Some(movement)
     }
-
-    pub fn cut_hatch_shortcut(
-        &self,
-        ship_id: i64,
-        ship: ShipMotion,
-        item: &Movement,
-        entry: &Movement,
-        damage_rate: f64,
-        environment: &impl MinerEnvironment,
-    ) -> Option<((i64, Vector, Input), &'static str)> {
-        let (id, stage, route) = self.hatch_route?;
-        let distance = ship.position.distance(stage);
-        if id != item.ignore_id
-            || stage != entry.position
-            || damage_rate <= 0.0
-            || route - distance < ship.model_radius * 0.4
-        {
-            return None;
-        }
-        let speed = entry.approach_speed?.max(1.0);
-        let time_saved = (route - distance) / speed;
-        let center = (ship.position + stage) * 0.5;
-        let terrain = terrain_near(environment, center, distance * 0.5 + ship.radius);
-        let blockers: Vec<_> = terrain
-            .iter()
-            .filter(|rock| {
-                !clear_segment(
-                    ship.position,
-                    stage,
-                    ship.radius,
-                    std::iter::once(*rock),
-                    true,
-                )
-            })
-            .collect();
-        if let [a, b] = blockers.as_slice() {
-            let faces = paired_triangle_faces(
-                ship,
-                stage,
-                speed,
-                damage_rate,
-                time_saved,
-                [
-                    environment.asteroid(a.entity_id)?,
-                    environment.asteroid(b.entity_id)?,
-                ],
-            )?;
-            // Replan after the first triangle breaks. The other piece may
-            // have moved or the ore may already fit through an installed hatch.
-            return faces.into_iter().find_map(|(id, face)| {
-                let input =
-                    environment.verified_cut(ship_id, ship, id, face, Some(item.ignore_id))?;
-                Some((
-                    (id, face, input),
-                    "Starting a shortcut through two intact triangles",
-                ))
-            });
-        }
-        let mut candidates: Vec<_> = terrain
-            .iter()
-            .filter_map(|obstacle| {
-                let rock = environment.asteroid(obstacle.entity_id)?;
-                if !cuttable_fragment(rock, ship.model_radius) {
-                    return None;
-                }
-                let face = first_cut(ship.position, ship.radius, stage, rock)?;
-                let cut_time = rock.object.health.max(0.0) / damage_rate;
-                let feed_time = ship.position.distance(face) / speed;
-                let triangle = split_triangle(rock, ship.model_radius);
-                let long_detour = route - distance >= ship.model_radius;
-                let allowance = if triangle { 0.45 } else { -0.6 };
-                ((triangle || long_detour) && cut_time + feed_time < time_saved + allowance)
-                    .then_some((rock.object.id, face, cut_time + feed_time - allowance))
-            })
-            .collect();
-        candidates.sort_unstable_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
-        candidates.into_iter().find_map(|(rock, face, _)| {
-            // Only cut a chip that opens the actual entry corridor. Other
-            // asteroids can make the longer approach worthwhile.
-            if blockers.iter().any(|other| other.entity_id != rock) {
-                return None;
-            }
-            let input =
-                environment.verified_cut(ship_id, ship, rock, face, Some(item.ignore_id))?;
-            Some((
-                (rock, face, input),
-                "Drilling a shortcut to the hatch approach",
-            ))
-        })
-    }
-
-    pub fn waypoint(
-        &mut self,
-        now: f64,
-        ship_id: i64,
-        ship: ShipMotion,
-        item: &Movement,
-        environment: &impl MinerEnvironment,
-    ) -> Option<Vector> {
-        let offset = ship.position - item.position;
-        let distance = offset.length();
-        let distant = distance > ship.radius * 5.0;
-        let progress = self.rock.take().and_then(|id| {
-            environment
-                .asteroid(id)
-                .map(|r| (id, r.segment_state_revision(), r.object.health))
-        });
-        if self.id != item.ignore_id {
-            self.id = item.ignore_id;
-            self.offset = offset;
-            self.checked = now;
-            self.closest = distance;
-            self.approached = now;
-            self.progress = None;
-            self.detour = None;
-            self.last_flank = Vector::ZERO;
-        }
-        if self.closest - distance > ship.radius * 0.25 {
-            self.closest = distance;
-            self.approached = now;
-        }
-        let blocked = now - self.approached > 12.0 && !distant;
-        if distant
-            && (self.detour.is_some() || now - self.checked >= 2.0)
-            && !environment
-                .asteroids()
-                .any(|rock| rock_blocks_approach(ship, item.position, rock))
-        {
-            // Hand back to the normal navigator as soon as the next leg
-            // toward the item is open. A flank may still be useful locally
-            // once the ship reaches the pickup and can line up a hatch.
-            self.detour = None;
-            self.checked = now;
-            self.offset = offset;
-            return None;
-        }
-        if let Some((point, pickup, until)) = self.detour {
-            if now < until
-                && pickup.distance(item.position) < ship.radius * 0.5
-                && point.distance(ship.position) > ship.radius * 0.5
-            {
-                return Some(point);
-            }
-            self.detour = None;
-            self.checked = now;
-            self.offset = offset;
-        }
-        let approach_progress = if distant {
-            self.offset.length() - distance
-        } else {
-            offset.distance(self.offset)
-        };
-        if approach_progress > ship.radius * 0.25 || progress != self.progress {
-            self.checked = now;
-            self.offset = offset;
-            self.progress = progress;
-        }
-        let stalled = now - self.checked >= 2.0;
-        if !(stalled || blocked) || (ship.velocity - item.velocity).length() > 8.0 {
-            return None;
-        }
-        let radial = offset.normalized();
-        let side = Vector::new(-radial.y, radial.x);
-        // Approach from the flank with a clear view of the pickup. Backing
-        // away along the original bearing leads straight back into the pinch.
-        let orbit = distance.clamp(ship.radius * 2.0, ship.radius * 4.0);
-        // A blocked transit needs a way around the local obstacle before the
-        // ship can plan its hatch approach on the other side of the field.
-        let origin = if distant {
-            ship.position
-        } else {
-            item.position
-        };
-        let point = |sign| origin + (side * sign + radial * 0.25) * orbit;
-        let reach = ship.radius + origin.distance(ship.position) + orbit;
-        let rocks: Vec<_> = environment
-            .asteroids()
-            .filter(|rock| {
-                let object = &rock.object;
-                !object.dead && object.position.distance(origin) <= object.radius + reach
-            })
-            .map(|rock| {
-                let object = &rock.object;
-                Obstacle {
-                    velocity: object.velocity,
-                    inverse_rotation: Some(RotValue::new(-object.rotation)),
-                    polygon: ObstacleGeometry::new(&rock.outline().points, 0.0).map(Into::into),
-                    ..Obstacle::circle(object.position, object.radius)
-                }
-            })
-            .collect();
-        let item_radius = environment
-            .item(item.ignore_id)
-            .map_or(0.0, |object| object.radius);
-        let mut pickup = Obstacle::circle(item.position, item_radius);
-        pickup.velocity = item.velocity;
-        let clearance = |point: Vector| {
-            // The ship coasts while turning onto the flank. Sweep both legs
-            // in each obstacle's moving frame, including the loose pickup.
-            let course = point - ship.position;
-            let turn = heading_error(course.y.atan2(course.x) - ship.rotation).abs()
-                / ship.maximum_turn_rate.max(0.01);
-            let coast = ship.position.add_scaled(ship.velocity, turn);
-            let distance = coast.distance(point);
-            let arrival = turn
-                + (2.0 * distance / ship.acceleration.max(1.0))
-                    .sqrt()
-                    .max(distance / ship.maximum_speed.max(1.0));
-            let reachable = rocks.iter().chain([&pickup]).all(|obstacle| {
-                let at_turn = coast - obstacle.velocity * turn;
-                let at_end = point - obstacle.velocity * arrival;
-                let clear = |from: Vector, to: Vector| {
-                    from.distance_squared(to) < 0.0001
-                        || clear_segment(from, to, ship.radius, [obstacle], true)
-                };
-                clear(ship.position, at_turn) && clear(at_turn, at_end)
-            });
-            let gap = rocks
-                .iter()
-                .map(|rock| rock.distance(point))
-                .fold(ship.radius * 4.0, f64::min);
-            let sight = if gap > ship.radius
-                && environment.clear_view(point, item.position, item.ignore_id)
-            {
-                orbit
-            } else {
-                0.0
-            };
-            (reachable, gap + sight)
-        };
-        let left = point(1.0);
-        let right = point(-1.0);
-        if blocked {
-            // Progress cutting one fragment may leave the item inaccessible.
-            // Try entering from a side with room to bring a real hatch past it.
-            let mut centers = Vec::new();
-            if let Some(hull) = environment.ship(ship_id) {
-                crate::npc::shared::approach_pickup::collection_centers(hull, &mut centers);
-            }
-            let mut alternative = None;
-            for step in 1..8 {
-                let outward = rotate_point(radial, f64::from(step) * std::f64::consts::FRAC_PI_4);
-                let approach = item.position.add_scaled(outward, orbit);
-                if outward.dot(self.last_flank) > 0.9 || !clearance(approach).0 {
-                    continue;
-                }
-                let heading = (-outward.y).atan2(-outward.x);
-                let room = centers.iter().any(|&hatch| {
-                    let intercept = item.position - rotate_point(hatch, heading);
-                    clear_segment(approach, intercept, ship.radius, &rocks, false)
-                });
-                let cost = approach.distance_squared(ship.position);
-                if room && alternative.is_none_or(|(_, _, best)| cost < best) {
-                    alternative = Some((approach, outward, cost));
-                }
-            }
-            self.approached = now;
-            self.closest = distance;
-            if let Some((approach, outward, _)) = alternative {
-                self.last_flank = outward;
-                self.detour = Some((approach, item.position, now + 6.0));
-                return Some(approach);
-            }
-        }
-        if !stalled {
-            return None;
-        }
-        let (mut chosen, mut best) = (left, clearance(left));
-        let right_score = clearance(right);
-        if right_score > best {
-            (chosen, best) = (right, right_score);
-        }
-        if !best.0 {
-            // A pickup against a concave face can block both flank entries.
-            // Step out of the pocket far enough to turn onto a new approach.
-            for reach in [ship.radius * 2.0, ship.radius] {
-                for direction in [radial, radial + side, radial - side] {
-                    let exit = ship.position.add_scaled(direction.normalized(), reach);
-                    let score = clearance(exit);
-                    if score.0 && score > best {
-                        (chosen, best) = (exit, score);
-                    }
-                }
-                if best.0 {
-                    break;
-                }
-            }
-        }
-        if best.0 {
-            self.detour = Some((chosen, item.position, now + 6.0));
-            Some(chosen)
-        } else {
-            None
-        }
-    }
 }
 
 impl Controller {
@@ -3827,10 +3273,7 @@ impl Controller {
         (rock, face, controls): (i64, Vector, Input),
         area: Option<(Vector, f64)>,
     ) -> Input {
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Cutting a fragment that blocks the route");
-        }
+        self.record_plan("Cutting a fragment that blocks the route");
         self.clear_obstruction(
             environment,
             ship,
@@ -3875,25 +3318,22 @@ impl Controller {
         } else {
             cut.target_id
         };
+        #[cfg(feature = "benchmark-fixtures")]
         if movement.collect {
-            self.pickup_approach.rock = Some(obstruction);
-            #[cfg(feature = "benchmark-fixtures")]
-            {
-                self.pickup_plan = Some(
-                    if cut
-                        .controls
-                        .is_some_and(|input| input.thrust == 0.0 && input.turn.abs() >= 0.35)
-                    {
-                        "Turning to line up the horn"
-                    } else if cut.controls.is_some() {
-                        "Following a verified drill approach"
-                    } else if cut.drilling {
-                        "Cutting a passage to the item"
-                    } else {
-                        "Lining up a cut to clear the item"
-                    },
-                );
-            }
+            self.pickup_plan = Some(
+                if cut
+                    .controls
+                    .is_some_and(|input| input.thrust == 0.0 && input.turn.abs() >= 0.35)
+                {
+                    "Turning to line up the horn"
+                } else if cut.controls.is_some() {
+                    "Following a verified drill approach"
+                } else if cut.drilling {
+                    "Cutting a passage to the item"
+                } else {
+                    "Lining up a cut to clear the item"
+                },
+            );
         }
         self.clearing_rock = Some(obstruction);
         self.clearing_pickup_velocity = movement.collect.then_some(movement.velocity);
@@ -4041,12 +3481,16 @@ impl Controller {
         let face = rock.object.position + rotate_point(cut.face, rock.object.rotation);
         // Recheck the item we were making room for before switching the
         // horn off for a different pickup on the other side of the rock.
-        if let Some((input, _)) = environment.verified_pickup(
-            self.ship_id,
-            &mut self.pilot,
-            &pickup,
-            PickupRequirement::Within(1.15),
-        ) {
+        // With several active jobs, finish a checked feed before testing
+        // another pickup through the same wall. We still verify the cut below.
+        if !(self.input.horn_drill && environment.share_planning(self.ship_id))
+            && let Some((input, _)) = environment.verified_pickup(
+                self.ship_id,
+                &mut self.pilot,
+                &pickup,
+                PickupRequirement::Within(1.15),
+            )
+        {
             self.pickup_exit_cut = None;
             self.state.activity = Activity::Collecting;
             #[cfg(feature = "benchmark-fixtures")]
@@ -4128,26 +3572,11 @@ impl Controller {
         environment: &mut impl MinerEnvironment,
         ship: ShipMotion,
         pickup: &Movement,
-        (rock, face, controls): (i64, Vector, Input),
+        cut: (i64, Vector, Input),
         area: Option<(Vector, f64)>,
     ) -> Input {
-        let input = self.clear_obstruction(
-            environment,
-            ship,
-            pickup,
-            Movement {
-                position: face,
-                ignore_id: rock,
-                drilling: true,
-                controls: Some(controls),
-                ..Movement::default()
-            },
-            area,
-        );
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Cutting a wall that pins the ship");
-        }
+        let input = self.clear_route_fragment(environment, ship, pickup, cut, area);
+        self.record_plan("Cutting a wall that pins the ship");
         input
     }
 }

@@ -313,7 +313,7 @@ fn surrender_during_countdown_pauses_before_collection() {
 }
 
 #[test]
-fn saved_account_victims_keep_their_string_identity() {
+fn saved_encounters_restore_account_ids_and_outlive_retired_miners() {
     let catalog = Catalog::load().unwrap();
     let mut host = host(&catalog);
     host.player.identity = PilotId::Account("42".into());
@@ -324,4 +324,15 @@ fn saved_account_victims_keep_their_string_identity() {
     let mut restored = Manager::default();
     assert!(restored.restore(-3, serde_json::from_value(saved).unwrap(), &mut host));
     assert!(restored.references_player("42", 1));
+
+    let mut saved = pirates.capture(&host).pop().unwrap();
+    saved.victim = PilotId::Miner(saved.state.victim_ship_id);
+    saved.state.activity = Activity::Returning;
+    let mut returning = Manager::default();
+    assert!(returning.restore(-3, saved, &mut host));
+    returning.update(&catalog, &mut host);
+    assert_eq!(returning.pirates[0].state.activity, Activity::Returning);
+    host.pirate.as_mut().unwrap().docked = true;
+    returning.update(&catalog, &mut host);
+    assert!(host.pirate.is_none());
 }

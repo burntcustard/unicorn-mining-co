@@ -4,7 +4,7 @@ use crate::npc::roles::miner::drilling::{find_drill_feed, guard_mining_pickup};
 use crate::npc::roles::miner::retreat::{
     avoid_pursuer_line, avoid_retreat_traffic, evade_mining_projectiles,
 };
-use crate::npc::sector::world_access::WorldAccess;
+use crate::npc::sector::world_access::{WorldAccess, WorldAccessState};
 use crate::npc::shared::approach_pickup::{
     COLLECTION_APPROACH_TIME, PickupRequirement, collection_hatch_open, pickup_forecast,
 };
@@ -13,7 +13,7 @@ use crate::npc::shared::docking::docking_station;
 use crate::npc::shared::flight_recovery::{self};
 use crate::npc::shared::forecast_contact::{ContactForecast, contact_forecast};
 use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::perception::{CaptureOptions, ObstacleSnapshot, physical_bounds};
+use crate::npc::shared::perception::{CaptureOptions, ObstacleGeometryCache, ObstacleSnapshot};
 use crate::npc::shared::pilot::{FlightContext, FlightTarget, Movement, Pilot};
 use crate::npc::shared::ship_status::{as_ship, as_station};
 use crate::protocol::{Input, StationDescription};
@@ -31,40 +31,34 @@ impl WorldAccess<'_, '_> {
         try_verified_pickup: bool,
     ) -> Input {
         let running = &*self.world.running;
-        let context = flight_context(
-            running,
-            self.state.obstacles.entry(id).or_default(),
-            id,
-            movement,
-        );
-        let staged_pickup = !movement.collect
-            && pilot.careful()
-            && running
+        let context = self.state.flight_context(running, id, movement);
+        let ship = context.ship;
+        let pickup = if !movement.collect && pilot.careful() {
+            running
                 .world
                 .entity(movement.ignore_id)
-                .is_some_and(|entity| {
-                    let object = entity.model.object();
-                    let ship = context.ship;
-                    let close = ship.position.distance_squared(object.position)
-                        <= (ship.radius * 4.0).powi(2);
-                    // The working pose can be close even while the ore is
-                    // outside the range for a routine hatch pass.
-                    let stalled_near_stage = movement.arrival_heading.is_some()
-                        && ship.position.distance_squared(movement.position)
-                            <= (ship.model_radius * 3.7).powi(2)
-                        && (ship.velocity - object.velocity).length_squared() < 8.0_f64.powi(2);
-                    object.item && (close || stalled_near_stage)
-                });
+                .map(|entity| entity.model.object())
+                .filter(|object| object.item)
+        } else {
+            None
+        };
+        // The working pose can be close even when the ore is outside hatch range.
+        let staged_pickup = pickup.is_some_and(|object| {
+            ship.position.distance_squared(object.position) <= (ship.radius * 4.0).powi(2)
+                || movement.arrival_heading.is_some()
+                    && ship.position.distance_squared(movement.position)
+                        <= (ship.model_radius * 3.7).powi(2)
+                    && (ship.velocity - object.velocity).length_squared() < 8.0_f64.powi(2)
+        });
         let collect_nearby = staged_pickup
             || movement.collect
-                && context.ship.position.distance(movement.position)
-                    <= (context.ship.radius * 4.0)
-                        .max(context.ship.maximum_speed * COLLECTION_APPROACH_TIME);
-        let open_hatch = collection_hatch_open(context.ship, movement);
+                && ship.position.distance(movement.position)
+                    <= (ship.radius * 4.0).max(ship.maximum_speed * COLLECTION_APPROACH_TIME);
+        let open_hatch = collection_hatch_open(ship, movement);
         let opening = staged_pickup || open_hatch;
         let mut forecast = None;
         if try_verified_pickup && pickup_in_range(running, id, movement) {
-            forecast = pickup_forecast(running, context.ship, id, movement.ignore_id, true);
+            forecast = pickup_forecast(running, ship, id, movement.ignore_id, true);
             if let Some(scene) = &mut forecast {
                 let aim = (scene.pickup_center, scene.pickup_offset);
                 if let Some((input, _)) =
@@ -81,80 +75,41 @@ impl WorldAccess<'_, '_> {
             }
         }
         if forecast.is_none() && collect_nearby {
-            forecast = pickup_forecast(running, context.ship, id, movement.ignore_id, opening);
+            forecast = pickup_forecast(running, ship, id, movement.ignore_id, opening);
         }
         if let Some(forecast) = &mut forecast {
             pilot.select_pickup_hatch(forecast);
         }
-        let hatch_pass = movement.collect
-            && context.ship.position.distance_squared(movement.position)
-                <= (context.ship.radius * 2.7).powi(2)
-            && (context.ship.velocity - movement.velocity).length_squared() <= 48.0_f64.powi(2);
-        let controls = if let Some((origin, radius)) = area {
+        let mut controls = if let Some((origin, radius)) = area {
             pilot.steer_within_with_pickup(context, movement, origin, radius, forecast.as_ref())
         } else {
             pilot.steer_with_pickup(context, movement, forecast.as_ref())
         };
-        let controls = if pilot.careful()
-            && movement.drilling
-            && !context.launching
-            && movement.controls.is_none()
-        {
-            find_drill_feed(running, id, context, movement, controls)
-        } else {
-            controls
-        };
+        let drill = pilot.careful() && movement.drilling && movement.controls.is_none();
+        if drill && !context.launching {
+            controls = find_drill_feed(running, id, context, movement, controls);
+        }
         let guarded_flight = pilot.careful() || movement.collect;
-        let controls = if guarded_flight
+        let hatch_pass = movement.collect
+            && ship.position.distance_squared(movement.position) <= (ship.radius * 2.7).powi(2)
+            && (ship.velocity - movement.velocity).length_squared() <= 48.0_f64.powi(2);
+        if guarded_flight
             && !context.launching
             && (!hatch_pass || movement.guard_collection_departure)
             && movement.controls.is_none()
         {
-            movement
-                .departure_station
-                .filter(|_| {
-                    pilot
-                        .nominal_controls
-                        .is_some_and(|input| input.thrust >= 0.98)
-                })
-                .and_then(|station| {
-                    flight_recovery::verified_departure_thrust(
-                        running, id, station, context, controls,
-                    )
-                })
-                .or_else(|| {
-                    (movement.reserve_station_envelope
-                        && movement.evade_fire
-                        && pilot
-                            .nominal_controls
-                            .is_some_and(|input| input.thrust >= 0.98)
-                        && pilot.route_waypoint.is_none_or(|waypoint| {
-                            waypoint.position.distance_squared(movement.position)
-                                < context.ship.model_radius.powi(2)
-                        }))
-                    .then(|| {
-                        flight_recovery::verified_station_approach(
-                            running, id, context, movement, controls,
-                        )
-                    })
-                    .flatten()
-                })
-                .unwrap_or_else(|| flight_recovery::protect_hull(running, id, context, controls))
-        } else {
-            controls
-        };
-        let approach_to_cut = pilot.careful()
-            && movement.drilling
-            && movement.controls.is_none()
-            && (context.ship.radius * 2.0..context.ship.model_radius * 4.8)
-                .contains(&context.ship.position.distance(movement.position));
+            controls = guard_flight(running, id, context, movement, pilot, controls);
+        }
+        let approach_to_cut = drill
+            && (ship.radius * 2.0..ship.model_radius * 4.8)
+                .contains(&ship.position.distance(movement.position));
         #[cfg(feature = "benchmark-fixtures")]
         let before_assisted_approach = controls;
         let steady_stage = if (movement.staged_cut
             || staged_pickup && movement.arrival_heading.is_some())
             && pilot.route_waypoint.is_none_or(|waypoint| {
                 waypoint.position.distance_squared(movement.position)
-                    <= (context.ship.model_radius * 0.45).powi(2)
+                    <= (ship.model_radius * 0.45).powi(2)
             }) {
             flight_recovery::steady_stage(
                 running,
@@ -171,35 +126,28 @@ impl WorldAccess<'_, '_> {
         // envelope treats as solid. Test the short leg to its next waypoint
         // with the real hull and the loose ore still in the scene.
         let hatch_leg = steady_stage.is_none()
-            && pilot.careful()
+            && pickup.is_some()
             && movement.arrival_heading.is_some()
-            && !movement.collect
             && !movement.staged_cut
             && movement.controls.is_none()
-            && context.ship.velocity.length_squared() < 12.0_f64.powi(2)
+            && ship.velocity.length_squared() < 12.0_f64.powi(2)
             && controls.0 < 0.045
             && pilot.route_waypoint.is_some_and(|waypoint| {
-                let gap = context.ship.position.distance(waypoint.position);
-                let radius = context.ship.model_radius;
-                (radius * 1.2..=radius * 4.3).contains(&gap)
-            })
-            && running
-                .world
-                .entity(movement.ignore_id)
-                .is_some_and(|entity| entity.model.object().item);
+                (ship.model_radius * 1.2..=ship.model_radius * 4.3)
+                    .contains(&ship.position.distance(waypoint.position))
+            });
         let stalled_waypoint = if guarded_flight {
             false
         } else if movement.pass_distance == 0.0
             && movement.controls.is_none()
             && pilot.route_waypoint.is_some_and(|point| {
-                point.position.distance_squared(movement.position)
-                    > context.ship.model_radius.powi(2)
+                point.position.distance_squared(movement.position) > ship.model_radius.powi(2)
             })
         {
             pilot
                 .waypoint_stall_duration(
                     context.tick as f64 * context.simulation_step,
-                    context.ship,
+                    ship,
                     movement,
                     controls.0,
                 )
@@ -208,8 +156,8 @@ impl WorldAccess<'_, '_> {
             pilot.reset_waypoint_progress();
             false
         };
-        let controls = if let Some(controls) = steady_stage {
-            controls
+        if let Some(stage) = steady_stage {
+            controls = stage;
         } else if movement.escape_terrain
             || movement.staged_cut
             || approach_to_cut
@@ -220,7 +168,7 @@ impl WorldAccess<'_, '_> {
                 protected_pickup: Some(movement.ignore_id),
                 ..movement.clone()
             });
-            flight_recovery::verify_waypoint_approach(
+            controls = flight_recovery::verify_waypoint_approach(
                 running,
                 id,
                 context,
@@ -228,30 +176,23 @@ impl WorldAccess<'_, '_> {
                 pilot.route_waypoint.map(|waypoint| waypoint.position),
                 stalled_waypoint,
                 controls,
-            )
-        } else {
-            controls
-        };
+            );
+        }
         #[cfg(feature = "benchmark-fixtures")]
         let assisted_approach = ((approach_to_cut
             || movement.staged_cut && steady_stage.is_some())
             && controls != before_assisted_approach)
             .then_some(controls);
-        let controls = if staged_pickup && let Some(forecast) = &forecast {
-            forecast.guard_pickup_controls(controls, false)
-        } else {
-            controls
-        };
+        if staged_pickup && let Some(forecast) = &forecast {
+            controls = forecast.guard_pickup_controls(controls, false);
+        }
         let aiming_at_rock = movement.waiting
-            && crate::npc::shared::forecast_contact::sustained_clearance_turn(
-                context.ship,
-                controls,
-            )
+            && crate::npc::shared::forecast_contact::sustained_clearance_turn(ship, controls)
             && running
                 .world
                 .entity(movement.target_id)
                 .is_some_and(|entity| matches!(entity.model, EntityKind::Asteroid(_)));
-        let controls = if steady_stage.is_none()
+        if steady_stage.is_none()
             && pilot.careful()
             && (movement.protected_pickup.is_some()
                 || movement.staged_cut
@@ -259,39 +200,34 @@ impl WorldAccess<'_, '_> {
                 || aiming_at_rock
                 || movement.avoid_deflecting_ore)
         {
-            guard_mining_pickup(
+            controls = guard_mining_pickup(
                 running,
                 id,
-                context.ship,
+                ship,
                 movement.protected_pickup,
                 movement.avoid_deflecting_ore,
                 controls,
-            )
-        } else {
-            controls
-        };
-        let controls =
+            );
+        }
+        controls =
             flight_recovery::recover_terrain_turn(running, id, pilot, context, movement, controls);
-        let controls = if movement.evade_fire {
-            let controls = avoid_pursuer_line(running, id, pilot, context, movement, controls);
-            avoid_retreat_traffic(running, id, context, movement, controls)
-        } else {
-            controls
-        };
+        if movement.evade_fire {
+            controls = avoid_pursuer_line(running, id, pilot, context, movement, controls);
+            controls = avoid_retreat_traffic(running, id, context, movement, controls);
+        }
         #[cfg(feature = "benchmark-fixtures")]
         let before_evasion = controls;
-        let controls = if movement.evade_fire {
-            evade_mining_projectiles(running, id, pilot, context, movement, controls)
-        } else {
-            controls
-        };
+        if movement.evade_fire {
+            controls = evade_mining_projectiles(running, id, pilot, context, movement, controls);
+        }
         #[cfg(feature = "benchmark-fixtures")]
         {
             pilot.assisted_cut_approach = assisted_approach == Some(controls);
             pilot.evading_fire =
                 controls != before_evasion || movement.evade_fire && pilot.pursuer_dodge.is_some();
-            pilot.record_pickup_forecast(context, forecast.as_ref(), controls);
         }
+        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+        pilot.record_pickup_forecast(context, forecast.as_ref(), controls);
         Input {
             thrust: controls.0,
             turn: controls.1,
@@ -321,9 +257,8 @@ impl WorldAccess<'_, '_> {
             return fallback;
         };
         let local = &ship.craft.object.local_movement;
-        let context = flight_context(
+        let context = self.state.flight_context(
             running,
-            self.state.obstacles.entry(id).or_default(),
             id,
             &Movement {
                 ignore_id: station_id,
@@ -348,14 +283,46 @@ pub(crate) struct AttackContextOptions {
     pub pass_distance: f64,
 }
 
+impl WorldAccessState {
+    pub(in crate::npc) fn flight_context(
+        &mut self,
+        running: &RunningWorld,
+        id: i64,
+        movement: &Movement,
+    ) -> FlightContext<'_> {
+        flight_context(
+            running,
+            self.obstacles.entry(id).or_default(),
+            &mut self.obstacle_geometry,
+            id,
+            movement,
+        )
+    }
+
+    pub(in crate::npc) fn attack_context(
+        &mut self,
+        running: &RunningWorld,
+        options: AttackContextOptions,
+    ) -> FlightContext<'_> {
+        attack_context(
+            running,
+            self.obstacles.entry(options.ship_id).or_default(),
+            &mut self.obstacle_geometry,
+            options,
+        )
+    }
+}
+
 pub(crate) fn attack_context<'a>(
     running: &RunningWorld,
     snapshot: &'a mut ObstacleSnapshot,
+    geometry: &mut ObstacleGeometryCache,
     options: AttackContextOptions,
 ) -> FlightContext<'a> {
     flight_context(
         running,
         snapshot,
+        geometry,
         options.ship_id,
         &Movement {
             target_id: options.target_id,
@@ -363,6 +330,39 @@ pub(crate) fn attack_context<'a>(
             ..Movement::default()
         },
     )
+}
+
+fn guard_flight(
+    running: &RunningWorld,
+    id: i64,
+    context: FlightContext<'_>,
+    movement: &Movement,
+    pilot: &Pilot,
+    controls: (f64, f64),
+) -> (f64, f64) {
+    if pilot
+        .nominal_controls
+        .is_some_and(|input| input.thrust >= 0.98)
+    {
+        if let Some(station) = movement.departure_station
+            && let Some(input) =
+                flight_recovery::verified_departure_thrust(running, id, station, context, controls)
+        {
+            return input;
+        }
+        if movement.reserve_station_envelope
+            && movement.evade_fire
+            && pilot.route_waypoint.is_none_or(|waypoint| {
+                waypoint.position.distance_squared(movement.position)
+                    < context.ship.model_radius.powi(2)
+            })
+            && let Some(input) =
+                flight_recovery::verified_station_approach(running, id, context, movement, controls)
+        {
+            return input;
+        }
+    }
+    flight_recovery::protect_hull(running, id, context, controls)
 }
 
 pub(super) fn pickup_in_range(running: &RunningWorld, id: i64, movement: &Movement) -> bool {
@@ -397,7 +397,7 @@ pub(super) fn verify_pickup(
         }
     }?;
     let (thrust, turn) = pickup.controls;
-    #[cfg(feature = "benchmark-fixtures")]
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pilot.record_pickup_forecast(context, Some(forecast), pickup.controls);
     Some((
         Input {
@@ -413,6 +413,7 @@ pub(super) fn verify_pickup(
 pub(crate) fn flight_context<'a>(
     running: &RunningWorld,
     snapshot: &'a mut ObstacleSnapshot,
+    geometry: &mut ObstacleGeometryCache,
     id: i64,
     movement: &Movement,
 ) -> FlightContext<'a> {
@@ -428,11 +429,15 @@ pub(crate) fn flight_context<'a>(
         obstacles: &[],
         target: None,
     };
-    let Some(ship) = world.entity(id).and_then(as_ship) else {
+    let Some(entity) = world.entity(id) else {
         return context;
     };
+    let Some(ship) = as_ship(entity) else {
+        return context;
+    };
+    geometry.prepare(world.tick, world.entities.len());
     let slop = rules.linear_slop;
-    let radius = physical_bounds(ship, false, slop).0;
+    let radius = geometry.bounds(entity, false, slop).0;
     context.ship = ShipMotion::from_ship(ship, catalog, radius);
     context.launching = ship.craft.launching > 0.0;
     if movement.controls.is_some() || context.launching && !movement.waiting {
@@ -446,7 +451,7 @@ pub(crate) fn flight_context<'a>(
             position: object.position,
             velocity: object.velocity,
             radius: if is_ship {
-                physical_bounds(target, false, slop).0.max(1.0)
+                geometry.bounds(target, false, slop).0.max(1.0)
             } else {
                 object.radius
             },
@@ -477,13 +482,7 @@ pub(crate) fn flight_context<'a>(
             linear_slop: slop,
         },
         world.entities(),
-        |entity| {
-            if let EntityKind::Asteroid(asteroid) = &entity.model {
-                Some((&asteroid.outline().points, asteroid.geometry_revision()))
-            } else {
-                None
-            }
-        },
+        geometry,
     );
     context
 }

@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as pause } from 'node:timers/promises';
-import { npcLanes, parseNPCOptions } from './options.ts';
+import { minerWorkload, npcLanes, parseNPCOptions } from './options.ts';
 import { ProtocolClient } from '../server/client.ts';
 import { limitServerCores } from '../server/cores.ts';
 import { localServerPid, observeServerCpu } from '../server/observer.ts';
@@ -39,11 +39,14 @@ if (options.help) {
   console.log(
     'Scenarios: collector-empty, collector-idle, collector, collector-crowded-idle, collector-crowded, collection-courser, collection-finch, and collection-mustang. Default: all, without a browser.',
   );
-  console.log('For the miner CPU comparison, select miner-empty,miner-active.');
+  console.log(
+    'Miner CPU scenarios: miner-empty and miner-active, or add -4, -16, or -64 to both names for a larger workload. Use --gameplay-time to time scaled miner cases in simulation ticks.',
+  );
   process.exit(0);
 }
 
 const { seconds, warmup, repetitions, scenarios } = options;
+const observerActivityIntervalMs = 240_000;
 
 const displayNames: Record<string, string> = {
   'collector-empty': 'Collect empty',
@@ -58,7 +61,9 @@ const displayNames: Record<string, string> = {
   'miner-active': 'Mine active',
 };
 
-const url = 'http://localhost:3000/';
+const scaledMinersOnly = scenarios.every(minerWorkload);
+const direct = !options.watch && scaledMinersOnly;
+const url = direct ? 'http://127.0.0.1:3001/' : 'http://localhost:3000/';
 const output = resolve(options.output);
 const captureRoot = options.capture && resolve(options.capture);
 const directory = await mkdtemp(join(tmpdir(), 'unicorn-npc-protocol-'));
@@ -83,6 +88,7 @@ const report = {
   url,
   seconds,
   warmup,
+  timeBasis: options.gameplayTime ? 'simulation' : 'wall-clock',
   repetitions,
   concurrency: options.concurrency,
   measurement: null as null | {
@@ -112,8 +118,18 @@ const report = {
     | null,
   protocolRuntimeSha256: null as string | null,
   fixture: null as { directory: string; items: number } | null,
-  setup:
-    'A docked observer with an empty loadout anchors the normal server snapshot stream. Collection scenes use seeded layouts and stock hulls with the production collector policy and pickup planner. They end on docking or the capture limit; the five collector CPU scenes retain fixed windows. Concurrent collection cases use separate copies of the same sector. CPU and generator counters cover the continuous suite, including between-run preparation, rejected early-completion attempts and finalization; they are not per-NPC costs. Single-lane collector cases allow up to three attempts if all pickups occur before capture; concurrent cases remain strict. Watch mode mirrors each stream without another connection.',
+  setup: [
+    'A docked observer with an empty loadout anchors the normal server snapshot stream.',
+    scenarios.some(minerWorkload) &&
+      'Scaled miner cases keep the same station homes and terrain awake in a shared procedural sector. The active case dispatches stock miners from those homes. The empty case disables dispatch.',
+    options.gameplayTime &&
+      'Long gameplay-time captures send an observer activity message every four wall-clock minutes.',
+    !scaledMinersOnly &&
+      'Collection scenes use seeded layouts and stock hulls with the production collector policy and pickup planner. They end on docking or the capture limit. The five collector CPU scenes retain fixed windows. Concurrent collection cases use separate copies of the same sector. Single-lane collector cases allow up to three attempts if all pickups occur before capture. Concurrent cases remain strict.',
+    'CPU and generator counters cover the continuous suite, including between-run preparation and finalization. Serial cases also report CPU for their capture window. Watch mode mirrors each stream without another connection.',
+  ]
+    .filter(Boolean)
+    .join(' '),
   serverCores: null as
     | Awaited<ReturnType<typeof limitServerCores>>['metadata']
     | null,
@@ -164,13 +180,20 @@ try {
 
   let pid: number;
 
-  const restart = `SERVER_BENCHMARK_FIXTURES=1 NPC_BENCHMARK_FIXTURE="${manifest}" npm run dev:server`;
+  const serverCommand = scaledMinersOnly
+    ? './bin/benchmark/server'
+    : 'npm run dev:server';
+  const restart = `SERVER_BENCHMARK_FIXTURES=1 NPC_BENCHMARK_FIXTURE="${manifest}" ${serverCommand}`;
 
   try {
     pid = await localServerPid();
   } catch {
+    const service = scaledMinersOnly
+      ? 'release server with benchmark fixtures'
+      : 'NPC fixture watcher';
+
     throw new Error(
-      `No local game server is listening on port 3001. Start the NPC fixture watcher:\n${restart}`,
+      `No local game server is listening on port 3001. Start the ${service}:\n${restart}`,
     );
   }
 
@@ -191,7 +214,16 @@ try {
     runningManifest !== manifest
   ) {
     throw new Error(
-      `Game server PID ${pid} on port 3001 is missing the requested NPC fixture manifest. Stop its existing dev:server watcher before replacing it. Then run:\n${restart}`,
+      `Game server PID ${pid} on port 3001 is missing the requested NPC fixture manifest. Stop the server before replacing it. Then run:\n${restart}`,
+    );
+  }
+
+  if (
+    scenarios.some((name) => minerWorkload(name)?.active) &&
+    environment.includes('NPC_BENCHMARK_WATCH=1') !== options.watch
+  ) {
+    throw new Error(
+      `Miner replication must match watch mode. Restart the fixture server with NPC_BENCHMARK_WATCH=${Number(options.watch)}.`,
     );
   }
 
@@ -202,7 +234,9 @@ try {
     assert(response.ok);
   } catch {
     throw new Error(
-      'The game frontend is unavailable on port 3000. Start npm run dev -- --strictPort in another terminal, keeping the NPC fixture watcher running.',
+      direct
+        ? 'The release server is not serving the game frontend on port 3001. Build the client before starting it.'
+        : 'The game frontend is unavailable on port 3000. Start npm run dev -- --strictPort in another terminal, keeping the NPC fixture server running.',
     );
   }
 
@@ -279,6 +313,7 @@ try {
   ) => {
     cancellation.signal.throwIfAborted();
     const collection = scenario.startsWith('collection-');
+    const mining = minerWorkload(scenario);
 
     console.error(
       `Preparing ${scenario}, repetition ${repetition}/${repetitions}${collection ? `, seed ${seed}` : ''}`,
@@ -290,10 +325,17 @@ try {
       players: lanes.length,
       runtime,
       preparationTimeoutMs: 20000,
-      displayName: displayNames[scenario],
+      displayName: mining
+        ? `Mine ${mining.active ? 'active' : 'empty'} ${mining.count}`
+        : displayNames[scenario],
     });
 
     clients.add(client);
+    // A saturated server can take over five wall-clock minutes to run a
+    // two-minute gameplay window. Keep the passive observer connected.
+    const observerActivity = options.gameplayTime
+      ? setInterval(() => client.activity(), observerActivityIntervalMs)
+      : undefined;
     let watched: ReturnType<
       Awaited<ReturnType<typeof openNPCBrowser>>['attach']
     >;
@@ -374,7 +416,22 @@ try {
         'Waiting for NPC benchmark fixture',
       );
       await Promise.all([watched?.ready(), captured?.ready()]);
-      await pause(warmup * 1000, undefined, { signal: cancellation.signal });
+
+      if (options.gameplayTime) {
+        const endTick = client.tick + Math.ceil(warmup / simulationStep);
+        const deadline = performance.now() + Math.max(warmup * 10000, 20000);
+
+        while (client.tick < endTick) {
+          client.assertHealthy();
+          assert(
+            performance.now() < deadline,
+            'Miner warmup stopped advancing',
+          );
+          await pause(50, undefined, { signal: cancellation.signal });
+        }
+      } else {
+        await pause(warmup * 1000, undefined, { signal: cancellation.signal });
+      }
 
       if (captured) {
         const run = String(repetition).padStart(3, '0');
@@ -419,6 +476,9 @@ try {
       const started = performance.now();
       const captureStart = Date.now();
       const captureStartTick = client.tick;
+      const minerEndTick = options.gameplayTime
+        ? captureStartTick + Math.ceil(seconds / simulationStep)
+        : null;
       let lastSimulationTick = captureStartTick;
       let lastSimulationAdvance = started;
 
@@ -442,12 +502,21 @@ try {
       while (
         collection
           ? !docked && client.tick < tripEndTick
-          : performance.now() - started < seconds * 1000
+          : minerEndTick === null
+            ? performance.now() - started < seconds * 1000
+            : client.tick < minerEndTick
       ) {
         client.assertHealthy();
         const view = watched?.status();
         const frame = view?.lastFrame;
         const now = performance.now();
+
+        if (minerEndTick !== null) {
+          assert(
+            now - started < seconds * 10000,
+            'The miners did not finish the simulation-time window',
+          );
+        }
 
         if (collection) {
           if (client.tick > lastSimulationTick) {
@@ -537,8 +606,16 @@ try {
 
       const captureEnd = Date.now();
       const captureTick = client.tick;
-      const endedBecause = docked ? 'docked' : 'timeout';
+      const endedBecause = docked
+        ? 'docked'
+        : minerEndTick !== null
+          ? 'simulation-window'
+          : 'timeout';
       const serverCpu = await caseObserver?.finish();
+      const simulationTicks = captureTick - captureStartTick;
+      const elapsedSeconds = (ended - started) / 1000;
+      const processCpu =
+        serverCpu && 'process' in serverCpu ? serverCpu.process : null;
 
       client.socket.off('message', receiveTripEvent);
       client.measuring = false;
@@ -565,7 +642,8 @@ try {
 
       if (
         cameraFollow &&
-        (scenario.startsWith('collection-') ||
+        (mining?.active ||
+          scenario.startsWith('collection-') ||
           scenario === 'collector' ||
           scenario === 'collector-crowded')
       ) {
@@ -584,7 +662,7 @@ try {
         seed,
         worldSeed,
         endedBecause,
-        elapsedSeconds: (ended - started) / 1000,
+        elapsedSeconds,
         docked: docked || null,
         captureStart,
         captureStartTick,
@@ -593,6 +671,18 @@ try {
         lane: lane + 1,
         ...(captureDirectory && { captureDirectory }),
         serverCpu: serverCpu || null,
+        ...(mining && {
+          simulationTicks,
+          simulationTicksPerSecond: simulationTicks / elapsedSeconds,
+          serverCpuMsPerTick:
+            processCpu && simulationTicks > 0
+              ? processCpu.cpuMs / simulationTicks
+              : null,
+          serverUptimeAtCaptureSeconds:
+            caseObserver?.processStartedBy == null
+              ? null
+              : (captureStart - caseObserver.processStartedBy) / 1000,
+        }),
         cameraFollow,
         npcs: observations.summary(),
         authoritativeCollection: null as Awaited<
@@ -615,6 +705,16 @@ try {
         'Snapshot receipts must finish successfully',
       );
 
+      if (mining) {
+        assert(
+          processCpu &&
+            Number.isFinite(processCpu.cpuMs) &&
+            processCpu.cpuMs > 0 &&
+            simulationTicks > 0,
+          'Expected server process CPU and positive simulation progress',
+        );
+      }
+
       result.authoritativeCollection = await readNPCReport({
         shipId,
         scenario,
@@ -626,6 +726,9 @@ try {
           startTick: launch.tick,
           endTick: tripEndTick,
         },
+        captureTicks: mining
+          ? { start: captureStartTick, end: captureTick }
+          : undefined,
         allowEarlyCompletion: options.concurrency === 1,
       });
 
@@ -654,6 +757,8 @@ try {
         }),
       );
     } finally {
+      clearInterval(observerActivity);
+
       try {
         try {
           await recording?.finish();

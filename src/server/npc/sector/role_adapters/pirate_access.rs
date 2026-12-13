@@ -5,7 +5,7 @@ use crate::npc::roles::pirate::{
     self, LootView, PilotId, PirateEnvironment, ShipView, SpawnRequest, SpawnedPirate,
 };
 use crate::npc::sector::NpcPlayer;
-use crate::npc::sector::flight_context::{AttackContextOptions, attack_context, flight_context};
+use crate::npc::sector::flight_context::AttackContextOptions;
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::sector::world_access::add_ammunition;
 use crate::npc::shared::combat_flight::AttackOptions;
@@ -95,25 +95,27 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
         self.world.regions.nearest_station(position)
     }
 
-    fn set_cooldown(&mut self, id: &PilotId, tick: u64) {
+    fn set_cooldown(&mut self, id: &PilotId, deadline: u64) {
         match id {
             PilotId::Account(account) => {
+                let now = self.tick();
                 if let Some(player) = self
                     .world
                     .players
                     .iter_mut()
                     .find(|p| &p.account == account)
                 {
-                    player.encounter_after = tick;
+                    player.encounter_after = if self.state.benchmark {
+                        deadline
+                    } else {
+                        let scale = 0.9 + self.world.running.world.random.next_float() * 0.2;
+                        now + ((deadline - now) as f64 * scale).round() as u64
+                    };
                 }
             }
             PilotId::Miner(id) => {
-                if let Some(miner) = self
-                    .miners
-                    .as_mut()
-                    .and_then(|miners| miners.iter_mut().find(|m| m.ship_id == *id))
-                {
-                    miner.state.encounter_after = tick;
+                if let Some(miner) = self.miner_mut(*id) {
+                    miner.state.encounter_after = deadline;
                 }
             }
         }
@@ -191,12 +193,9 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
     }
 
     fn search(&mut self, id: i64, pilot: &mut Pilot, search: &mut Search) -> (f64, f64) {
-        let context = flight_context(
-            self.world.running,
-            self.state.obstacles.entry(id).or_default(),
-            id,
-            &Movement::default(),
-        );
+        let context = self
+            .state
+            .flight_context(self.world.running, id, &Movement::default());
         pilot.steer(context, &search.movement(context))
     }
 
@@ -207,9 +206,8 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
         target: FlightTarget,
         options: AttackOptions,
     ) -> (f64, f64, bool) {
-        let context = attack_context(
+        let context = self.state.attack_context(
             self.world.running,
-            self.state.obstacles.entry(id).or_default(),
             AttackContextOptions {
                 ship_id: id,
                 target_id: target.entity_id,

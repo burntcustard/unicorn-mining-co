@@ -62,6 +62,7 @@ const scenario = JSON.parse(process.env.NPC_STARTUP_CASE);
 const real = filesystem.promises;
 const record = (action) => appendFileSync(scenario.actions, action + '\n');
 const environment = [
+  ...(scenario.kind === 'watched-server' ? ['NPC_BENCHMARK_WATCH=1'] : []),
   ...(scenario.kind === 'missing-feature' ? [] : ['SERVER_BENCHMARK_FIXTURES=1']),
   'NPC_BENCHMARK_FIXTURE=' + (scenario.kind === 'wrong-manifest' ? scenario.otherManifest : scenario.manifest),
 ].join('\0') + '\0';
@@ -105,12 +106,24 @@ registerHooks({
 
 try {
   const preload = join(directory, 'loader.ts');
+  const miners = ['miner-empty-64,miner-active-16', '--gameplay-time'];
 
   writeFileSync(preload, loader);
 
   for (const scenario of [
     { kind: 'missing-fixture', message: /benchmark:npc:prepare/ },
-    { kind: 'no-server', message: /3001/, command: /dev:server/ },
+    {
+      kind: 'no-server',
+      args: miners,
+      message: /3001/,
+      command: /\.\/bin\/benchmark\/server/,
+    },
+    { kind: 'watched-server', args: miners, message: /NPC_BENCHMARK_WATCH=0/ },
+    {
+      kind: 'headless-server',
+      args: [...miners, '--watch'],
+      message: /NPC_BENCHMARK_WATCH=1/,
+    },
     {
       kind: 'missing-feature',
       message: /fixture manifest/,
@@ -147,9 +160,8 @@ try {
         '--import',
         pathToFileURL(preload).href,
         entry,
-        '--watch',
         '--scenario',
-        'collector-empty',
+        ...(scenario.args ?? ['collector-empty', '--watch']),
         '--seconds',
         '5',
         '--warmup',
@@ -194,11 +206,13 @@ try {
 
     const report = JSON.parse(readFileSync(output, 'utf8')) as {
       complete: boolean;
+      timeBasis: string;
       results: unknown[];
       error: string;
     };
 
     assert.equal(report.complete, false);
+    assert.equal(report.timeBasis, scenario.args ? 'simulation' : 'wall-clock');
     assert.deepEqual(report.results, []);
     assert.match(report.error, scenario.message);
   }

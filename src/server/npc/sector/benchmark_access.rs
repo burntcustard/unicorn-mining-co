@@ -6,9 +6,12 @@ use crate::npc::roles::collector::Controller;
 use crate::npc::roles::collector::{PickupItem, StationDispatch};
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::sector::{NpcWorld, SectorNpcs};
+use crate::utilities::vector::Vector;
 
-#[cfg(feature = "test-fixtures")]
-use crate::npc::roles::{miner, pirate};
+#[cfg(feature = "benchmark-fixtures")]
+use crate::npc::roles::miner;
+#[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+use crate::npc::roles::pirate;
 
 impl SectorNpcs {
     #[cfg(feature = "benchmark-fixtures")]
@@ -35,7 +38,15 @@ impl SectorNpcs {
         self.miners.iter().map(|miner| miner.ship_id)
     }
 
-    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    pub(crate) fn set_benchmark_miner_positions(&mut self, positions: Vec<Vector>) {
+        self.access.benchmark_miner_positions = positions;
+    }
+
+    pub(crate) fn benchmark_miner_positions(&self) -> &[Vector] {
+        &self.access.benchmark_miner_positions
+    }
+
+    #[cfg(feature = "benchmark-fixtures")]
     pub(crate) fn benchmark_miner(&self, home_id: i64) -> Option<&miner::Controller> {
         self.miners
             .iter()
