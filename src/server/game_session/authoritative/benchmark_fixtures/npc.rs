@@ -16,7 +16,7 @@ use crate::utilities::vector::Vector;
 
 use super::super::sectors::SectorRuntime;
 use super::super::{ServerControl, SimulationEvent, send_control};
-use super::AuthoritativeSession;
+use super::{AuthoritativeSession, NpcSample};
 
 #[derive(Deserialize)]
 pub(super) struct Fixture {
@@ -97,22 +97,11 @@ struct Encounter {
 }
 
 impl MinerLoad {
-    fn observe(
-        &mut self,
-        sector: &SectorRuntime,
-        ticks: u64,
-        mut launch: impl FnMut(i64),
-    ) -> usize {
+    fn observe(&mut self, sector: &SectorRuntime, tick: u64, mut launch: impl FnMut(i64)) -> usize {
         let world = &sector.running.world;
-        if ticks > 1 {
-            self.catchup_batches.push(CatchupBatch {
-                tick: world.tick,
-                ticks,
-            });
-        }
         let (_, collectors, pirates) = sector.npcs.benchmark_roster();
         let mut current = MinerActivity {
-            tick: world.tick,
+            tick,
             roster: 0,
             airborne: 0,
             pirates: pirates.count(),
@@ -530,7 +519,11 @@ impl AuthoritativeSession {
         Ok(())
     }
 
-    pub(super) fn record_npc_benchmark(&mut self, index: usize, ticks: u64) {
+    pub(in crate::game_session::authoritative) fn record_npc_benchmark(
+        &mut self,
+        index: usize,
+        sample: NpcSample,
+    ) {
         let Some(encounter) = self
             .fixtures
             .npc
@@ -541,13 +534,20 @@ impl AuthoritativeSession {
         };
         let sector = &self.sectors[index];
         let world = &sector.running.world;
+        // Dispatch applies from the first simulated tick. Changes from the
+        // world update only become observable on the last tick of the batch.
+        let tick = match sample {
+            NpcSample::BeforeCatchup if encounter.miner_load.is_none() => return,
+            NpcSample::BeforeCatchup => world.tick + 1,
+            NpcSample::AfterTick { .. } => world.tick,
+        };
         let at = now_ms();
         let client = encounter
             .seed
             .and_then(|_| self.accounts.get(&encounter.player)?.socket.as_ref());
         let notify = |kind, ship_id| {
             if let Some(client) = client {
-                let text = format!("/npc-benchmark-{kind} {ship_id} {}", world.tick);
+                let text = format!("/npc-benchmark-{kind} {ship_id} {tick}");
                 send_control(
                     &client.socket,
                     ServerControl::Chat {
@@ -567,7 +567,7 @@ impl AuthoritativeSession {
             if encounter.ships.insert(id) {
                 encounter.events.push(Event {
                     at,
-                    tick: world.tick,
+                    tick,
                     kind: "launch",
                     launch_heading: world
                         .entity(id)
@@ -579,7 +579,12 @@ impl AuthoritativeSession {
             }
         };
         let active = if let Some(load) = &mut encounter.miner_load {
-            load.observe(sector, ticks, launch)
+            if let NpcSample::AfterTick { ticks } = sample
+                && ticks > 1
+            {
+                load.catchup_batches.push(CatchupBatch { tick, ticks });
+            }
+            load.observe(sector, tick, launch)
         } else {
             let (_, _, pirates) = sector.npcs.benchmark_roster();
             let miners_and_pirates = sector.npcs.benchmark_miners().chain(pirates);
@@ -591,6 +596,9 @@ impl AuthoritativeSession {
                 .count()
         };
         encounter.maximum_active = encounter.maximum_active.max(active);
+        if matches!(sample, NpcSample::BeforeCatchup) {
+            return;
+        }
 
         let ship = |by| world.player(by).map_or(0, |player| player.ship_id);
         let mut record = |kind, ship_id, item_id| {
@@ -771,15 +779,25 @@ mod tests {
         let run = |name: &str, expected_roster: usize| {
             let (mut session, player) = observer(25.0, name);
             let index = session.accounts.get(&player).unwrap().sector;
-            session.tick(1);
             session.tick(3);
+            session.tick(1);
             let encounter = &session.fixtures.npc.as_ref().unwrap().encounters[&index];
             let load = encounter.miner_load.as_ref().unwrap();
             assert_eq!(encounter.maximum_active, expected_roster);
             assert_eq!(encounter.ships.len(), expected_roster);
+            assert_eq!(load.activity.len(), 1);
+            assert_eq!(load.activity[0].tick, load.start_tick + 1);
+            assert_eq!(load.activity[0].roster, expected_roster);
             assert_eq!(load.activity[0].airborne, expected_roster);
+            let launches: Vec<_> = encounter
+                .events
+                .iter()
+                .filter(|event| event.kind == "launch")
+                .map(|event| event.tick)
+                .collect();
+            assert_eq!(launches, vec![load.start_tick + 1; expected_roster]);
             assert_eq!(load.catchup_batches.len(), 1);
-            assert_eq!(load.catchup_batches[0].tick, load.start_tick + 4);
+            assert_eq!(load.catchup_batches[0].tick, load.start_tick + 3);
             assert_eq!(load.catchup_batches[0].ticks, 3);
             load.homes.clone()
         };

@@ -74,6 +74,10 @@ impl AuthoritativeSession {
         #[cfg(feature = "benchmark-fixtures")]
         self.update_pirate_benchmark(index);
         self.update_gate_access(index, duration);
+        #[cfg(feature = "benchmark-fixtures")]
+        if ticks > 1 {
+            self.record_npc_benchmark(index, benchmark_fixtures::NpcSample::BeforeCatchup);
+        }
         self.sectors[index].running.update(
             WorldStepOptions {
                 ticks,

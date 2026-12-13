@@ -392,7 +392,7 @@ try {
       simulationStep: 0.1,
       catchupBatches: [
         { tick: 10, ticks: 3 },
-        { tick: 14, ticks: 2 },
+        { tick: 14, ticks: 3 },
         { tick: 16, ticks: 2 },
       ],
       minerActivity: [
@@ -416,14 +416,34 @@ try {
   const { mining } = await readMiners({ start: 10, end: 14 });
 
   assert.partialDeepStrictEqual(mining, {
-    updateCalls: 3,
-    catchupTicks: 1,
+    updateCalls: 2,
+    catchupTicks: 2,
     meanAirborne: 3.5,
     mined: { events: 1 },
     pickedUp: { events: 2, miners: 1 },
     destroyed: { events: 0 },
     firstPickupSeconds: { samples: 1, mean: 0.2 },
   });
+
+  // The launches at tick 12 apply to all three ticks of the catch-up.
+  assert.partialDeepStrictEqual(
+    (await readMiners({ start: 11, end: 14 })).mining,
+    {
+      updateCalls: 1,
+      meanRoster: 4,
+      meanAirborne: 4,
+    },
+  );
+
+  // The destruction at tick 16 only affects the final tick.
+  assert.partialDeepStrictEqual(
+    (await readMiners({ start: 14, end: 16 })).mining,
+    {
+      updateCalls: 1,
+      meanRoster: 3.5,
+      meanAirborne: 3.5,
+    },
+  );
 
   await assert.rejects(readMiners({ start: 5, end: 7 }), /miner roster/);
   await assert.rejects(readMiners({ start: 10, end: 11 }), /4 distinct miner/);

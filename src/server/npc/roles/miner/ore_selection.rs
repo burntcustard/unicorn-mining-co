@@ -802,7 +802,6 @@ impl Controller {
         });
     }
 
-    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub(crate) fn waiting_batches(&self) -> impl Iterator<Item = i64> + '_ {
         self.survey.released.values().filter_map(|ore| ore.source)
     }
@@ -835,10 +834,17 @@ impl Controller {
         source: Option<i64>,
         now: f64,
     ) -> Option<(&'a Asteroid, Vector)> {
-        if load.enough_loose() {
+        if load.enough_loose() || load.rocks.is_empty() {
             return None;
         }
         let position = motion.position;
+        // Include remembered ore beyond the pickup range used by OreLoad.
+        let mut pending_by_source = HashMap::<i64, usize>::new();
+        if source.is_none() {
+            for id in self.waiting_batches() {
+                *pending_by_source.entry(id).or_default() += 1;
+            }
+        }
         load.rocks
             .iter()
             .filter_map(|&id| environment.asteroid(id))
@@ -858,16 +864,9 @@ impl Controller {
                         < catalog.miner_spec.operating_radius
             })
             .flat_map(|rock| {
-                let pending = if source.is_some() {
-                    0
-                } else {
-                    self.survey
-                        .released
-                        .values()
-                        .filter(|ore| ore.source == Some(rock.source_id))
-                        .take(5)
-                        .count()
-                };
+                // Limit the preference for resuming a batch to four ship radii.
+                let pending = pending_by_source.get(&rock.source_id).copied().unwrap_or(0);
+                let waiting = pending.min(5) as f64 * 0.8;
                 self.known_seams(rock, catalog)
                     .filter_map(move |(local, contents)| {
                         let price = ore_value(contents, catalog);
@@ -902,7 +901,6 @@ impl Controller {
                         // is nearby, while allowing a visibly easier seam in
                         // the same asteroid to take over from a blocked cut.
                         let continuation = if held && !covered { 1.5 } else { 0.0 };
-                        let waiting = pending as f64 * 0.8;
                         let cost = route_cost - motion.model_radius * (continuation + waiting);
                         let in_progress = load.started(rock.source_id);
                         Some((rock, local, target_cost(cost.max(1.0), price), in_progress))
@@ -1081,6 +1079,60 @@ mod tests {
             &Catalog::load().unwrap(),
             &mut AsteroidOutlines::default(),
         )
+    }
+
+    #[test]
+    fn remembered_ore_can_offset_up_to_four_ship_radii_of_extra_travel() {
+        use super::super::survey::ReleasedOre;
+        use crate::npc::sector::SectorNpcs;
+        use crate::npc::sector::world_access::WorldAccess;
+        use crate::npc::test_support::{Fixture, ship_motion};
+        use crate::simulation::world::EntityKind;
+        use std::sync::Arc;
+
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let mut fixture = Fixture::new(Arc::clone(&catalog));
+        let mut miner = Controller::restore(1, 2, Default::default());
+        let motion = ship_motion(&catalog);
+        // Equal turns and identical seams, with the second 3.6 radii farther away.
+        for (id, y) in [(10, 300.0), (20, -300.0 - 3.6 * motion.model_radius)] {
+            let mut asteroid = rock(id, None);
+            asteroid.object.position.y = y;
+            asteroid.contents.push(catalog.item_specs["gold"].resource);
+            miner.survey.record(&asteroid, Vector::ZERO, true);
+            fixture
+                .running
+                .world
+                .add_entity(EntityKind::Asteroid(Box::new(asteroid)), false);
+        }
+        let mut npcs = SectorNpcs::new(0, &catalog);
+        let access = WorldAccess::new(fixture.context(), &mut npcs.access);
+        let load = miner.ore_load(&access, motion, 12, &catalog);
+        let target = |miner: &Controller| {
+            let (rock, _) = miner
+                .asteroid_target(&access, motion, &catalog, &load, None, 0.0)
+                .unwrap();
+            rock.object.id
+        };
+        let remember = |miner: &mut Controller, id, source| {
+            miner.survey.released.insert(
+                id,
+                ReleasedOre {
+                    source: Some(source),
+                    last_seen: Vector::ZERO,
+                },
+            );
+        };
+        for id in 30..34 {
+            remember(&mut miner, id, 20);
+        }
+        assert_eq!(target(&miner), 10);
+        remember(&mut miner, 34, 20);
+        assert_eq!(target(&miner), 20);
+        // A sixth piece cannot cancel the first piece at the nearer source.
+        remember(&mut miner, 35, 20);
+        remember(&mut miner, 36, 10);
+        assert_eq!(target(&miner), 10);
     }
 
     #[test]

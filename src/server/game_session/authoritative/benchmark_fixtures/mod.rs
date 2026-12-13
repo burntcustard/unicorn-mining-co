@@ -9,6 +9,11 @@ use std::{io, path::PathBuf};
 
 use super::AuthoritativeSession;
 
+pub(super) enum NpcSample {
+    BeforeCatchup,
+    AfterTick { ticks: u64 },
+}
+
 #[derive(Default)]
 pub(super) struct Fixtures {
     movement: bool,
@@ -63,7 +68,7 @@ impl AuthoritativeSession {
 
     pub(super) fn record_benchmarks(&mut self, index: usize, ticks: u64) {
         self.record_collector_cleanup(index, true);
-        self.record_npc_benchmark(index, ticks);
+        self.record_npc_benchmark(index, NpcSample::AfterTick { ticks });
         self.record_pirate_benchmark(index);
     }
 
