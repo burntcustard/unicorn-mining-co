@@ -49,6 +49,10 @@ assert.throws(
   () => parseNPCOptions({ args: ['--concurrency=6'] }),
   /require collection scenarios/,
 );
+assert.throws(
+  () => parseNPCOptions({ args: ['--gameplay-time'] }),
+  /requires scaled miner scenarios/,
+);
 
 const threeHulls = parseNPCOptions({
   args: [

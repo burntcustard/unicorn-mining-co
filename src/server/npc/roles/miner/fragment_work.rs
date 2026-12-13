@@ -1,6 +1,7 @@
 //! Work detached triangles into the route between ore seams.
 
 use crate::npc::shared::approach_pickup::eligible;
+use crate::simulation::geometry::direction_of;
 
 use super::drilling::OreApproach;
 use super::ore_selection::{OreLoad, wanted};
@@ -41,15 +42,24 @@ impl FragmentWork {
     }
 }
 
-fn can_clear(rock: &Asteroid, source: i64, ore: &[Vector], reach: f64) -> bool {
+fn can_clear(
+    rock: &Asteroid,
+    source: i64,
+    ore: &[Vector],
+    ship: &ShipMotion,
+    cut_range: Option<f64>,
+) -> bool {
     let body = &rock.object;
     if rock.source_id != source || body.id == source || body.dead || body.decay != 0.0 {
         return false;
     }
+    let reach = ship.model_radius * 6.0;
     if clearance::solid_split_triangle(rock) {
-        return ore
-            .iter()
-            .any(|&point| point.distance_squared(body.position) <= (reach + body.radius).powi(2));
+        return cut_range
+            .is_none_or(|range| ship.position.distance_squared(body.position) < range * range)
+            && ore.iter().any(|&point| {
+                point.distance_squared(body.position) <= (reach + body.radius).powi(2)
+            });
     }
     // A two-segment fragment can leave both halves in the hatch approach.
     // Break it up while the miner is already working beside the ore.
@@ -91,9 +101,20 @@ impl Controller {
             .map(|item| item.position)
             .chain(next_seam)
             .collect();
+        // A split changes the target ID even when the horn is still cutting
+        // the seam. Leave more distant empty triangles for the pickup pass.
+        let cut_range = next_seam
+            .filter(|_| self.state.activity == Activity::Mining && self.input.horn_drill)
+            .and_then(|point| {
+                let offset = point - ship.position;
+                let range = offset.length();
+                (range <= ship.model_radius * 2.5
+                    && offset.dot(direction_of(ship.rotation)) > range * 0.75)
+                    .then_some(range)
+            });
         let mut fragments: Vec<_> = environment
             .asteroids()
-            .filter(|rock| can_clear(rock, source, &work, ship.model_radius * 6.0))
+            .filter(|rock| can_clear(rock, source, &work, &ship, cut_range))
             .filter(|rock| self.known_seams(rock, catalog).next().is_none())
             .collect();
         if fragments.is_empty() {
@@ -170,13 +191,14 @@ impl Controller {
                 continue;
             }
             let mut plan = cleanup.target.filter(|plan| plan.targets(body.id));
-            if next_seam.is_some()
-                && plan.is_none()
-                && ship.position.distance_squared(body.position)
+            if plan.is_none()
+                && let Some(seam) = next_seam
+                && (ship.position.distance_squared(body.position)
                     > (ship.model_radius * 3.6 + body.radius).powi(2)
+                    || self.input.horn_drill
+                        && (seam - ship.position).dot(body.position - ship.position) < 0.0)
             {
-                // An empty triangle farther away can wait until the route
-                // brings the horn to it. Keep the next seam within reach.
+                // Defer distant fragments and detours away from the next cut.
                 continue;
             }
             let mut rejected = cleanup.rejected.filter(|plan| plan.targets(body.id));
@@ -185,15 +207,10 @@ impl Controller {
             else {
                 continue;
             };
-            let stalled =
-                cleanup.attempt.stalled(
-                    body.id,
-                    ship.position,
-                    movement.position,
-                    body.health,
-                    rock.segment_state_revision(),
-                    now,
-                ) || cleanup
+            let stalled = cleanup
+                .attempt
+                .stalled_at(rock, ship.position, movement.position, now)
+                || cleanup
                     .attempt
                     .stationary_cut(body.id, ship.position, ship.model_radius, now);
             if stalled {
@@ -331,10 +348,7 @@ impl Controller {
     ) -> Input {
         self.fragment_work = Some(cleanup);
         self.state.activity = Activity::Clearing;
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Taking a different angle on the split triangles");
-        }
+        self.record_plan("Taking a different angle on the split triangles");
         self.steer_to(
             now,
             environment,
@@ -418,10 +432,7 @@ impl Controller {
             catalog.miner_spec.operating_radius,
         ));
         let controls = self.clear_pickup_path(now, environment, ship, &pickup, cut, area);
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Opening the shared wall before collecting");
-        }
+        self.record_plan("Opening the shared wall before collecting");
         Some(controls)
     }
 }

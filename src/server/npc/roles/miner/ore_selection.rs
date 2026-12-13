@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
-use crate::npc::shared::approach_pickup::continuing_pickup_pass;
-use crate::npc::shared::approach_pickup::eligible;
+use crate::npc::shared::approach_pickup::{continuing_pickup_pass, eligible};
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::SIGHT_RANGE;
 use crate::npc::shared::pilot::Movement;
@@ -16,11 +15,13 @@ use crate::utilities::vector::Vector;
 
 use super::controller::{Controller, MinerEnvironment};
 use super::drilling::DrillApproach;
+use super::survey::SurveyedAsteroid;
 
 pub(super) struct OreLoad {
     slots: usize,
     released_by_source: HashMap<i64, usize>,
     waiting: HashMap<i64, usize>,
+    rocks: Vec<i64>,
     loose: usize,
 }
 
@@ -34,7 +35,11 @@ impl OreLoad {
     }
 
     pub(super) fn enough_observed(&self, source: i64) -> bool {
-        self.waiting.get(&source).copied().unwrap_or(0) >= self.mining_space()
+        self.observed(source) >= self.mining_space()
+    }
+
+    pub(super) fn observed(&self, source: i64) -> usize {
+        self.waiting.get(&source).copied().unwrap_or(0)
     }
 
     pub(super) fn started(&self, source: i64) -> bool {
@@ -43,7 +48,7 @@ impl OreLoad {
 
     pub(super) fn nearly_mined(&self, source: i64) -> bool {
         let released = self.released_by_source.get(&source).copied().unwrap_or(0);
-        let remaining = self.waiting.get(&source).copied().unwrap_or(0);
+        let remaining = self.observed(source);
         released >= 6 && (1..=released / 2).contains(&remaining.min(self.mining_space()))
     }
 }
@@ -63,7 +68,24 @@ pub(super) struct TargetAttempt {
 impl TargetAttempt {
     /// Allow time to reach the target and renew the attempt when the drill
     /// damages it. A fragment behind another rock can otherwise pin a trip.
-    pub(super) fn stalled(
+    pub(super) fn stalled_at(
+        &mut self,
+        rock: &Asteroid,
+        position: Vector,
+        waypoint: Vector,
+        now: f64,
+    ) -> bool {
+        self.stalled(
+            rock.object.id,
+            position,
+            waypoint,
+            rock.object.health,
+            rock.segment_state_revision(),
+            now,
+        )
+    }
+
+    fn stalled(
         &mut self,
         id: i64,
         position: Vector,
@@ -82,20 +104,16 @@ impl TargetAttempt {
             || travelled > 65.0_f64.powi(2)
                 && self.position.distance_squared(self.waypoint) > 180.0_f64.powi(2)
         {
-            *self = Self {
-                id,
-                position,
-                waypoint,
-                health,
-                revision,
-                progress_at: now,
-                cut_progress_at: if advanced_cut {
-                    now
-                } else {
-                    self.cut_progress_at
-                },
-                tried_flank: !advanced_cut && self.tried_flank,
-            };
+            self.id = id;
+            self.position = position;
+            self.waypoint = waypoint;
+            self.health = health;
+            self.revision = revision;
+            self.progress_at = now;
+            if advanced_cut {
+                self.cut_progress_at = now;
+                self.tried_flank = false;
+            }
         }
         now - self.progress_at > 8.0
     }
@@ -166,9 +184,7 @@ impl PickupRetry {
                     .any(|&(candidate, position, rotation, _)| {
                         id == candidate
                             && previous.distance_squared(position) < (radius * 0.5).powi(2)
-                            && crate::npc::shared::steering::heading_error(rotation - angle).abs()
-                                * extent
-                                < radius * 0.45
+                            && heading_error(rotation - angle).abs() * extent < radius * 0.45
                     })
             })
     }
@@ -203,20 +219,13 @@ impl Controller {
         ship: &Ship,
         catalog: &Catalog,
     ) -> Option<(i64, Vector, f64)> {
-        #[derive(Default)]
-        struct Batch {
-            position: Option<Vector>,
-            pieces: usize,
-            value: f64,
-            excavation: f64,
-        }
-
         let home = self.state.home.position;
-        let slots = ship
-            .cargo_space
-            .saturating_sub(ship.craft.cargo_contents.len());
+        let slots = free_slots(ship);
+        if slots == 0 {
+            return None;
+        }
         let travel_speed = ship.max_speed().max(1.0) * 0.8;
-        let mut batches = HashMap::<i64, Batch>::new();
+        let mut batches = HashMap::<i64, SurveyedAsteroid>::new();
         for rock in environment.asteroids().filter(|rock| {
             !rock.object.dead
                 && self
@@ -225,6 +234,7 @@ impl Controller {
                     .get(&rock.source_id)
                     .is_some_and(|survey| survey.has_ore())
         }) {
+            // A live source supersedes its saved survey, even if no ore remains.
             let batch = batches.entry(rock.source_id).or_default();
             let position = rock.object.position;
             let range = home.distance_squared(position);
@@ -232,18 +242,10 @@ impl Controller {
                 continue;
             }
             for (seam, contents) in self.known_seams(rock, catalog) {
-                batch.pieces += contents
-                    .iter()
-                    .filter(|&&resource| wanted(resource, catalog))
-                    .count();
-                batch.value += ore_value(contents, catalog);
-                batch.excavation += super::clearance::seam_depth(rock, seam);
-                if batch
-                    .position
-                    .is_none_or(|current| range < home.distance_squared(current))
-                {
-                    batch.position = Some(position);
+                if batch.pieces == 0 || range < home.distance_squared(batch.position) {
+                    batch.position = position;
                 }
+                batch.add_seam(rock, seam, contents, catalog);
             }
         }
         for (&source, observation) in &self.survey.sources {
@@ -251,35 +253,24 @@ impl Controller {
                 && home.distance_squared(survey.position)
                     < catalog.miner_spec.operating_radius.powi(2)
             {
-                batches.entry(source).or_insert(Batch {
-                    position: Some(survey.position),
-                    pieces: survey.pieces,
-                    value: survey.value,
-                    excavation: survey.excavation,
-                });
+                batches.entry(source).or_insert(survey);
             }
         }
         batches
             .into_iter()
-            .filter(|(_, batch)| {
-                slots > 0
-                    && batch.pieces > 0
-                    && (batch.pieces >= slots.div_ceil(2)
-                        || batch.value > catalog.pirate_spec.cargo_value_threshold)
-            })
-            .filter_map(|(source, batch)| {
-                let position = batch.position?;
+            .filter(|(_, batch)| batch.pieces > 0 && batch.worth_trip(slots, catalog))
+            .map(|(source, batch)| {
                 let pieces = batch.pieces.min(slots);
                 let portion = pieces as f64 / batch.pieces as f64;
                 let work = pieces as f64 * 7.0
                     + batch.excavation * portion / ship.craft.object.radius.max(1.0) * 2.0;
                 let rate = departure_rate(
                     batch.value * portion,
-                    home.distance(position),
+                    home.distance(batch.position),
                     travel_speed,
                     work,
                 );
-                Some((source, position, rate))
+                (source, batch.position, rate)
             })
             .max_by(|a, b| a.2.total_cmp(&b.2).then_with(|| b.0.cmp(&a.0)))
     }
@@ -293,9 +284,7 @@ impl Controller {
     ) -> Option<(i64, f64)> {
         let home = self.state.home.position;
         let travel_speed = ship.max_speed().max(1.0) * 0.8;
-        let slots = ship
-            .cargo_space
-            .saturating_sub(ship.craft.cargo_contents.len());
+        let slots = free_slots(ship);
         if slots == 0 {
             return None;
         }
@@ -305,13 +294,9 @@ impl Controller {
             .released
             .iter()
             .filter(|(id, _)| !self.is_deferred(**id, now))
-            .filter_map(|(&id, released)| {
-                Some((environment.item(id)?, released.last_seen_position()))
-            })
+            .filter_map(|(&id, released)| Some((environment.item(id)?, released.last_seen)))
             .filter(|(item, released)| {
-                item.mined
-                    && eligible(item)
-                    && item.resource.is_some_and(|ore| wanted(ore, catalog))
+                wanted_pickup(item, catalog)
                     && item.position.distance_squared(*released) < (SIGHT_RANGE * 0.45).powi(2)
                     && home.distance_squared(item.position) > SIGHT_RANGE.powi(2)
                     && home.distance_squared(item.position)
@@ -377,6 +362,9 @@ impl Controller {
         slots: usize,
         catalog: &Catalog,
     ) -> OreLoad {
+        // Keep the surveyed rocks in world order. Both target searches
+        // can reuse this pass without scanning the sector again.
+        let mut rocks = Vec::new();
         let mut waiting = HashMap::new();
         for rock in environment.asteroids().filter(|rock| !rock.object.dead) {
             let count: usize = self
@@ -384,6 +372,7 @@ impl Controller {
                 .map(|(_, contents)| contents.iter().filter(|&&ore| wanted(ore, catalog)).count())
                 .sum();
             if count > 0 {
+                rocks.push(rock.object.id);
                 *waiting.entry(rock.source_id).or_default() += count;
             }
         }
@@ -395,19 +384,24 @@ impl Controller {
             slots,
             released_by_source: HashMap::new(),
             waiting,
+            rocks,
             loose: 0,
         };
         let mut local_ore = Vec::new();
         for item in environment.live_items().filter(|item| {
-            item.mined
-                && eligible(item)
+            ship.position.distance_squared(item.position) <= SIGHT_RANGE.powi(2)
                 && self.within_work_site(item.position)
-                && ship.position.distance_squared(item.position) <= SIGHT_RANGE.powi(2)
+                && wanted_pickup(item, catalog)
                 && item.position.distance_squared(self.state.home.position)
                     < catalog.miner_spec.operating_radius.powi(2)
-                && item.resource.is_some_and(|ore| wanted(ore, catalog))
         }) {
-            let Some(ore) = self.survey.released.get(&item.id) else {
+            // Reserve space only for ore the pickup pilot can still locate.
+            let Some(ore) = self
+                .survey
+                .released
+                .get(&item.id)
+                .filter(|ore| ore.near_last_sighting(item.position, ship.radius))
+            else {
                 continue;
             };
             load.loose += 1;
@@ -436,58 +430,6 @@ impl Controller {
             }
         }
         load
-    }
-
-    pub(super) fn revisit_released_ore(
-        &mut self,
-        now: f64,
-        ship: ShipMotion,
-        environment: &impl MinerEnvironment,
-        range: f64,
-    ) -> Option<Vector> {
-        if now < self.ore_viewpoint.1 {
-            return self.ore_viewpoint.0.filter(|&point| {
-                ((ship.model_radius * 0.7).powi(2)..(range + ship.model_radius * 2.3).powi(2))
-                    .contains(&ship.position.distance_squared(point))
-            });
-        }
-        let mut known: Vec<_> = self
-            .survey
-            .released
-            .iter()
-            .filter(|(id, _)| {
-                !self.is_deferred(**id, now) && environment.item(**id).is_some_and(eligible)
-            })
-            .filter_map(|(&id, ore)| {
-                let position = ore.search_position(environment);
-                (ship.position.distance_squared(position) <= range.powi(2)
-                    && self.within_work_site(position))
-                .then_some((id, position))
-            })
-            .collect();
-        known.sort_unstable_by(|&(a, left), &(b, right)| {
-            left.distance_squared(ship.position)
-                .total_cmp(&right.distance_squared(ship.position))
-                .then_with(|| a.cmp(&b))
-        });
-        let local_reach = ship.model_radius * 10.0;
-        let local = known.partition_point(|&(_, position)| {
-            ship.position.distance_squared(position) < local_reach.powi(2)
-        });
-        let viewpoint = super::clearance::ore_viewpoint(ship, &known[..local.min(3)], environment)
-            .or_else(|| {
-                // Released ore can count toward a full load while it is
-                // still outside the reach of a local viewpoint search.
-                known[local..]
-                    .iter()
-                    .map(|&(_, last_seen)| {
-                        let outward = (ship.position - last_seen).normalized();
-                        last_seen.add_scaled(outward, local_reach * 0.6)
-                    })
-                    .find(|&point| !environment.pirate_near(point, ship.radius * 2.4))
-            });
-        self.ore_viewpoint = (viewpoint, now + if viewpoint.is_some() { 7.0 } else { 2.0 });
-        viewpoint
     }
 
     pub(super) fn remember_pickup_path(
@@ -530,9 +472,7 @@ impl Controller {
                 let forward = offset.dot(direction);
                 let detour = offset.length() + item.position.distance(destination) - distance;
                 let continuing = active == Some(item.id);
-                if !item.mined
-                    || !eligible(item)
-                    || !item.resource.is_some_and(|ore| wanted(ore, catalog))
+                if !wanted_pickup(item, catalog)
                     || self.passed_pickups.contains(&item.id)
                     || self.is_deferred(item.id, now)
                     || offset.length_squared() > (reach * 15.0).powi(2)
@@ -584,38 +524,33 @@ impl Controller {
         let candidates: Vec<_> = environment
             .live_items()
             .filter(|item| {
-                catalog.miner_spec.item_filter.as_ref().is_none_or(|id| {
-                    catalog
-                        .item_specs
-                        .get(id)
-                        .is_some_and(|spec| item.resource == Some(spec.resource))
-                })
-            })
-            .filter(|item| item.mined && eligible(item) && item.price > 0.0)
-            .filter(|item| self.within_work_site(item.position))
-            .filter(|item| !self.is_deferred(item.id, now))
-            .filter(|item| position.distance_squared(item.position) <= SIGHT_RANGE.powi(2))
-            .filter(|item| {
-                self.deferred.get(&item.id).is_none_or(|retry| {
-                    retry.pickup.as_ref().is_none_or(|last| {
-                        now >= retry.after + 120.0
-                            || last.different_path(
-                                &PickupRetry::observe(item.position, motion, environment),
-                                motion.model_radius,
-                            )
-                    })
-                })
+                position.distance_squared(item.position) <= SIGHT_RANGE.powi(2)
+                    && self.within_work_site(item.position)
+                    && item.position.distance_squared(self.state.home.position) < radius.powi(2)
+                    && item.price > 0.0
+                    && wanted_pickup(item, catalog)
             })
             .filter(|item| {
-                environment.clear_view(position, item.position, item.id)
-                    || self.state.target_id == Some(item.id)
-                    || self.survey.released.get(&item.id).is_some_and(|known| {
-                        known.last_seen_position().distance_squared(item.position)
-                            < (motion.radius * 2.0).powi(2)
+                let Some(retry) = self.deferred.get(&item.id) else {
+                    return true;
+                };
+                if now < retry.after {
+                    return false;
+                }
+                now >= retry.after + 120.0
+                    || retry.pickup.as_ref().is_none_or(|last| {
+                        let path = PickupRetry::observe(item.position, motion, environment);
+                        last.different_path(&path, motion.model_radius)
                     })
             })
             .filter(|item| {
-                item.position.distance_squared(self.state.home.position) < radius.powi(2)
+                self.state.target_id == Some(item.id)
+                    || self
+                        .survey
+                        .released
+                        .get(&item.id)
+                        .is_some_and(|ore| ore.near_last_sighting(item.position, motion.radius))
+                    || environment.clear_view(position, item.position, item.id)
             })
             .collect();
         let mut ranked: Vec<_> = candidates
@@ -633,29 +568,22 @@ impl Controller {
                 } else {
                     0.0
                 };
-                (
-                    item,
-                    target_cost((route + drift * 0.7 - stayed).max(0.0), item.price),
-                )
+                let priority = self.survey.released.get(&item.id).map_or(0, |ore| {
+                    1 + u8::from(ore.source.is_some() && ore.source == self.state.departure_batch)
+                });
+                let cost = target_cost((route + drift * 0.7 - stayed).max(0.0), item.price);
+                (item, priority, cost)
             })
             .collect();
-        let priority = |id| {
-            self.survey.released.get(&id).map_or(0, |ore| {
-                1 + u8::from(ore.source.is_some() && ore.source == self.state.departure_batch)
-            })
-        };
-        ranked.sort_unstable_by(|(a, cost_a), (b, cost_b)| {
-            priority(b.id)
-                .cmp(&priority(a.id))
+        ranked.sort_unstable_by(|(a, priority_a, cost_a), (b, priority_b, cost_b)| {
+            priority_b
+                .cmp(priority_a)
                 .then_with(|| cost_a.total_cmp(cost_b))
                 .then_with(|| a.id.cmp(&b.id))
         });
+        let nearest = ranked.first()?.0;
         let (cargo_value, free_space) = environment.ship(self.ship_id).map_or((0.0, 0), |ship| {
-            (
-                ship.mined_cargo_value(),
-                ship.cargo_space
-                    .saturating_sub(ship.craft.cargo_contents.len()),
-            )
+            (ship.mined_cargo_value(), free_slots(ship))
         });
         let home = self.state.home.position;
         let pirate_near = environment.pirate_near(position, catalog.miner_spec.threat_radius);
@@ -686,7 +614,6 @@ impl Controller {
                 next,
             )
         };
-        let nearest = ranked.first()?.0;
         let tick = (now / catalog.simulation.simulation_step).round() as u64;
         let held = self
             .pilot
@@ -704,8 +631,8 @@ impl Controller {
             position.distance_squared(target.position) > (motion.radius * 3.8).powi(2);
         let close = ranked
             .into_iter()
-            .filter(|(item, _)| item.id != target.id)
-            .filter(|(item, _)| {
+            .filter(|(item, ..)| item.id != target.id)
+            .filter(|(item, ..)| {
                 let offset = item.position - position;
                 let relative = motion.velocity - item.velocity;
                 (offset.length_squared() <= (motion.radius * 2.6).powi(2)
@@ -713,7 +640,7 @@ impl Controller {
                     || target_is_distant && continuing_pickup_pass(motion, offset, relative)
             })
             .take(2)
-            .map(|(item, _)| approach(item))
+            .map(|(item, ..)| approach(item))
             .collect();
         Some((primary, close))
     }
@@ -737,6 +664,7 @@ impl Controller {
         let previous = planned.and_then(|id| candidates.iter().copied().find(|item| item.id == id));
         let rebase = previous.is_some() && self.pickup_order_uses_hatches && active.is_none();
         let leaving_catch = self.catch_coast_until > 0.0 && now < self.catch_coast_until + 1.1;
+        let source = |item: &GameObject| self.survey.released.get(&item.id)?.source;
         if self.pickup_order_uses_hatches
             && self.pickup_order.len() == 1
             && (active.is_none() || leaving_catch)
@@ -745,18 +673,8 @@ impl Controller {
             && nearest.position.distance_squared(ship.position) < (ship.model_radius * 2.6).powi(2)
             && previous.position.distance_squared(ship.position) > (ship.model_radius * 8.5).powi(2)
             && environment.clear_view(ship.position, nearest.position, nearest.id)
-            && self
-                .survey
-                .released
-                .get(&nearest.id)
-                .and_then(|ore| ore.source)
-                .is_some_and(|source| {
-                    self.survey
-                        .released
-                        .get(&previous.id)
-                        .and_then(|ore| ore.source)
-                        == Some(source)
-                })
+            && let Some(id) = source(nearest)
+            && source(previous) == Some(id)
         {
             // Rock can briefly hide loose ore as the ship finishes a catch.
             // Take it when it comes back into sight before a long last leg.
@@ -778,24 +696,14 @@ impl Controller {
                 .filter(|item| self.pickup_order.contains(&item.id))
                 .collect()
         } else {
-            let Some(source) = self
-                .survey
-                .released
-                .get(&nearest.id)
-                .and_then(|ore| ore.source)
-                .filter(|_| slots >= 2)
-            else {
+            let Some(id) = source(nearest).filter(|_| slots >= 2) else {
                 return nearest;
             };
             candidates
                 .iter()
                 .copied()
                 .filter(|item| {
-                    self.survey
-                        .released
-                        .get(&item.id)
-                        .and_then(|ore| ore.source)
-                        == Some(source)
+                    source(item) == Some(id)
                         && item.position.distance_squared(ship.position)
                             < (ship.model_radius * 10.0).powi(2)
                 })
@@ -884,50 +792,16 @@ impl Controller {
             // asteroid is cut. Remember where it was last visible.
             if !item.dead
                 && !item.buried
-                && item.position.distance_squared(ore.last_seen_position()) > 6.0_f64.powi(2)
+                && item.position.distance_squared(ore.last_seen) > 6.0_f64.powi(2)
                 && position.distance_squared(item.position) <= SIGHT_RANGE.powi(2)
                 && environment.clear_view(position, item.position, id)
             {
-                ore.last_seen = Some(item.position);
-                // Loose ore can be carried by a turning asteroid. Remember
-                // that surface when it was visible and moving with the ore.
-                let surface = environment
-                    .asteroids()
-                    .filter(|rock| {
-                        !rock.decaying()
-                            && super::clearance::near_catch_terrain(
-                                item.position,
-                                item.radius + 6.0,
-                                rock,
-                            )
-                    })
-                    .filter_map(|rock| {
-                        let body = &rock.object;
-                        let offset = item.position - body.position;
-                        let surface_velocity =
-                            body.velocity + Vector::new(-offset.y, offset.x) * body.spin;
-                        let relative_speed = (item.velocity - surface_velocity).length_squared();
-                        (relative_speed < 12.0_f64.powi(2)).then_some((
-                            relative_speed,
-                            rock,
-                            offset,
-                        ))
-                    })
-                    .min_by(|a, b| {
-                        a.0.total_cmp(&b.0)
-                            .then_with(|| a.1.object.id.cmp(&b.1.object.id))
-                    })
-                    .map(|(_, rock, offset)| (rock, rotate_point(offset, -rock.object.rotation)));
-                ore.last_rock = surface.map(|(rock, local)| (rock.object.id, local));
-                ore.source_anchor = surface.and_then(|(rock, local)| {
-                    (ore.source == Some(rock.source_id)).then_some(local + rock.source_offset)
-                });
+                ore.last_seen = item.position;
             }
             true
         });
     }
 
-    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub(crate) fn waiting_batches(&self) -> impl Iterator<Item = i64> + '_ {
         self.survey.released.values().filter_map(|ore| ore.source)
     }
@@ -937,7 +811,7 @@ impl Controller {
         self.survey
             .released
             .iter()
-            .map(|(&id, ore)| (id, ore.source, ore.last_seen_position()))
+            .map(|(&id, ore)| (id, ore.source, ore.last_seen))
     }
 
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
@@ -960,18 +834,20 @@ impl Controller {
         source: Option<i64>,
         now: f64,
     ) -> Option<(&'a Asteroid, Vector)> {
-        if load.enough_loose() {
+        if load.enough_loose() || load.rocks.is_empty() {
             return None;
         }
         let position = motion.position;
+        // Include remembered ore beyond the pickup range used by OreLoad.
         let mut pending_by_source = HashMap::<i64, usize>::new();
         if source.is_none() {
-            for id in self.survey.released.values().filter_map(|ore| ore.source) {
+            for id in self.waiting_batches() {
                 *pending_by_source.entry(id).or_default() += 1;
             }
         }
-        environment
-            .asteroids()
+        load.rocks
+            .iter()
+            .filter_map(|&id| environment.asteroid(id))
             .filter(|rock| {
                 let retry = self.deferred.get(&rock.object.id);
                 let reached_new_side =
@@ -988,7 +864,9 @@ impl Controller {
                         < catalog.miner_spec.operating_radius
             })
             .flat_map(|rock| {
+                // Limit the preference for resuming a batch to four ship radii.
                 let pending = pending_by_source.get(&rock.source_id).copied().unwrap_or(0);
+                let waiting = pending.min(5) as f64 * 0.8;
                 self.known_seams(rock, catalog)
                     .filter_map(move |(local, contents)| {
                         let price = ore_value(contents, catalog);
@@ -1001,11 +879,8 @@ impl Controller {
                         let tool_face = rock.object.position
                             + super::clearance::drill_face(rock, position, local);
                         let travel = tool_face - position;
-                        let angle = crate::npc::shared::steering::heading_error(
-                            travel.y.atan2(travel.x) - motion.rotation,
-                        )
-                        .abs();
-                        let turning = angle * motion.model_radius * 0.75;
+                        let angle = heading_error(travel.y.atan2(travel.x) - motion.rotation).abs();
+                        let turning = angle * motion.model_radius * 1.5;
                         let covered = !environment.clear_view(position, tool_face, rock.object.id);
                         // Choose the nearest ore by the distance to a usable
                         // cutting approach. Keep the sale-value preference small.
@@ -1026,7 +901,6 @@ impl Controller {
                         // is nearby, while allowing a visibly easier seam in
                         // the same asteroid to take over from a blocked cut.
                         let continuation = if held && !covered { 1.5 } else { 0.0 };
-                        let waiting = pending.min(5) as f64 * 0.8;
                         let cost = route_cost - motion.model_radius * (continuation + waiting);
                         let in_progress = load.started(rock.source_id);
                         Some((rock, local, target_cost(cost.max(1.0), price), in_progress))
@@ -1052,8 +926,10 @@ impl Controller {
             body.object.position + super::clearance::drill_face(body, ship.position, seam)
         };
         let held_face = cut_face(rock, current);
-        let mut alternatives: Vec<_> = environment
-            .asteroids()
+        let mut alternatives: Vec<_> = load
+            .rocks
+            .iter()
+            .filter_map(|&id| environment.asteroid(id))
             .filter(|candidate| {
                 let object = &candidate.object;
                 !object.dead
@@ -1111,7 +987,15 @@ fn departure_rate(value: f64, distance: f64, travel_speed: f64, work: f64) -> f6
     value / (2.0 * distance / travel_speed + work).max(1.0)
 }
 
-/// Choose the least expensive order across one complete released batch.
+fn free_slots(ship: &Ship) -> usize {
+    ship.cargo_space
+        .saturating_sub(ship.craft.cargo_contents.len())
+}
+
+pub(super) fn wanted_pickup(item: &GameObject, catalog: &Catalog) -> bool {
+    item.mined && eligible(item) && item.resource.is_some_and(|ore| wanted(ore, catalog))
+}
+
 // Doubling sale value justifies about seven percent more travel.
 fn target_cost(distance: f64, price: f64) -> f64 {
     distance / price.max(1.0).powf(0.1)
@@ -1138,7 +1022,6 @@ pub(super) fn wanted(resource: i32, catalog: &Catalog) -> bool {
         .is_none_or(|id| catalog.item_ids.get(resource as usize) == Some(id))
 }
 
-// The Search Light model has straight sides and clipped corners at its far end.
 #[cfg(test)]
 mod tests {
     use super::super::survey::ScanApproach;
@@ -1154,6 +1037,7 @@ mod tests {
             slots: 4,
             released_by_source: [(10, 2), (11, 1)].into(),
             waiting: [(10, 5), (11, 0)].into(),
+            rocks: Vec::new(),
             loose: 3,
         };
         assert!(load.enough_observed(10));
@@ -1195,6 +1079,60 @@ mod tests {
             &Catalog::load().unwrap(),
             &mut AsteroidOutlines::default(),
         )
+    }
+
+    #[test]
+    fn remembered_ore_can_offset_up_to_four_ship_radii_of_extra_travel() {
+        use super::super::survey::ReleasedOre;
+        use crate::npc::sector::SectorNpcs;
+        use crate::npc::sector::world_access::WorldAccess;
+        use crate::npc::test_support::{Fixture, ship_motion};
+        use crate::simulation::world::EntityKind;
+        use std::sync::Arc;
+
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let mut fixture = Fixture::new(Arc::clone(&catalog));
+        let mut miner = Controller::restore(1, 2, Default::default());
+        let motion = ship_motion(&catalog);
+        // Equal turns and identical seams, with the second 3.6 radii farther away.
+        for (id, y) in [(10, 300.0), (20, -300.0 - 3.6 * motion.model_radius)] {
+            let mut asteroid = rock(id, None);
+            asteroid.object.position.y = y;
+            asteroid.contents.push(catalog.item_specs["gold"].resource);
+            miner.survey.record(&asteroid, Vector::ZERO, true);
+            fixture
+                .running
+                .world
+                .add_entity(EntityKind::Asteroid(Box::new(asteroid)), false);
+        }
+        let mut npcs = SectorNpcs::new(0, &catalog);
+        let access = WorldAccess::new(fixture.context(), &mut npcs.access);
+        let load = miner.ore_load(&access, motion, 12, &catalog);
+        let target = |miner: &Controller| {
+            let (rock, _) = miner
+                .asteroid_target(&access, motion, &catalog, &load, None, 0.0)
+                .unwrap();
+            rock.object.id
+        };
+        let remember = |miner: &mut Controller, id, source| {
+            miner.survey.released.insert(
+                id,
+                ReleasedOre {
+                    source: Some(source),
+                    last_seen: Vector::ZERO,
+                },
+            );
+        };
+        for id in 30..34 {
+            remember(&mut miner, id, 20);
+        }
+        assert_eq!(target(&miner), 10);
+        remember(&mut miner, 34, 20);
+        assert_eq!(target(&miner), 20);
+        // A sixth piece cannot cancel the first piece at the nearer source.
+        remember(&mut miner, 35, 20);
+        remember(&mut miner, 36, 10);
+        assert_eq!(target(&miner), 10);
     }
 
     #[test]

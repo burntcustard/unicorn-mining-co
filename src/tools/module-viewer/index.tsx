@@ -3,7 +3,7 @@ export default (
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Module Viewer · Unicorn Mining Co.</title>
+      <title>Module Viewer - Unicorn Mining Co.</title>
     </head>
     <body>
       <div class="viewer-controls" role="complementary">

@@ -7,7 +7,9 @@ use crate::npc::roles::collector::Controller;
 use crate::npc::roles::miner;
 use crate::npc::roles::pirate::{self, ShipView};
 use crate::npc::sector::{NpcMessage, NpcWorld};
-use crate::npc::shared::perception::{ObstacleSnapshot, SIGHT_RANGE, can_see};
+use crate::npc::shared::perception::{
+    ObstacleGeometryCache, ObstacleSnapshot, SIGHT_RANGE, can_see,
+};
 use crate::npc::shared::ship_status::{as_ship, as_station};
 use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
@@ -20,11 +22,18 @@ use crate::utilities::vector::Vector;
 
 pub(in crate::npc) struct WorldAccessState {
     pub(in crate::npc) obstacles: HashMap<i64, ObstacleSnapshot>,
+    pub(in crate::npc) obstacle_geometry: ObstacleGeometryCache,
     pub(in crate::npc) destroyed_pirates: HashMap<i64, ShipView>,
     pub(in crate::npc) other_npcs: Vec<i64>,
     pub(in crate::npc) positions: Vec<Vector>,
     pub(in crate::npc) messages: Vec<NpcMessage>,
     pub(in crate::npc) dialog_random: SeededRandom,
+    #[cfg(feature = "benchmark-fixtures")]
+    pub(in crate::npc) benchmark_miner_positions: Vec<Vector>,
+    pub(in crate::npc) benchmark: bool,
+    pub(in crate::npc) launch_miners: bool,
+    pub(in crate::npc) shared_planning: bool,
+    pub(in crate::npc) miner_sight: super::miner_sight::MinerSight,
 }
 
 pub(in crate::npc) struct WorldAccess<'a, 'world> {
@@ -128,6 +137,10 @@ impl WorldAccess<'_, '_> {
             observer_range: SIGHT_RANGE,
         });
         self.state.positions.clear();
+        #[cfg(feature = "benchmark-fixtures")]
+        self.state
+            .positions
+            .extend_from_slice(&self.state.benchmark_miner_positions);
         self.state
             .positions
             .extend(self.world.players.iter().filter_map(|player| {

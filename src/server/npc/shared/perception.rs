@@ -8,6 +8,7 @@ use crate::collision::PolygonShape;
 use crate::gameplay::collision_world::{ColliderPart, CollisionEntity, ObjectCollider};
 use crate::gameplay::game_collisions::ColliderGeometry;
 use crate::objects::ship::Ship;
+use crate::simulation::world::{Entity, EntityKind};
 use crate::specs::Point;
 use crate::utilities::vector::Vector;
 use crate::utilities::vector_math::RotValue;
@@ -85,6 +86,26 @@ impl Obstacle {
             || local.length() - self.radius,
             |polygon| polygon.distance(local),
         )
+    }
+
+    pub(in crate::npc) fn distance_below(&self, point: Vector, limit: f64) -> Option<f64> {
+        let local = self.local(point);
+        let distance = if let Some(polygon) = &self.polygon {
+            // Keep points on the padded outline's bounds for the exact edge test.
+            let roundoff = polygon.radius.max(limit.abs()).max(1.0) * (16.0 * f64::EPSILON);
+            let margin = polygon.padding + limit.max(0.0) + roundoff;
+            if local.x < polygon.minimum.x - margin
+                || local.x > polygon.maximum.x + margin
+                || local.y < polygon.minimum.y - margin
+                || local.y > polygon.maximum.y + margin
+            {
+                return None;
+            }
+            polygon.distance(local)
+        } else {
+            local.length() - self.radius
+        };
+        (distance < limit).then_some(distance)
     }
 }
 
@@ -353,25 +374,110 @@ pub struct CaptureOptions {
     pub linear_slop: f64,
 }
 
+type ObstacleBounds = (f64, Option<Arc<ObstacleGeometry>>);
+
+#[derive(PartialEq, Eq)]
+struct CraftBoundsKey {
+    incarnation: u64,
+    collision_source: u64,
+    position: [u64; 2],
+    rotation: u64,
+    linear_slop: u64,
+}
+
+struct CachedCraftBounds {
+    key: CraftBoundsKey,
+    bounds: ObstacleBounds,
+}
+
+#[derive(Default)]
+pub(crate) struct ObstacleGeometryCache {
+    asteroids: hashbrown::HashMap<(i64, u64, u64), Arc<ObstacleGeometry>>,
+    craft: hashbrown::HashMap<i64, [Option<CachedCraftBounds>; 2]>,
+    craft_tick: Option<u64>,
+}
+
+impl ObstacleGeometryCache {
+    pub(in crate::npc) fn prepare(&mut self, tick: u64, entity_count: usize) {
+        if self.craft_tick != Some(tick) {
+            self.craft_tick = Some(tick);
+            self.craft.clear();
+        }
+        if self.asteroids.len() > entity_count * 2 + 32 {
+            self.asteroids.clear();
+        }
+    }
+
+    fn asteroid_geometry(&mut self, entity: &Entity) -> Option<Arc<ObstacleGeometry>> {
+        let EntityKind::Asteroid(asteroid) = &entity.model else {
+            return None;
+        };
+        let token = asteroid
+            .geometry_revision()
+            .map(|revision| (asteroid.object.id, entity.incarnation, revision));
+        if let Some(geometry) = token.and_then(|token| self.asteroids.get(&token)) {
+            return Some(Arc::clone(geometry));
+        }
+        let geometry = Arc::new(ObstacleGeometry::new(&asteroid.outline().points, 0.0)?);
+        if let Some(token) = token {
+            self.asteroids.insert(token, Arc::clone(&geometry));
+        }
+        Some(geometry)
+    }
+
+    pub(in crate::npc) fn bounds(
+        &mut self,
+        entity: &Entity,
+        precise: bool,
+        linear_slop: f64,
+    ) -> ObstacleBounds {
+        let calculate = || {
+            let (radius, polygon) = physical_bounds(entity, precise, linear_slop);
+            (radius, polygon.map(Arc::new))
+        };
+        let Some(source) = entity
+            .model
+            .craft()
+            .and_then(|craft| craft.tracked_collision_source())
+        else {
+            return calculate();
+        };
+        let object = entity.model.object();
+        let key = CraftBoundsKey {
+            incarnation: entity.incarnation,
+            collision_source: source,
+            position: [object.position.x.to_bits(), object.position.y.to_bits()],
+            rotation: object.rotation.to_bits(),
+            linear_slop: linear_slop.to_bits(),
+        };
+        let entry = &mut self.craft.entry(object.id).or_default()[usize::from(precise)];
+        if let Some(cached) = entry.as_ref().filter(|cached| cached.key == key) {
+            return cached.bounds.clone();
+        }
+        let bounds = calculate();
+        *entry = Some(CachedCraftBounds {
+            key,
+            bounds: bounds.clone(),
+        });
+        bounds
+    }
+}
+
 #[derive(Default)]
 pub struct ObstacleSnapshot {
     objects: Vec<Obstacle>,
-    geometry: HashMap<(i64, u64), Arc<ObstacleGeometry>>,
     motion: HashMap<i64, MotionObservation>,
 }
 
 impl ObstacleSnapshot {
-    pub fn capture<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
+    pub(in crate::npc) fn capture<'a>(
         &mut self,
         options: CaptureOptions,
-        entities: impl IntoIterator<Item = &'a E>,
-        asteroid_outline: impl Fn(&'a E) -> Option<(&'a [Point], Option<u64>)>,
+        entities: impl IntoIterator<Item = &'a Entity>,
+        geometry: &mut ObstacleGeometryCache,
     ) -> &[Obstacle] {
         self.objects.clear();
         let limit = options.entity_count * 2 + 32;
-        if self.geometry.len() > limit {
-            self.geometry.clear();
-        }
         if self.motion.len() > limit {
             self.motion.clear();
         }
@@ -399,19 +505,11 @@ impl ObstacleSnapshot {
                 if !object.physics {
                     continue;
                 }
-                let (outline, revision) = asteroid_outline(entity).unwrap_or((&[], None));
-                let token = revision.map(|source| (object.id, source));
-                obstacle.polygon = token.and_then(|token| self.geometry.get(&token).cloned());
-                if obstacle.polygon.is_none() {
-                    obstacle.polygon = ObstacleGeometry::new(outline, 0.0).map(Arc::new);
-                    if let (Some(token), Some(geometry)) = (token, &obstacle.polygon) {
-                        self.geometry.insert(token, Arc::clone(geometry));
-                    }
-                }
+                obstacle.polygon = geometry.asteroid_geometry(entity);
             } else {
                 let precise = station
                     && (options.collecting || object.id == options.target_id && options.following);
-                let (radius, polygon) = physical_bounds(entity, precise, options.linear_slop);
+                let (radius, polygon) = geometry.bounds(entity, precise, options.linear_slop);
                 if radius == 0.0 {
                     continue;
                 }
@@ -421,7 +519,7 @@ impl ObstacleSnapshot {
                     radius
                 };
                 obstacle.physical_radius = if station { radius } else { 0.0 };
-                obstacle.polygon = polygon.map(Arc::new);
+                obstacle.polygon = polygon;
             }
             if let Some(polygon) = &obstacle.polygon {
                 obstacle.radius = obstacle.radius.max(polygon.radius());
@@ -550,6 +648,15 @@ pub(in crate::npc) fn clear_sight<'a, E: CollisionEntity<Collider = ObjectCollid
     target_id: i64,
     entities: impl IntoIterator<Item = &'a E>,
 ) -> bool {
+    let direction = to - from;
+    let length_squared = direction.length_squared();
+    // Bound the points produced by the same arithmetic used to project onto
+    // the segment, including a rounded far endpoint.
+    let end = from + direction;
+    let left = from.x.min(end.x);
+    let right = from.x.max(end.x);
+    let top = from.y.min(end.y);
+    let bottom = from.y.max(end.y);
     for entity in entities {
         let object = entity.object();
         let station = object.kind == "station";
@@ -557,9 +664,26 @@ pub(in crate::npc) fn clear_sight<'a, E: CollisionEntity<Collider = ObjectCollid
             || object.dead
             || object.buried
             || !station && object.kind != "asteroid" && object.kind != "jumpGate"
-            || point_segment_distance_squared(object.position, from, to)
-                > object.radius * object.radius
         {
+            continue;
+        }
+        let position = object.position;
+        let radius_squared = object.radius * object.radius;
+        let horizontal_gap = (left - position.x).max(position.x - right);
+        if horizontal_gap > 0.0 && horizontal_gap * horizontal_gap > radius_squared {
+            continue;
+        }
+        let vertical_gap = (top - position.y).max(position.y - bottom);
+        if vertical_gap > 0.0 && vertical_gap * vertical_gap > radius_squared {
+            continue;
+        }
+        let nearest = if length_squared == 0.0 {
+            from
+        } else {
+            let fraction = ((position - from).dot(direction) / length_squared).clamp(0.0, 1.0);
+            from.add_scaled(direction, fraction)
+        };
+        if position.distance_squared(nearest) > radius_squared {
             continue;
         }
         let mut blocked = false;
@@ -600,4 +724,71 @@ fn blocks_sight(from: Vector, to: Vector, collider: &ColliderGeometry<'_, Object
         }
     }
     inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::AsteroidDescription;
+    use crate::simulation::asteroid::Asteroid;
+    use crate::simulation::world::World;
+    use crate::specs::Catalog;
+
+    #[test]
+    fn sector_geometry_is_shared_without_sharing_pilot_motion_or_reused_ids() {
+        let mut world = World::new(25.0, Arc::new(Catalog::load().unwrap()));
+        let asteroid = Asteroid::from_generated(
+            world.ids.entity(),
+            &AsteroidDescription {
+                radius: 25.0,
+                point_count: 6,
+                ..Default::default()
+            },
+            &world.catalog,
+            &mut world.outlines,
+        );
+        let mut rock = world.make_entity(EntityKind::Asteroid(Box::new(asteroid)), true);
+        let mut cache = ObstacleGeometryCache::default();
+        let mut capture = |pilot: &mut ObstacleSnapshot, rock: &Entity, tick| {
+            let options = CaptureOptions {
+                tick,
+                entity_count: 1,
+                simulation_step: 0.25,
+                decision_interval: 0.5,
+                ..Default::default()
+            };
+            cache.prepare(tick, 1);
+            pilot.capture(options, [rock], &mut cache)[0].clone()
+        };
+        let mut pilot = ObstacleSnapshot::default();
+        let outline = capture(&mut pilot, &rock, 10).polygon.unwrap();
+        rock.model.object_mut().velocity = Vector::new(4.0, 0.0);
+        assert_eq!(
+            capture(&mut pilot, &rock, 11).acceleration,
+            Vector::new(16.0, 0.0)
+        );
+        let other = capture(&mut ObstacleSnapshot::default(), &rock, 11);
+        assert_eq!(other.acceleration, Vector::ZERO);
+        assert!(Arc::ptr_eq(&outline, &other.polygon.unwrap()));
+
+        // A different incarnation can have the same ID and geometry revision.
+        let replacement = world.make_entity(rock.model, true);
+        let current = capture(&mut pilot, &replacement, 11).polygon.unwrap();
+        assert!(!Arc::ptr_eq(&outline, &current));
+    }
+
+    #[test]
+    fn distance_limit_preserves_rotated_outline_padding() {
+        let mut rock = Obstacle::circle(Vector::new(390_000.0, -270_000.0), 1.0);
+        let outline = [[-10.0, -2.0], [10.0, -2.0], [10.0, 2.0], [-10.0, 2.0]];
+        rock.polygon = ObstacleGeometry::new(&outline, 3.0).map(Arc::new);
+        rock.inverse_rotation = Some(RotValue::new(-PI / 2.0));
+        for (y, gap) in [(0.0, -5.0), (13.0, 0.0), (14.0, 1.0), (1000.0, 987.0)] {
+            let point = rock.position + Vector::new(0.0, y);
+            assert_eq!(rock.distance(point), gap);
+            assert_eq!(rock.distance_below(point, 0.0), (gap < 0.0).then_some(gap));
+            assert_eq!(rock.distance_below(point, gap), None);
+            assert_eq!(rock.distance_below(point, gap.next_up()), Some(gap));
+        }
+    }
 }

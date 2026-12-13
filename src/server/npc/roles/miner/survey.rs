@@ -72,62 +72,40 @@ impl SurveyMemory {
 }
 
 pub(super) struct ReleasedOre {
-    pub(super) release_position: Vector,
-    pub(super) last_seen: Option<Vector>,
-    pub(super) last_rock: Option<(i64, Vector)>,
-    // Source-local coordinates survive the recentering of a split fragment.
-    pub(super) source_anchor: Option<Vector>,
+    pub(super) last_seen: Vector,
     pub(super) source: Option<i64>,
 }
 
 impl ReleasedOre {
-    pub(super) fn last_seen_position(&self) -> Vector {
-        self.last_seen.unwrap_or(self.release_position)
-    }
-
-    pub(super) fn search_position(&self, environment: &impl MinerEnvironment) -> Vector {
-        self.last_rock
-            .and_then(|(id, local)| {
-                let rock = environment.asteroid(id)?;
-                let body = &rock.object;
-                (!body.dead).then(|| body.position + rotate_point(local, body.rotation))
-            })
-            .or_else(|| {
-                // A surviving face can still carry the ore we saw on the parent.
-                // Use the estimate to regain sight before attempting a catch.
-                let source = self.source?;
-                let anchor = self.source_anchor?;
-                let last = self.last_seen_position();
-                environment
-                    .asteroids()
-                    .filter(|rock| {
-                        !rock.decaying() && !rock.object.dead && rock.source_id == source
-                    })
-                    .filter_map(|rock| {
-                        let local = anchor - rock.source_offset;
-                        let gap = super::clearance::seam_depth(rock, local);
-                        let body = &rock.object;
-                        let point = body.position + rotate_point(local, body.rotation);
-                        let travel = last.distance(point);
-                        (gap <= 14.0 && travel <= 180.0).then_some((
-                            gap + travel * 0.015,
-                            body.id,
-                            point,
-                        ))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-                    .map(|(_, _, point)| point)
-            })
-            .unwrap_or_else(|| self.last_seen_position())
+    pub(super) fn near_last_sighting(&self, position: Vector, radius: f64) -> bool {
+        self.last_seen.distance_squared(position) < (radius * 2.0).powi(2)
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct SurveyedAsteroid {
     pub(super) position: Vector,
     pub(super) pieces: usize,
     pub(super) value: f64,
     pub(super) excavation: f64,
+}
+
+impl SurveyedAsteroid {
+    pub(super) fn add_seam(
+        &mut self,
+        rock: &Asteroid,
+        point: Vector,
+        contents: &[i32],
+        catalog: &Catalog,
+    ) {
+        self.pieces += contents.iter().filter(|&&ore| wanted(ore, catalog)).count();
+        self.value += ore_value(contents, catalog);
+        self.excavation += super::clearance::seam_depth(rock, point);
+    }
+
+    pub(super) fn worth_trip(&self, slots: usize, catalog: &Catalog) -> bool {
+        self.pieces >= slots.div_ceil(2) || self.value > catalog.pirate_spec.cargo_value_threshold
+    }
 }
 
 pub(super) struct SearchBeam {
@@ -392,18 +370,12 @@ impl Controller {
         }
         let mut survey = SurveyedAsteroid {
             position: object.position,
-            pieces: 0,
-            value: 0.0,
-            excavation: 0.0,
+            ..Default::default()
         };
         for (point, contents) in self.known_seams(rock, catalog) {
-            survey.pieces += contents.iter().filter(|&&ore| wanted(ore, catalog)).count();
-            survey.value += ore_value(contents, catalog);
-            survey.excavation += super::clearance::seam_depth(rock, point);
+            survey.add_seam(rock, point, contents, catalog);
         }
-        if survey.pieces >= capacity.div_ceil(2)
-            || survey.value > catalog.pirate_spec.cargo_value_threshold
-        {
+        if survey.worth_trip(capacity, catalog) {
             self.survey.sources.get_mut(&object.id).unwrap().batch = Some(survey);
         }
     }
@@ -417,9 +389,7 @@ impl Controller {
         let previous = self.survey.take_batch(source);
         let mut remaining = SurveyedAsteroid {
             position: previous.map_or(Vector::ZERO, |survey| survey.position),
-            pieces: 0,
-            value: 0.0,
-            excavation: 0.0,
+            ..Default::default()
         };
         for rock in environment
             .asteroids()
@@ -429,9 +399,7 @@ impl Controller {
                 if remaining.pieces == 0 && previous.is_none() {
                     remaining.position = rock.object.position;
                 }
-                remaining.pieces += contents.iter().filter(|&&ore| wanted(ore, catalog)).count();
-                remaining.value += ore_value(contents, catalog);
-                remaining.excavation += super::clearance::seam_depth(rock, point);
+                remaining.add_seam(rock, point, contents, catalog);
             }
         }
         if remaining.pieces > 0 {
@@ -524,6 +492,8 @@ impl Controller {
             .filter(|&local| !self.has_surveyed(rock, local))
     }
 }
+
+// The search light has straight sides and clipped corners at its far end.
 pub(super) fn inside_beam(point: Vector, reach: f64, spread: f64, corner: f64) -> bool {
     let shoulder = reach - corner;
     if point.x <= 0.0 || point.x > reach || shoulder <= 0.0 {
@@ -572,10 +542,7 @@ impl Controller {
         position: Vector,
         area: Option<(Vector, f64)>,
     ) -> Input {
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Moving out of the pocket to scan");
-        }
+        self.record_plan("Moving out of the pocket to scan");
         self.fly_to(
             environment,
             Movement {

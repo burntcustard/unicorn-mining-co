@@ -17,6 +17,15 @@ use crate::simulation::world::EntityKind;
 use crate::specs::NpcMovement;
 use crate::utilities::vector::Vector;
 
+// The station forecast tests the real hull. Keep normal braking for other obstacles.
+fn station_thrust_limit(context: FlightContext<'_>, station: i64) -> f64 {
+    let others = context
+        .obstacles
+        .iter()
+        .filter(|obstacle| obstacle.entity_id != station);
+    limit_on_approach(context.ship, context.rules, others, 1.0, f64::INFINITY)
+}
+
 /// Restore cruise thrust once the installed hull clears the real station.
 pub(in crate::npc) fn verified_departure_thrust(
     running: &RunningWorld,
@@ -32,28 +41,12 @@ pub(in crate::npc) fn verified_departure_thrust(
     {
         return None;
     }
-    // Only replace the station's envelope with its actual collision geometry.
-    let other_obstacles: Vec<_> = context
-        .obstacles
-        .iter()
-        .filter(|obstacle| obstacle.entity_id != station)
-        .cloned()
-        .collect();
-    if crate::npc::shared::flight_recovery::approach_thrust_limit(
-        ship,
-        context.rules,
-        &other_obstacles,
-        1.0,
-    ) < 1.0
-    {
+    if station_thrust_limit(context, station) < 1.0 {
         return None;
     }
     let forecast = contact_forecast(running, ship, id, station, false, &[])?;
     let input = (1.0, ordinary.1);
-    let powered = HeldControls {
-        initial: input,
-        after: Some((context.rules.decision_interval * 2.0, (0.0, 0.0))),
-    };
+    let powered = HeldControls::coast_after(input, context.rules.decision_interval * 2.0);
     forecast.held_motion(powered, 1.4)?.safe.then_some(input)
 }
 
@@ -83,18 +76,7 @@ pub(in crate::npc) fn verified_station_approach(
     if !(ship.model_radius * 5.0..ship.model_radius * 16.0).contains(&gap) {
         return None;
     }
-    let others: Vec<_> = context
-        .obstacles
-        .iter()
-        .filter(|obstacle| obstacle.entity_id != object.id)
-        .cloned()
-        .collect();
-    let limit = crate::npc::shared::flight_recovery::approach_thrust_limit(
-        ship,
-        context.rules,
-        &others,
-        1.0,
-    );
+    let limit = station_thrust_limit(context, object.id);
     let forecast = contact_forecast(running, ship, id, object.id, false, &[])?;
     // Keep boarding speed only while the ship can still coast to a stop
     // outside the moving hull if the bay fails to line up.
@@ -103,10 +85,7 @@ pub(in crate::npc) fn verified_station_approach(
         .filter(|&power| power - ordinary.0 > 0.12)
         .find_map(|power| {
             let input = (power, ordinary.1);
-            let plan = HeldControls {
-                initial: input,
-                after: Some((context.rules.decision_interval, (0.0, 0.0))),
-            };
+            let plan = HeldControls::coast_after(input, context.rules.decision_interval);
             let path = forecast.held_motion(plan, 1.6).filter(|path| path.safe)?;
             let start = path.ship.position - path.target.position;
             let stop = start.add_scaled(path.ship.velocity - path.target.velocity, 1.0 / ship.drag);
@@ -185,8 +164,7 @@ pub(in crate::npc) fn recover_terrain_turn(
         .obstacles
         .iter()
         .filter(|obstacle| obstacle.asteroid && obstacle.polygon.is_some())
-        .map(|obstacle| (obstacle, obstacle.distance(ship.position)))
-        .filter(|(obstacle, gap)| {
+        .filter_map(|obstacle| {
             let recovering = (staged_hatch || recovering_cut)
                 && Some(obstacle.entity_id) == anchor
                 && pilot.terrain_turn_recovering();
@@ -197,7 +175,9 @@ pub(in crate::npc) fn recover_terrain_turn(
             } else {
                 close
             };
-            *gap < reach
+            obstacle
+                .distance_below(ship.position, reach)
+                .map(|gap| (obstacle, gap))
         })
         .min_by(|(a, a_gap), (b, b_gap)| {
             (Some(a.entity_id) != anchor)
@@ -265,13 +245,7 @@ pub(in crate::npc) fn recover_terrain_turn(
     }
     let safe = |input, seconds| {
         forecast
-            .held_motion(
-                HeldControls {
-                    initial: input,
-                    after: None,
-                },
-                seconds,
-            )
+            .held_motion(HeldControls::constant(input), seconds)
             .filter(|path| path.safe)
     };
     let turn = pilot.terrain_turn.as_mut().expect("blocked turn");
@@ -396,10 +370,7 @@ pub(in crate::npc) fn steady_stage(
         }
         let turn = turn_command(angle, ship.maximum_turn_rate, 1.65).clamp(-0.3, 0.3);
         let input = (0.4, turn);
-        let controls = HeldControls {
-            initial: input,
-            after: Some((context.rules.decision_interval * 4.0, (0.0, 0.0))),
-        };
+        let controls = HeldControls::coast_after(input, context.rules.decision_interval * 4.0);
         let horizon = 1.45;
         let path = forecast.held_motion(controls, horizon)?;
         let destination = movement.position.add_scaled(movement.velocity, horizon);
@@ -466,14 +437,17 @@ pub(in crate::npc) fn steady_stage(
     let drive = movement.approach_speed.map_or(0.22, |speed| {
         ((speed - relative.dot(forward)) / (ship.acceleration * interval).max(1.0)).clamp(0.0, 0.30)
     });
-    let staged = [ordinary.1, transit_turn, arrival_turn, 0.0]
+    // The steering limits can give several headings the same turn.
+    let turns = [ordinary.1, transit_turn, arrival_turn, 0.0];
+    let staged = turns
         .into_iter()
-        .flat_map(|turn| [(0.0, turn), (drive, turn)])
+        .enumerate()
+        .filter(|(i, turn)| !turns[..*i].contains(turn))
+        .flat_map(|(_, turn)| {
+            std::iter::once((0.0, turn)).chain((drive != 0.0).then_some((drive, turn)))
+        })
         .filter_map(|input| {
-            let plan = HeldControls {
-                initial: input,
-                after: Some((interval * 2.0, (0.0, 0.0))),
-            };
+            let plan = HeldControls::coast_after(input, interval * 2.0);
             let path = forecast.held_motion(plan, horizon)?;
             let cost = score(&path) + (input.1 - ordinary.1).abs() * 2.0;
             (path.safe && cost + 3.0 < best_ordinary).then_some((
@@ -497,14 +471,15 @@ pub(in crate::npc) fn steady_stage(
         && offset.cross(direction_of(heading)).abs() > ship.model_radius * 0.95;
     let regain_hatch_line = pickup.is_some()
         && relative.length_squared() < 34.0_f64.powi(2)
-        && (ship.model_radius * 1.4..=ship.model_radius * 2.8).contains(&offset.length())
-        && relative.dot(offset.normalized()) < -3.0;
-    // A vetoed turn still needs a tested pivot if the ship is off the cutting line.
-    let stalled_cut_turn = line_up_cut && ordinary.1.abs() < 0.075 && transit_turn.abs() >= 0.65;
+        && gap >= ship.model_radius * 1.4
+        && relative.dot(offset) < -3.0 * gap;
+    // A ship can face the final catch heading while drifting out of the
+    // hatch lane. Check the turn toward the lane before settling for a coast.
+    let pivot = transit_turn.abs() >= 0.65 && (regain_hatch_line || ordinary.1.abs() < 0.075);
     if (line_up_cut || regain_hatch_line)
         && ordinary.0 < 0.045
-        && (ordinary.1.abs() >= 0.65 || stalled_cut_turn)
-        && closing >= offset.length() - ship.model_radius * 0.2
+        && (ordinary.1.abs() >= 0.65 || pivot)
+        && closing >= gap - ship.model_radius * 0.2
         && let Some(input) =
             stage_translation(context, movement, forecast, translation, regain_hatch_line)
     {
@@ -599,27 +574,27 @@ pub(in crate::npc) fn verify_waypoint_approach(
         return controls;
     }
     let world = &running.world;
-    let nearby = context
-        .obstacles
-        .iter()
-        .filter(|object| object.distance(ship.position) < ship.radius * 3.8)
-        .filter(|object| {
-            object.asteroid || world.entity(object.entity_id).and_then(as_ship).is_some()
-        })
-        .min_by(|a, b| {
-            // Include the pursuing craft as the target if it is nearby.
-            // The forecast already includes the neighboring asteroids.
-            a.asteroid.cmp(&b.asteroid).then_with(|| {
-                a.distance(ship.position)
-                    .total_cmp(&b.distance(ship.position))
-            })
+    let target = (movement.drilling && movement.ignore_id != 0)
+        .then_some(movement.ignore_id)
+        .or_else(|| {
+            context
+                .obstacles
+                .iter()
+                .filter_map(|obstacle| {
+                    let gap = obstacle.distance_below(ship.position, ship.radius * 3.8)?;
+                    (obstacle.asteroid
+                        || world.entity(obstacle.entity_id).and_then(as_ship).is_some())
+                    .then_some((obstacle, gap))
+                })
+                .min_by(|(a, a_gap), (b, b_gap)| {
+                    // Include the pursuing craft as the target if it is nearby.
+                    // The forecast already includes the neighboring asteroids.
+                    a.asteroid
+                        .cmp(&b.asteroid)
+                        .then_with(|| a_gap.total_cmp(b_gap))
+                })
+                .map(|(obstacle, _)| obstacle.entity_id)
         });
-    let target = if movement.drilling {
-        (movement.ignore_id != 0).then_some(movement.ignore_id)
-    } else {
-        None
-    };
-    let target = target.or_else(|| nearby.map(|obstacle| obstacle.entity_id));
     let Some(mut forecast) =
         target.and_then(|target| contact_forecast(running, ship, id, target, false, &[]))
     else {
@@ -721,11 +696,8 @@ pub(in crate::npc) fn protect_hull(
             let craft = running
                 .world
                 .entity(obstacle.entity_id)
-                .is_some_and(|entity| {
-                    as_ship(entity).is_some_and(|ship| {
-                        !ship.craft.object.dead && ship.craft.docked_to.is_none()
-                    })
-                });
+                .and_then(as_ship)
+                .is_some_and(|ship| !ship.craft.object.dead && ship.craft.docked_to.is_none());
             (obstacle.asteroid || obstacle.station || craft)
                 && closest_point_on_segment(
                     obstacle.position,
@@ -798,11 +770,11 @@ impl Pilot {
             self.reset_waypoint_progress();
             return None;
         }
-        let progress = self.waypoint_progress.get_or_insert((ship.position, now));
-        if progress.0.distance_squared(ship.position) > 14.0_f64.powi(2) {
-            *progress = (ship.position, now);
-        }
-        Some(now - progress.1)
+        Some(waypoint_progress_duration(
+            &mut self.waypoint_progress,
+            now,
+            ship.position,
+        ))
     }
 
     pub(in crate::npc) fn stalled_terrain_turn(
@@ -876,6 +848,19 @@ impl Pilot {
             .is_some_and(|turn| turn.recovery.is_some())
     }
 }
+
+pub(in crate::npc) fn waypoint_progress_duration(
+    progress: &mut Option<(Vector, f64)>,
+    now: f64,
+    position: Vector,
+) -> f64 {
+    let progress = progress.get_or_insert((position, now));
+    if progress.0.distance_squared(position) > 14.0_f64.powi(2) {
+        *progress = (position, now);
+    }
+    now - progress.1
+}
+
 pub(super) fn damped_turn(ship: ShipMotion, turn: f64) -> f64 {
     if ship.maximum_turn_rate <= 0.0 {
         return turn;
@@ -896,10 +881,10 @@ pub(super) fn approach_thrust_limit(
     limit_on_approach(ship, rules, obstacles, thrust, f64::INFINITY)
 }
 
-pub(super) fn limit_on_approach(
+pub(super) fn limit_on_approach<'a>(
     ship: ShipMotion,
     rules: NpcMovement,
-    obstacles: &[Obstacle],
+    obstacles: impl IntoIterator<Item = &'a Obstacle>,
     thrust: f64,
     transit_lookahead: f64,
 ) -> f64 {

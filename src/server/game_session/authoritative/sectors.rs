@@ -20,6 +20,8 @@ use crate::simulation::sector_generation::{Sector, SectorLink, SectorMap, genera
 use crate::simulation::streaming::StreamingRegions;
 use crate::simulation::world::{Entity, EntityKind};
 use crate::specs::Catalog;
+#[cfg(feature = "benchmark-fixtures")]
+use crate::specs::Simulation;
 use crate::utilities::seeded_random::SeededRandom;
 
 use super::{
@@ -37,6 +39,8 @@ pub(super) struct SectorRuntime {
     pub(super) last_sync: Option<u64>,
     pub(super) checkpoint: WorldCheckpoint,
     pub(super) npcs: SectorNpcs,
+    #[cfg(feature = "benchmark-fixtures")]
+    pub(super) miner_watch: Option<(i64, Simulation)>,
     pub(super) pirate_cooldowns: BTreeMap<String, u64>,
     traffic: PortalTraffic,
     effects: PortalEffects,
@@ -77,6 +81,8 @@ impl SectorRuntime {
             last_sync: None,
             checkpoint: WorldCheckpoint::new(now),
             npcs: SectorNpcs::new(tick, catalog),
+            #[cfg(feature = "benchmark-fixtures")]
+            miner_watch: None,
             pirate_cooldowns: BTreeMap::new(),
             traffic: PortalTraffic::default(),
             effects: PortalEffects::default(),
@@ -189,8 +195,10 @@ impl Sectors {
     }
 
     #[cfg(feature = "benchmark-fixtures")]
-    pub(super) fn benchmark_sector(&mut self, id: i64) -> usize {
+    pub(super) fn benchmark_sector(&mut self, id: i64, minimum_radius: f64) -> usize {
         let mut sector = self.map.sectors[self.start].clone();
+        sector.radius_x = sector.radius_x.max(minimum_radius);
+        sector.radius_y = sector.radius_y.max(minimum_radius);
         let mut runtime = SectorRuntime::new(sector.clone(), self, Instant::now(), self.tick)
             .expect("create benchmark sector");
         sector.id = format!("npc-benchmark-{id}");
@@ -204,6 +212,13 @@ impl Sectors {
     #[cfg(feature = "benchmark-fixtures")]
     pub(super) fn drop_benchmark_sector(&mut self, index: usize) {
         self.runtimes[index] = None;
+    }
+
+    #[cfg(feature = "benchmark-fixtures")]
+    pub(super) fn discard_new_benchmark_sector(&mut self, index: usize) {
+        assert_eq!(index + 1, self.runtimes.len());
+        self.runtimes.pop();
+        self.map.sectors.pop();
     }
 
     pub(super) fn indices(&self) -> impl Iterator<Item = usize> {

@@ -22,6 +22,13 @@ pub struct ThrusterOutput {
     pub fuel: f64,
 }
 
+pub(crate) struct FlightPerformance {
+    pub forward_thrust: f64,
+    pub angular_acceleration: f64,
+    pub maximum_turn_rate: f64,
+    pub maximum_speed: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ShipStep<'a> {
     pub movement: MotionContext<'a>,
@@ -382,48 +389,57 @@ impl Ship {
         }
     }
 
-    pub fn forward_thrust(&self) -> f64 {
-        let (output, has_booster) = self.configured_thrusters();
-        let booster = if has_booster {
-            self.booster_multiplier(false)
-        } else {
-            1.0
-        };
-        self.forward_thrust_with_output(output.forward, booster)
+    fn current_thrust(&self) -> (ThrusterOutput, Option<f64>) {
+        let (mut output, has_booster) = self.configured_thrusters();
+        let booster = has_booster.then(|| self.booster_multiplier(false));
+        let adjust = self.thrust_adjustment(booster.unwrap_or(1.0));
+        output.forward = adjust(output.forward);
+        output.rotational = adjust(output.rotational);
+        (output, booster)
     }
 
-    fn forward_thrust_with_output(&self, forward: f64, booster: f64) -> f64 {
+    fn thrust_adjustment(&self, booster: f64) -> impl Fn(f64) -> f64 {
         let throttle = self.launch_throttle();
-        forward
-            * (throttle * throttle)
-            * self.fuel_throttle()
-            * self.thruster_power
-            * self.craft.flight_mode_state().1
-            * booster
+        let launch_scale = throttle * throttle;
+        let fuel = self.fuel_throttle();
+        let power = self.thruster_power;
+        let flight_mode = self.craft.flight_mode_state().1;
+        move |thrust| thrust * launch_scale * fuel * power * flight_mode * booster
+    }
+
+    pub fn forward_thrust(&self) -> f64 {
+        self.current_thrust().0.forward
     }
 
     pub fn rotational_thrust(&self) -> f64 {
-        let throttle = self.launch_throttle();
-        let (output, has_booster) = self.configured_thrusters();
-        let booster = if has_booster {
-            self.booster_multiplier(false)
-        } else {
-            1.0
-        };
-        output.rotational
-            * (throttle * throttle)
-            * self.fuel_throttle()
-            * self.thruster_power
-            * self.craft.flight_mode_state().1
-            * booster
+        self.current_thrust().0.rotational
     }
 
     pub fn angular_acceleration(&self) -> f64 {
-        self.rotational_thrust() * self.angular_thrust / self.craft.object.mass
+        self.angular_acceleration_from_thrust(self.rotational_thrust())
+    }
+
+    fn angular_acceleration_from_thrust(&self, rotational_thrust: f64) -> f64 {
+        rotational_thrust * self.angular_thrust / self.craft.object.mass
     }
 
     pub fn maximum_turn_rate(&self) -> f64 {
-        self.turn_rate * self.angular_acceleration() / self.flight.spin_divisor
+        self.turn_rate_from_acceleration(self.angular_acceleration())
+    }
+
+    fn turn_rate_from_acceleration(&self, angular_acceleration: f64) -> f64 {
+        self.turn_rate * angular_acceleration / self.flight.spin_divisor
+    }
+
+    pub(crate) fn flight_performance(&self) -> FlightPerformance {
+        let (output, booster) = self.current_thrust();
+        let angular_acceleration = self.angular_acceleration_from_thrust(output.rotational);
+        FlightPerformance {
+            forward_thrust: output.forward,
+            angular_acceleration,
+            maximum_turn_rate: self.turn_rate_from_acceleration(angular_acceleration),
+            maximum_speed: self.max_speed_from_thrust(output.forward, booster),
+        }
     }
 
     pub fn max_speed(&self) -> f64 {
@@ -435,17 +451,18 @@ impl Ship {
     }
 
     fn max_speed_with_output(&self, forward: f64, has_booster: bool) -> f64 {
-        let (thrust, speed) = if has_booster {
-            (
-                self.booster_multiplier(false),
-                self.booster_multiplier(true),
-            )
-        } else {
-            (1.0, 1.0)
-        };
-        let speed = self.flight.speed_per_thrust * self.forward_thrust_with_output(forward, thrust)
-            / thrust
-            * speed;
+        let booster = has_booster.then(|| self.booster_multiplier(false));
+        let forward = self.thrust_adjustment(booster.unwrap_or(1.0))(forward);
+        self.max_speed_from_thrust(forward, booster)
+    }
+
+    fn max_speed_from_thrust(&self, forward_thrust: f64, booster: Option<f64>) -> f64 {
+        if self.craft.cockpit.is_none() {
+            return self.flight.uncrewed_max_speed;
+        }
+        let speed_booster = booster.map_or(1.0, |_| self.booster_multiplier(true));
+        let speed =
+            self.flight.speed_per_thrust * forward_thrust / booster.unwrap_or(1.0) * speed_booster;
         if speed != 0.0 {
             speed
         } else {
@@ -722,6 +739,18 @@ mod tests {
         assert!((actual - expected).abs() <= 1e-8, "{actual} != {expected}");
     }
 
+    fn assert_flight_performance(ship: &Ship) {
+        let flight = ship.flight_performance();
+        for (predicted, actual) in [
+            (flight.forward_thrust, ship.forward_thrust()),
+            (flight.angular_acceleration, ship.angular_acceleration()),
+            (flight.maximum_turn_rate, ship.maximum_turn_rate()),
+            (flight.maximum_speed, ship.max_speed()),
+        ] {
+            assert_eq!(predicted.to_bits(), actual.to_bits());
+        }
+    }
+
     #[test]
     fn thrusters_follow_deployment_fuel_and_flight_mode() {
         let (mut ship, catalog) = example_ship();
@@ -740,6 +769,7 @@ mod tests {
         ship.craft.hulls[1].health = 0.0;
         near(ship.forward_thrust(), medium.forward_thrust / 2.0);
         near(ship.rotational_thrust(), medium.rotational_thrust / 2.0);
+        assert_flight_performance(&ship);
 
         let controller = Arc::new(Module {
             behavior: "flightMode".into(),
@@ -755,6 +785,7 @@ mod tests {
         ship.craft.set_module_active("flightMode", true);
         ship.craft.update_modules(0.5, 1.0, None);
         near(ship.forward_thrust(), thrust * 1.5);
+        assert_flight_performance(&ship);
         assert_eq!(
             ship.craft.hulls[1].position,
             unfolded + Vector::new(1.5, -2.0)
@@ -774,6 +805,7 @@ mod tests {
         ship.fuel = 3.0;
         ship.fly(1.0, 1.0);
         near(ship.max_speed(), full_speed / 2.0);
+        assert_flight_performance(&ship);
         ship.advance_flight(1.0, ShipStep::default());
         near(ship.fuel, 3.0 - medium.fuel_usage * 0.25);
 
@@ -781,6 +813,7 @@ mod tests {
         ship.advance_flight(1.0, ShipStep::default());
         assert_eq!(ship.fuel, 0.0);
         assert_eq!(ship.forward_thrust(), 0.0);
+        assert_flight_performance(&ship);
         assert!(
             ship.engine()
                 .unwrap()
@@ -792,6 +825,8 @@ mod tests {
         ship.craft.docked_to = Some(999);
         ship.advance_flight(1.0, ShipStep::default());
         assert_eq!(ship.fuel, 60.0);
+        ship.craft.cockpit = None;
+        assert_flight_performance(&ship);
     }
 
     #[test]
@@ -826,10 +861,12 @@ mod tests {
         ship.update_boosters(2.0);
         near(ship.booster_multiplier(false), 4.0);
         near(ship.max_speed(), original_speed * 4.0);
+        assert_flight_performance(&ship);
 
         ship.update_boosters(8.0);
         near(ship.booster_multiplier(false), 1.0);
         near(ship.max_speed(), original_speed * 2.25);
+        assert_flight_performance(&ship);
         ship.trigger_thrust_boost(false);
         ship.trigger_thrust_boost(true);
         near(

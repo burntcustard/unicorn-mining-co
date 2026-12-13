@@ -77,10 +77,19 @@ impl Manager {
     }
 
     pub fn update(&mut self, catalog: &Catalog, environment: &mut impl PirateEnvironment) {
+        if self.pirates.is_empty() {
+            return;
+        }
+        // Docking doesn't change during NPC decisions. Inspect each pilot once
+        // even when several pirates are pursuing different miners.
+        let docked: Vec<_> = environment
+            .pilots()
+            .filter(|pilot| pilot.ship.docked)
+            .collect();
         let tick = environment.tick();
         let now = tick as f64 * catalog.simulation.simulation_step;
         self.pirates
-            .retain_mut(|npc| npc.update(tick, now, catalog, environment));
+            .retain_mut(|npc| npc.update(tick, now, catalog, environment, &docked));
     }
 
     pub fn ship_ids(&self) -> impl Iterator<Item = i64> + '_ {
@@ -123,31 +132,23 @@ impl Manager {
                 } if *damage > 0.0 => (*target_id, *by),
                 _ => continue,
             };
+            let Some(npc) = self.pirates.iter_mut().find(|npc| npc.ship_id == target) else {
+                continue;
+            };
+            if by == npc.observer_id || !npc.can_react(environment) {
+                continue;
+            }
             let Some(source) = environment
                 .observer_ship(by)
                 .filter(|ship| ship.available() && !ship.launching)
             else {
                 continue;
             };
-            for npc in &mut self.pirates {
-                if npc.ship_id != target
-                    || by == npc.observer_id
-                    || npc.state.defeated
-                    || !environment
-                        .ship(npc.ship_id)
-                        .is_some_and(|ship| !ship.dead && !ship.docked)
-                {
-                    continue;
-                }
-                let ongoing = npc.state.activity == Activity::Fighting
-                    || npc.state.attack_after > 0.0
-                    || npc.state.taunt_after > 0.0;
+            npc.aggressors.insert(by);
+            npc.state.think_after = 0.0;
+            if npc.collecting() || !npc.attacking() {
                 let lines = npc.retaliation_dialog(source.observer_id, catalog, environment);
-                npc.aggressors.insert(by);
-                npc.state.think_after = 0.0;
-                if npc.collecting() || !ongoing {
-                    npc.begin_attack(now, catalog, environment, lines);
-                }
+                npc.begin_attack(now, catalog, environment, lines);
             }
         }
     }
@@ -164,22 +165,19 @@ impl Manager {
             let SimulationEvent::ItemCollected { by, item_id, .. } = event else {
                 continue;
             };
-            let Some(player) = environment.pilots().find(|player| {
-                player.observer_id == *by && player.connected && player.ship.available()
-            }) else {
-                continue;
-            };
             for npc in &mut self.pirates {
-                if npc.state.defeated
-                    || !npc.state.cargo_accepted
+                if !npc.state.cargo_accepted
                     || !npc.collecting()
                     || !npc.loot.contains(item_id)
-                    || !environment
-                        .ship(npc.ship_id)
-                        .is_some_and(|ship| !ship.dead && !ship.docked)
+                    || !npc.can_react(environment)
                 {
                     continue;
                 }
+                let Some(player) = environment.pilots().find(|player| {
+                    player.observer_id == *by && player.connected && player.ship.available()
+                }) else {
+                    break;
+                };
                 environment.cargo_demand(npc.ship_id, &npc.victim, false);
                 if npc.victim != player.identity {
                     environment.set_cooldown(&npc.victim, cooldown(tick, catalog));
@@ -252,7 +250,8 @@ impl Manager {
         saved: SavedPirate,
         environment: &mut impl PirateEnvironment,
     ) -> bool {
-        if environment.pilot(&saved.victim).is_none() {
+        if matches!(saved.victim, PilotId::Account(_)) && environment.pilot(&saved.victim).is_none()
+        {
             return false;
         }
         let mut npc = Pirate::new(saved.ship_id, observer, saved.victim);

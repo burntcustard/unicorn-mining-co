@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::npc::roles::miner;
 use crate::npc::roles::pirate::{self, PilotId};
 use crate::npc::sector::SectorNpcs;
-use crate::npc::shared::ship_status::intact_modules;
+use crate::npc::shared::ship_status::{as_station, intact_modules};
 use crate::npc::test_support::*;
 use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
@@ -25,18 +25,28 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.dispatch(fixture.context());
-    assert!(npcs.miners.is_empty(), "miners are disabled by default");
-    npcs.set_miners_enabled(true);
     fixture.players[0].in_sector = false;
     npcs.dispatch(fixture.context());
-    assert!(npcs.miners.is_empty());
+    assert!(npcs.miner_launches.is_empty());
     fixture.players[0].in_sector = true;
     fixture.running.world.tick = npcs.miner_dispatch_at;
     npcs.dispatch(fixture.context());
-    let miner = &npcs.miners[0];
-    let id = miner.ship_id;
-    assert_eq!(miner.state.home_id, home_id);
+    assert!(npcs.miners.is_empty());
+    let rules = &catalog.miner_spec;
+    let step = catalog.simulation.simulation_step;
+    let first = npcs.miner_launches[&home_id];
+    let delay = (first - fixture.running.world.tick) as f64 * step;
+    assert!(
+        delay > 0.0
+            && delay <= (rules.launch_interval_min + rules.launch_interval_max) / 2.0 + step
+    );
+    fixture.running.world.tick = first.max(npcs.miner_dispatch_at);
+    npcs.dispatch(fixture.context());
+    let next = npcs.miner_launches[&home_id];
+    let interval = (next - fixture.running.world.tick) as f64 * step;
+    assert!((rules.launch_interval_min..=rules.launch_interval_max + step).contains(&interval));
+    let id = npcs.miners[0].ship_id;
+    assert_eq!(npcs.miners[0].state.home_id, home_id);
     let ship = fixture.ship(id);
     assert_eq!(ship.craft.object.name, "miner");
     assert!(!ship.craft.object.hostile);
@@ -74,10 +84,7 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
     restored.next_observer_id = 120;
     let mut npcs = SectorNpcs::new(0, &catalog);
     npcs.restore(restored.context(), &saved).unwrap();
-    assert!(npcs.miners.is_empty());
-    assert!(restored.running.world.entity(id).is_none());
-    npcs.set_miners_enabled(true);
-    npcs.restore(restored.context(), &saved).unwrap();
+    assert_eq!(npcs.miner_launches[&home_id], next);
     restored.running.world.tick = saved.miner_dispatch_at;
     npcs.dispatch(restored.context());
     assert_eq!(npcs.miners.len(), 1);
@@ -102,6 +109,34 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
 }
 
 #[test]
+fn a_station_recalls_and_retires_its_empty_miner_when_the_last_player_leaves() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let home_id = fixture.regions.id_offset + i64::from(home.id);
+    let edge = home.position + Vector::new(catalog.miner_spec.operating_radius, 0.0);
+    let player = fixture.new_player(edge);
+    fixture.regions.sync(&mut fixture.running.world, &[edge]);
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.miner_launches.insert(home_id, 0);
+    npcs.dispatch(fixture.context());
+    let id = npcs.miners[0].ship_id;
+    let observer = npcs.miners[0].observer_id;
+    fixture.ship_mut(id).craft.launching = 0.0;
+    fixture.ship_mut(player).craft.object.position.x += 1.0;
+    fixture.running.world.tick = npcs.miner_dispatch_at;
+    npcs.dispatch(fixture.context());
+    npcs.update(fixture.context());
+    assert_eq!(fixture.ship(id).npc_state, "Returning");
+    fixture.ship_mut(id).craft.docked_to = Some(home_id);
+    npcs.update(fixture.context());
+    assert!(npcs.miners.is_empty());
+    assert!(fixture.running.world.entity(id).is_none());
+    assert!(fixture.running.world.player(observer).is_none());
+    assert!(!fixture.inputs.contains_key(&observer));
+}
+
+#[test]
 fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let mut fixture = Fixture::new(Arc::clone(&catalog));
@@ -111,7 +146,8 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_miners_enabled(true);
+    let home_id = fixture.regions.id_offset + i64::from(home.id);
+    npcs.miner_launches.insert(home_id, 0);
     npcs.dispatch(fixture.context());
     let miner = npcs.miners[0].ship_id;
     let mining_position = home.position + Vector::new(750.0, 0.0);
@@ -165,7 +201,8 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     restored.next_observer_id = 120;
     restored.running.world.tick = fixture.running.world.tick;
     let mut npcs = SectorNpcs::new(restored.running.world.tick, &catalog);
-    npcs.set_miners_enabled(true);
+    // Collector benchmarks suppress new departures but keep existing trips.
+    npcs.set_benchmark_miners(false);
     npcs.restore(restored.context(), &saved).unwrap();
     assert_eq!(npcs.pirates.ship_ids().next(), Some(pirate));
     let craft = &mut restored.ship_mut(pirate).craft;
@@ -195,7 +232,7 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     npcs.dispatch(restored.context());
     assert_eq!(npcs.pirates.ship_ids().count(), 0);
     npcs.capture(restored.context(), &mut saved).unwrap();
-    let miner: miner::State = serde_json::from_value(
+    let state: miner::State = serde_json::from_value(
         saved
             .npcs
             .iter()
@@ -205,5 +242,23 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
             .clone(),
     )
     .unwrap();
-    assert!(miner.encounter_after > restored.running.world.tick);
+    assert!(state.encounter_after > restored.running.world.tick);
+
+    let ore = restored.ship(miner).craft.cargo_contents[0].id();
+    restored.ship_mut(miner).craft.docked_to = Some(home_id);
+    npcs.update(restored.context());
+    assert!(restored.running.world.entity(miner).is_none());
+    let station = restored
+        .running
+        .world
+        .entity(home_id)
+        .and_then(as_station)
+        .unwrap();
+    assert!(
+        station
+            .craft
+            .cargo_contents
+            .iter()
+            .any(|item| item.id() == ore)
+    );
 }

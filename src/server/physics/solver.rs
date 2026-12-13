@@ -73,28 +73,18 @@ impl Solver {
             self.solve_island(world, step);
         }
         self.clear();
-        if !self.isolated.is_empty() {
-            std::mem::swap(&mut self.bodies, &mut self.isolated);
-            self.solve_island(world, step);
-            std::mem::swap(&mut self.bodies, &mut self.isolated);
+        for id in self.isolated.drain(..) {
+            let body = world.bodies.get_mut(&id).expect("isolated body is live");
+            prepare_body(body, false);
+            integrate(body, step.dt, world.rules);
+            finish_body(body);
         }
     }
 
     fn prepare_island<T>(&self, world: &mut World<T>, toi: bool) {
         for id in &self.bodies {
             let body = world.bodies.get_mut(id).expect("island body is live");
-            if !toi {
-                body.sweep.c0 = body.sweep.c;
-                body.sweep.a0 = body.sweep.a;
-            }
-            body.solver_position = Position {
-                c: body.sweep.c,
-                a: body.sweep.a,
-            };
-            body.solver_velocity = Velocity {
-                v: body.linear_velocity,
-                w: body.angular_velocity,
-            };
+            prepare_body(body, toi);
         }
         for id in &self.contacts {
             let contact = world.contacts.get_mut(id).expect("island contact is live");
@@ -166,11 +156,7 @@ impl Solver {
     fn finish_island<T>(&self, world: &mut World<T>) {
         for id in &self.bodies {
             let body = world.bodies.get_mut(id).expect("island body is live");
-            body.sweep.c = body.solver_position.c;
-            body.sweep.a = body.solver_position.a;
-            body.linear_velocity = body.solver_velocity.v;
-            body.angular_velocity = body.solver_velocity.w;
-            body.synchronize_transform();
+            finish_body(body);
         }
     }
 
@@ -198,34 +184,7 @@ impl Solver {
             body.island = false;
             body.sweep.alpha0 = 0.0;
         }
-        for index in (0..world.contact_order.len()).rev() {
-            let Some(id) = world.contact_order[index] else {
-                continue;
-            };
-            let contact = world
-                .contacts
-                .get_mut(&id)
-                .expect("ordered contact is live");
-            contact.toi_valid = false;
-            contact.island = false;
-            contact.toi_count = if contact.touching {
-                MAX_TOI_SUBSTEPS + 1
-            } else {
-                0
-            };
-            contact.toi = 1.0;
-            contact.toi_queue = ToiQueue::None;
-            if !world.allows_collision(id) {
-                let contact = world
-                    .contacts
-                    .get_mut(&id)
-                    .expect("ordered contact is live");
-                contact.enabled = false;
-                contact.touching = false;
-                continue;
-            }
-            world.add_toi_candidate(id);
-        }
+        world.start_toi_candidates();
         loop {
             self.evaluate_toi_candidates(world);
             let Some(&id) = world.toi_ready.first() else {
@@ -375,23 +334,21 @@ impl Solver {
                 } else if b.sweep.alpha0 < a.sweep.alpha0 {
                     b.sweep.advance(alpha0);
                 }
-                let pair = world
-                    .pairs
-                    .get_mut(&contact.pair)
-                    .expect("TOI contact pair is live");
-                let (pair_a, pair_b) = if pair.a == contact.body_a {
-                    (&*a, &*b)
-                } else {
-                    (&*b, &*a)
-                };
                 let radius = shape_a.radius + shape_b.radius;
                 let target = slop.max(radius - 3.0 * slop);
-                let cached_separation = contact.separation_until > 0.0
-                    && contact.separation_until + radius
-                        > pair.motion(pair_a, pair_b)
-                            + pair.sweep_motion(pair_a, pair_b, world.toi_revision)
+                let cached_separation = if contact.separation_until > 0.0 {
+                    let pair = world
+                        .pairs
+                        .get_mut(&contact.pair)
+                        .expect("TOI contact pair is live");
+                    contact.separation_until + radius
+                        > pair.motion(contact, a, b)
+                            + pair.sweep_motion(a, b, world.toi_revision)
                             + target
-                            + 1.25 * slop;
+                            + 1.25 * slop
+                } else {
+                    false
+                };
                 let mut alpha = 1.0;
                 if !cached_separation
                     && !separated_throughout(shape_a, &mut a.sweep, shape_b, &mut b.sweep, slop)
@@ -434,6 +391,29 @@ impl Solver {
         self.integrate_island(world, step.dt);
         self.finish_island(world);
     }
+}
+
+fn prepare_body(body: &mut Body, toi: bool) {
+    if !toi {
+        body.sweep.c0 = body.sweep.c;
+        body.sweep.a0 = body.sweep.a;
+    }
+    body.solver_position = Position {
+        c: body.sweep.c,
+        a: body.sweep.a,
+    };
+    body.solver_velocity = Velocity {
+        v: body.linear_velocity,
+        w: body.angular_velocity,
+    };
+}
+
+fn finish_body(body: &mut Body) {
+    body.sweep.c = body.solver_position.c;
+    body.sweep.a = body.solver_position.a;
+    body.linear_velocity = body.solver_velocity.v;
+    body.angular_velocity = body.solver_velocity.w;
+    body.synchronize_transform();
 }
 
 fn integrate(body: &mut Body, dt: f64, rules: PhysicsRules) {

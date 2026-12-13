@@ -3,7 +3,7 @@ use smallvec::SmallVec;
 use crate::gameplay::collision_world::{CollisionEntity, GameCollisions, ObjectCollider};
 use crate::gameplay::game_collisions::ColliderGeometry;
 use crate::npc::shared::forecast_contact::{
-    ContactForecast, ForecastKind, ForecastOptions, ForecastSource,
+    ContactForecast, ForecastKind, ForecastOptions, ForecastSource, PickupForecastLimit,
 };
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::pilot::{FlightContext, Pilot};
@@ -176,6 +176,25 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
             && path.additional_catches.contains(&item.object.id)
         {
             let destinations = [item.object.position];
+            assert_eq!(forecast.maximum_pickup_savings(&destinations), 1.5);
+            assert_eq!(forecast.maximum_pickup_savings(&[]), 0.0);
+            let competitive = |deadline, best| {
+                forecast.held_competitive_pickup(
+                    controls,
+                    1.6,
+                    PickupForecastLimit {
+                        latest_catch: deadline,
+                        can_improve: &|_, seconds, _| seconds < best,
+                    },
+                )
+            };
+            let on_time = competitive(path.seconds, f64::INFINITY).unwrap();
+            assert_eq!(on_time.ship.position, path.ship.position);
+            assert_eq!(on_time.additional_catches, path.additional_catches);
+            assert!(
+                competitive(path.seconds - 2.0 * rules.simulation_step, f64::INFINITY).is_none()
+            );
+            assert!(competitive(path.seconds, path.seconds).is_none());
             assert!(forecast.has_close_pickup_followup(&destinations));
             assert_eq!(
                 forecast.additional_pickup_savings(&path, &destinations),
@@ -241,21 +260,100 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
     }
 }
 
-#[test]
-fn the_retreat_forecast_accounts_for_asteroid_cover_from_a_live_shot() {
-    let catalog = Catalog::load().unwrap();
-    let rules = &catalog.simulation;
-    let mut ship = Ship::new_player(
+fn mustang(catalog: &Catalog) -> Ship {
+    Ship::new_player(
         1,
         "mustang",
         ObjectProperties {
             player_number: Some(1),
             ..Default::default()
         },
-        &catalog,
+        catalog,
         || -1,
     )
+    .unwrap()
+}
+
+fn flight_options<'a>(catalog: &'a Catalog, ship: &Ship) -> ForecastOptions<'a> {
+    ForecastOptions {
+        catalog,
+        ship_motion: ShipMotion::from_ship(ship, catalog, ship.craft.object.radius),
+        tick: 0,
+        docking: false,
+        can_dock: false,
+        can_collect: false,
+        centers: SmallVec::new(),
+    }
+}
+
+#[test]
+fn station_motion_reaches_later_forecast_bodies_in_order() {
+    let catalog = Catalog::load().unwrap();
+    let rules = &catalog.simulation;
+    let mut ship = mustang(&catalog);
+    ship.craft.object.position = Vector::new(-99.5, 0.0);
+    let mut station = GameObject::new(
+        2,
+        ObjectProperties {
+            velocity: Vector::new(60.0, 0.0),
+            spin: 1.0,
+            radius: Some(2.0),
+            drag: Some(0.0),
+            ..Default::default()
+        },
+        rules,
+    );
+    let mut ore = Item::new(
+        3,
+        "gold",
+        ObjectProperties {
+            position: Vector::new(100.5, 0.0),
+            ..Default::default()
+        },
+        &catalog,
+    )
     .unwrap();
+    ore.object.mined = true;
+    let mut entities = [
+        ForecastEntity::Ship(&mut ship),
+        ForecastEntity::Rock(&mut station),
+        ForecastEntity::Item(&mut ore),
+    ];
+    let collisions = prepare_contacts(&catalog, &mut entities);
+    let mut forecast = ContactForecast::new(
+        flight_options(&catalog, &ship),
+        forecast_source(&collisions, &ship.craft.object, ForecastKind::Ship),
+        forecast_source(
+            &collisions,
+            &station,
+            ForecastKind::Station {
+                local_movement_radius: 100.0,
+            },
+        ),
+        std::iter::empty(),
+    );
+    forecast.track_ore_near_cut(
+        forecast_source(&collisions, &ore.object, ForecastKind::GameObject),
+        Some(ore.object.id),
+    );
+    forecast.record_loose_ore_positions();
+
+    let path = forecast
+        .coast_motion((0.0, 0.0), rules.simulation_step)
+        .unwrap();
+    assert!(path.target.position.x > 1.5);
+    assert!(path.ship.position.y < 0.0);
+    let [ore_position] = path.ore_positions.as_slice() else {
+        panic!("expected one tracked ore position");
+    };
+    assert!(ore_position.y > 0.0);
+}
+
+#[test]
+fn the_retreat_forecast_accounts_for_asteroid_cover_from_a_live_shot() {
+    let catalog = Catalog::load().unwrap();
+    let rules = &catalog.simulation;
+    let mut ship = mustang(&catalog);
     let rock = |id, position| {
         GameObject::new(
             id,
@@ -291,15 +389,7 @@ fn the_retreat_forecast_accounts_for_asteroid_cover_from_a_live_shot() {
     let source = |object, kind| forecast_source(&collisions, object, kind);
     for screened in [false, true] {
         let mut forecast = ContactForecast::new(
-            ForecastOptions {
-                catalog: &catalog,
-                ship_motion: ShipMotion::from_ship(&ship, &catalog, ship.craft.object.radius),
-                tick: 0,
-                docking: false,
-                can_dock: false,
-                can_collect: false,
-                centers: SmallVec::new(),
-            },
+            flight_options(&catalog, &ship),
             source(&ship.craft.object, ForecastKind::Ship),
             source(&distant, ForecastKind::Asteroid),
             screened.then(|| source(&cover, ForecastKind::Asteroid)),
@@ -315,17 +405,7 @@ fn drill_forecast_models_stock_horn_warm_up_and_cooldown() {
     let catalog = Catalog::load().unwrap();
     let dt = catalog.simulation.simulation_step;
     for warm in [false, true] {
-        let mut ship = Ship::new_player(
-            1,
-            "mustang",
-            ObjectProperties {
-                player_number: Some(1),
-                ..Default::default()
-            },
-            &catalog,
-            || -1,
-        )
-        .unwrap();
+        let mut ship = mustang(&catalog);
         if warm {
             ship.craft.set_module_active("hornDrill", true);
             ship.craft.update_modules(0.5, 1.0, None);
@@ -359,15 +439,7 @@ fn drill_forecast_models_stock_horn_warm_up_and_cooldown() {
         let collisions = prepare_contacts(&catalog, &mut entities);
         let source = |object, kind| forecast_source(&collisions, object, kind);
         let mut forecast = ContactForecast::new(
-            ForecastOptions {
-                catalog: &catalog,
-                ship_motion: ShipMotion::from_ship(&ship, &catalog, ship.craft.object.radius),
-                tick: 0,
-                docking: false,
-                can_dock: false,
-                can_collect: false,
-                centers: SmallVec::new(),
-            },
+            flight_options(&catalog, &ship),
             source(&ship.craft.object, ForecastKind::Ship),
             source(&rock, ForecastKind::Asteroid),
             [],

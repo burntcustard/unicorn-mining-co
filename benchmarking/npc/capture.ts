@@ -127,9 +127,9 @@ type NPCSceneSample = {
 export function npcSceneCaption({ seconds, tick, frame }: NPCSceneSample) {
   const target =
     frame.targetID === null ? 'No NPC in view' : `NPC #${frame.targetID}`;
-  const activity = frame.activity ? ` · ${frame.activity}` : '';
+  const activity = frame.activity ? `, ${frame.activity}` : '';
 
-  return `${seconds.toFixed(2)} s · tick ${tick} · ${target}${activity}`;
+  return `${seconds.toFixed(2)} s, tick ${tick}, ${target}${activity}`;
 }
 
 export function recordNPCScene({

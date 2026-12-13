@@ -42,30 +42,40 @@ async function cgroupMemoryLimits(pid: number) {
   if (!group) return null;
 
   const limits: Record<string, string> = {};
+  const swapLimits: Record<string, string> = {};
   const root = '/sys/fs/cgroup';
   let current = join(root, group);
 
   while (current === root || current.startsWith(`${root}/`)) {
-    const limit = await readFile(join(current, 'memory.max'), 'utf8').catch(
-      (): null => null,
+    const [limit, swapLimit] = await Promise.all(
+      ['memory.max', 'memory.swap.max'].map((file) =>
+        readFile(join(current, file), 'utf8').catch((): null => null),
+      ),
     );
+    const path = current.slice(root.length) || '/';
 
-    if (limit !== null) {
-      limits[current.slice(root.length) || '/'] = limit.trim();
-    }
+    if (limit !== null) limits[path] = limit.trim();
+
+    if (swapLimit !== null) swapLimits[path] = swapLimit.trim();
 
     if (current === root) break;
     current = dirname(current);
   }
 
-  const byteLimits = Object.values(limits)
-    .filter((limit) => /^\d+$/.test(limit))
-    .map(Number);
+  const effectiveLimit = (values: Record<string, string>) => {
+    const bytes = Object.values(values)
+      .filter((limit) => /^\d+$/.test(limit))
+      .map(Number);
+
+    return bytes.length ? Math.min(...bytes) : null;
+  };
 
   return {
     group,
     limits,
-    effectiveLimitBytes: byteLimits.length ? Math.min(...byteLimits) : null,
+    effectiveLimitBytes: effectiveLimit(limits),
+    swapLimits,
+    effectiveSwapLimitBytes: effectiveLimit(swapLimits),
   };
 }
 

@@ -36,13 +36,13 @@ export function miningCaption(frame: Sample) {
     frame.collected?.length && `Collected ${frame.collected.length}`,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 
   const decisions = [frame.pickupPlan, frame.terrainTurnAction]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 
-  return `${frame.seconds.toFixed(2)} s · tick ${frame.worldTick} · ${frame.activity} · cargo ${frame.cargo}\nObjective ${objective} · route ${frame.route?.kind ?? '—'}${modules ? ' · ' + modules : ''}${events ? ' · ' + events : ''}${decisions ? '\n' + decisions : ''}`;
+  return `${frame.seconds.toFixed(2)} s, tick ${frame.worldTick}, ${frame.activity}, cargo ${frame.cargo}\nObjective ${objective}, route ${frame.route?.kind ?? '—'}${modules ? ', ' + modules : ''}${events ? ', ' + events : ''}${decisions ? '\n' + decisions : ''}`;
 }
 
 export function writeMiningReview(directory: string, videoRate?: number) {

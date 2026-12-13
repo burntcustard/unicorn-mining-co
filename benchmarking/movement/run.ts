@@ -368,7 +368,7 @@ try {
       controller.signal.throwIfAborted();
       const index: number = await page.evaluate('movement.samples.length');
       const ticks = Math.round(seconds / simulationStep);
-      const label = `Mustang · ${fit.name}${fit.stock ? ' (stock)' : ''} · ${phase}`;
+      const label = `Mustang - ${fit.name}${fit.stock ? ' (stock)' : ''} - ${phase}`;
 
       await page.evaluate(`document.title = ${JSON.stringify(label)}`);
       console.error(label);

@@ -5,7 +5,8 @@ use smallvec::SmallVec;
 use crate::npc::shared::flight_recovery::approach_thrust_limit;
 use crate::npc::shared::forecast_contact::{COLLECTION_TURN_GAIN, ContactForecast};
 use crate::npc::shared::forecast_contact::{
-    ContactPrediction, HeldControls, contact_forecast, pickup_turn, project_pickup,
+    ContactPrediction, HeldControls, PickupForecastLimit, contact_forecast, pickup_turn,
+    project_pickup,
 };
 use crate::npc::shared::forecast_motion::{
     PREDICTION_STEP, PredictionOptions, Predictor, ShipMotion,
@@ -23,6 +24,7 @@ use crate::utilities::vector::Vector;
 
 pub const COLLECTION_APPROACH_TIME: f64 = 4.0;
 const COLLECTION_PREDICTION_TIME: f64 = 2.1;
+const PIVOT_SPEED: f64 = 22.0;
 
 #[derive(Default)]
 pub(in crate::npc) struct CollectionProgress {
@@ -228,11 +230,9 @@ pub(in crate::npc) fn collect_controls(
     if best.is_infinite() {
         return avoidance.avoid(ship, rules, direction_of(bearing), 0.0, desired, obstacles);
     }
-    let remaining: Vec<_> = obstacles
+    let remaining = obstacles
         .iter()
-        .filter(|obstacle| !forecast.source_ids().any(|id| id == obstacle.entity_id))
-        .cloned()
-        .collect();
+        .filter(|obstacle| !forecast.source_ids().any(|id| id == obstacle.entity_id));
     let heading = ship.rotation + best_turn * ship.maximum_turn_rate / gain;
     avoidance.avoid(
         ship,
@@ -240,7 +240,7 @@ pub(in crate::npc) fn collect_controls(
         direction_of(heading),
         best_thrust,
         best_turn,
-        &remaining,
+        remaining,
     )
 }
 
@@ -292,7 +292,7 @@ pub enum PickupRequirement {
     Within(f64),
 }
 
-#[cfg(feature = "benchmark-fixtures")]
+#[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
 #[derive(Clone, Copy, serde::Serialize)]
 pub(crate) struct PickupForecast {
     hatch: Option<Vector>,
@@ -341,16 +341,16 @@ struct PickupCandidate {
 }
 
 impl PickupCandidate {
-    fn compare(&self, other: &Self) -> std::cmp::Ordering {
-        other
-            .arrives
-            .cmp(&self.arrives)
-            .then_with(|| self.cost.total_cmp(&other.cost))
+    fn verified(self) -> VerifiedPickup {
+        VerifiedPickup {
+            controls: self.controls.initial,
+            seconds: self.seconds,
+            score: self.score,
+        }
     }
 }
 
-fn pickup_exit_time(ship: ShipMotion, path: &ContactPrediction, next: &[Vector]) -> f64 {
-    let future = &path.ship;
+fn pickup_exit_time(ship: ShipMotion, future: &GameObject, next: &[Vector]) -> f64 {
     // Allow for the drift while the pilot lines up the next hatch pass.
     let after_coast = future.position.add_scaled(future.velocity, 0.65);
     next.iter()
@@ -368,15 +368,19 @@ fn pickup_exit_time(ship: ShipMotion, path: &ContactPrediction, next: &[Vector])
         .unwrap_or(0.0)
 }
 
+fn pickup_time_cost(ship: ShipMotion, future: &GameObject, seconds: f64, next: &[Vector]) -> f64 {
+    seconds
+        + 0.25 * pickup_departure_time(ship, future, next)
+        + 0.72 * pickup_exit_time(ship, future, next)
+}
+
 fn pickup_score(
     ship: ShipMotion,
     forecast: &ContactForecast<'_>,
     path: &ContactPrediction,
     next: &[Vector],
 ) -> f64 {
-    path.seconds
-        + 0.25 * pickup_departure_time(ship, &path.ship, next)
-        + 0.72 * pickup_exit_time(ship, path, next)
+    pickup_time_cost(ship, &path.ship, path.seconds, next)
         - forecast.additional_pickup_savings(path, next)
 }
 
@@ -386,12 +390,17 @@ fn has_nearby_pickup(ship: ShipMotion, position: Vector, next: &[Vector]) -> boo
         .any(|&point| point.distance_squared(position) < range)
 }
 
+fn control_bits((thrust, turn): (f64, f64)) -> (u64, u64) {
+    (thrust.to_bits(), turn.to_bits())
+}
+
 /// Search short arcs that can swing an installed hatch past the item.
 fn search_pickup_turns(
     context: FlightContext<'_>,
     forecast: &mut ContactForecast<'_>,
     limit: f64,
     destinations: &[Vector],
+    deadline: f64,
 ) -> Option<(Vector, PickupCandidate)> {
     let center = *forecast.centers().first()?;
     // Held controls check every hatch in the same simulation. The selected
@@ -401,34 +410,96 @@ fn search_pickup_turns(
     let drive = limit.clamp(0.22, 0.55);
     let interval = context.rules.decision_interval.max(context.simulation_step);
     let decision_time = |seconds: f64| (seconds / interval).round().max(1.0) * interval;
-    let evaluate = |controls| {
-        let path = forecast.held_motion(controls, 2.8)?;
-        if !path.safe {
-            return None;
+    let full_horizon = 2.8_f64;
+    let horizon = full_horizon.min(deadline);
+    let maximum_savings = forecast.maximum_pickup_savings(destinations);
+    let shared = forecast.shared_search;
+    let mut tried = SmallVec::<[_; 26]>::new();
+    let mut failed_initial_inputs = SmallVec::<[_; 8]>::new();
+    let mut evaluate = |controls: HeldControls, best: &mut Option<PickupCandidate>| {
+        // Clamping the turn or quantizing its duration can reproduce an
+        // earlier candidate. It cannot improve on the best path already seen.
+        let initial = control_bits(controls.initial);
+        let initial_until = controls
+            .after
+            .map_or(horizon, |(delay, _)| delay.min(horizon));
+        let key = (
+            initial,
+            controls
+                .after
+                .map(|(seconds, input)| (seconds.to_bits(), control_bits(input))),
+        );
+        if tried.contains(&key)
+            || failed_initial_inputs
+                .iter()
+                .any(|&(earlier, failed_at)| earlier == initial && failed_at < initial_until)
+        {
+            return;
         }
-        let arrives = forecast.reliable_held_pickup(&path, controls, 2.8);
+        tried.push(key);
+        let path = if let Some(winner) = best
+            .as_ref()
+            .filter(|best| best.arrives && best.cost.is_finite())
+        {
+            forecast.held_competitive_pickup(
+                controls,
+                horizon,
+                PickupForecastLimit {
+                    latest_catch: winner.cost + maximum_savings,
+                    can_improve: &|future, seconds, impact| {
+                        let optimistic = pickup_time_cost(ship, future, seconds, destinations)
+                            - maximum_savings
+                            + impact * 0.06;
+                        !optimistic.is_finite() || optimistic.total_cmp(&winner.cost).is_lt()
+                    },
+                },
+            )
+        } else {
+            forecast.held_motion(controls, horizon)
+        };
+        let Some(path) = path else {
+            return;
+        };
+        if !path.safe {
+            if let Some(failed_at) = path.initial_input_failure_time {
+                failed_initial_inputs.push((initial, failed_at));
+            }
+            return;
+        }
+        let arrives =
+            path.seconds < deadline && forecast.reliable_held_pickup(&path, controls, full_horizon);
         let score = if arrives {
             pickup_score(ship, forecast, &path, destinations)
         } else {
             (path.closest_distance + 0.4 * path.distance) / ship.model_radius
         };
-        Some(PickupCandidate {
-            controls,
-            cost: score + path.pickup_impact * 0.06,
-            score,
-            seconds: path.seconds,
-            arrives,
-        })
+        let cost = score + path.pickup_impact * 0.06;
+        if best.as_ref().is_none_or(|winner| {
+            if arrives == winner.arrives {
+                cost.total_cmp(&winner.cost).is_lt()
+            } else {
+                arrives
+            }
+        }) {
+            *best = Some(PickupCandidate {
+                controls,
+                cost,
+                score,
+                seconds: path.seconds,
+                arrives,
+            });
+        }
     };
-    let seeds = [-0.73, 0.0, 0.73].into_iter().flat_map(|turn| {
-        [0.35, 0.75].map(move |delay| HeldControls {
-            initial: (drive * 0.22, turn),
-            after: Some((decision_time(delay), (drive * 0.6, turn * -0.32))),
-        })
-    });
-    let mut best = seeds
-        .filter_map(evaluate)
-        .min_by(PickupCandidate::compare)?;
+    let mut best = None;
+    for turn in [-0.73, 0.0, 0.73] {
+        for delay in [0.35, 0.75] {
+            let controls = HeldControls {
+                initial: (drive * 0.22, turn),
+                after: Some((decision_time(delay), (drive * 0.6, turn * -0.32))),
+            };
+            evaluate(controls, &mut best);
+        }
+    }
     let clamp_input =
         |(thrust, turn): (f64, f64)| (thrust.clamp(0.0, drive), turn.clamp(-1.0, 1.0));
     let probe = |initial, delay: f64, following| HeldControls {
@@ -436,40 +507,31 @@ fn search_pickup_turns(
         after: Some((decision_time(delay.clamp(0.2, 1.2)), clamp_input(following))),
     };
     for step in [1.0, 0.5] {
-        let HeldControls {
-            initial: (first_drive, first_turn),
-            after: Some((delay, (last_drive, last_turn))),
-        } = best.controls
-        else {
+        // In a busy field, refine a missed approach but keep a verified
+        // catch instead of trying ten more variations on the same turn.
+        if shared && best.as_ref()?.arrives {
+            break;
+        }
+        let controls = best.as_ref()?.controls;
+        let initial = controls.initial;
+        let Some((delay, following)) = controls.after else {
             break;
         };
-        let perturb = [-step, step].into_iter().flat_map(|scale| {
-            let initial = (first_drive, first_turn);
-            let following = (last_drive, last_turn);
-            [
-                probe((first_drive, first_turn + scale * 0.4), delay, following),
+        for scale in [-step, step] {
+            let (thrust, turn) = initial;
+            let (drive_out, turn_out) = following;
+            for controls in [
+                probe((thrust, turn + scale * 0.4), delay, following),
                 probe(initial, delay + scale * 0.24, following),
-                probe(
-                    (first_drive + scale * drive * 0.26, first_turn),
-                    delay,
-                    following,
-                ),
-                probe(
-                    initial,
-                    delay,
-                    (last_drive + scale * drive * 0.35, last_turn),
-                ),
-                probe(initial, delay, (last_drive, last_turn + scale * 0.38)),
-            ]
-        });
-        if let Some(path) = perturb
-            .filter_map(evaluate)
-            .min_by(PickupCandidate::compare)
-            && path.compare(&best).is_lt()
-        {
-            best = path;
+                probe((thrust + scale * drive * 0.26, turn), delay, following),
+                probe(initial, delay, (drive_out + scale * drive * 0.35, turn_out)),
+                probe(initial, delay, (drive_out, turn_out + scale * 0.38)),
+            ] {
+                evaluate(controls, &mut best);
+            }
         }
     }
+    let best = best?;
     best.arrives.then_some((center, best))
 }
 
@@ -487,16 +549,28 @@ impl HatchPass {
         self,
         context: FlightContext<'_>,
         forecast: &ContactForecast<'_>,
+        deadline: f64,
     ) -> Option<(HeldControls, ContactPrediction)> {
         if self.item != forecast.target().id || context.tick >= self.ends_at {
             return None;
         }
         let controls = self.remaining(context.tick, context.simulation_step);
         let horizon = (self.ends_at - context.tick) as f64 * context.simulation_step;
-        let path = forecast.held_motion(controls, horizon)?;
-        forecast
-            .reliable_held_pickup(&path, controls, horizon + 0.25)
-            .then_some((controls, path))
+        let path = forecast.held_motion(controls, horizon.min(deadline))?;
+        // The original turn already passed the input-variation checks. While
+        // drifting away from slow ore in open space, changing that turn can
+        // lose a catch that the actual controls still make safely.
+        let item = forecast.target();
+        let drift = context.ship.velocity - item.velocity;
+        let turning_back = !forecast.rocks
+            && item.velocity.length_squared() < 8.0_f64.powi(2)
+            && drift.length_squared() > PIVOT_SPEED.powi(2)
+            && drift.dot(item.position - context.ship.position) < 0.0;
+        (path.seconds < deadline
+            && path.safe
+            && path.arrived
+            && (turning_back || forecast.reliable_held_pickup(&path, controls, horizon + 0.25)))
+        .then_some((controls, path))
     }
 
     fn remaining(self, tick: u64, step: f64) -> HeldControls {
@@ -565,6 +639,16 @@ impl Pilot {
         forecast: &mut ContactForecast<'_>,
         next_positions: &[Vector],
     ) -> Option<VerifiedPickup> {
+        self.search_pickup(context, forecast, next_positions, f64::INFINITY)
+    }
+
+    fn search_pickup(
+        &mut self,
+        context: FlightContext<'_>,
+        forecast: &mut ContactForecast<'_>,
+        next_positions: &[Vector],
+        deadline: f64,
+    ) -> Option<VerifiedPickup> {
         let ship = context.ship;
         let target = forecast.target();
         let offset = target.position - ship.position;
@@ -575,11 +659,11 @@ impl Pilot {
         // speed needed to pivot in place. Test the real hatch and hull at speed.
         let continuing_pass = continuing_pickup_pass(ship, offset, relative);
         let item = target.id;
-        if let Some(pass) = self.hatch_pass
-            && pass.item == item
-            && context.tick < pass.ends_at
-        {
-            if let Some((controls, path)) = pass.verify(context, forecast) {
+        let held = self
+            .hatch_pass
+            .filter(|pass| pass.item == item && context.tick < pass.ends_at);
+        if let Some(pass) = held {
+            if let Some((controls, path)) = pass.verify(context, forecast, deadline) {
                 self.select_pickup_hatch(forecast);
                 return Some(VerifiedPickup {
                     controls: controls.initial,
@@ -591,18 +675,17 @@ impl Pilot {
         }
         // A pass that was already checked can accelerate beyond the starting
         // envelope. Revalidate it before closing a hatch in front of the ore.
-        if !nearby && !continuing_pass {
-            return None;
-        }
-        if continuing_pass && !nearby {
+        if !nearby {
+            if !continuing_pass {
+                return None;
+            }
             let spin = (ship.spin / ship.maximum_turn_rate.max(0.01)).clamp(-1.0, 1.0);
             for turn in [0.0, spin * 0.5, -0.09, 0.09] {
-                let controls = HeldControls {
-                    initial: (0.0, turn),
-                    after: Some((context.rules.decision_interval * 2.0, (0.0, 0.0))),
-                };
-                let horizon = 2.5;
-                if let Some(path) = forecast.held_motion(controls, horizon)
+                let controls =
+                    HeldControls::coast_after((0.0, turn), context.rules.decision_interval * 2.0);
+                let horizon = 2.5_f64;
+                if let Some(path) = forecast.held_motion(controls, horizon.min(deadline))
+                    && path.seconds < deadline
                     && forecast.reliable_held_pickup(&path, controls, horizon)
                 {
                     self.hatch_pass = Some(HatchPass::new(item, controls, path.seconds, context));
@@ -614,23 +697,38 @@ impl Pilot {
                 }
             }
         }
+        // Keep checking fast or committed passes and time-limited opportunities.
+        let shared = forecast.shared_search && held.is_none() && !continuing_pass;
+        // Keep the primary item and both alternatives. Otherwise testing the
+        // next piece immediately forgets a miss on the previous one.
+        if shared
+            && self
+                .retry_pickup_search
+                .iter()
+                .any(|&(id, tick)| id == item && context.tick < tick)
+        {
+            return None;
+        }
         let previous = self.pickup_hatch.filter(|(id, _)| *id == item);
         let limit = approach_thrust_limit(ship, context.rules, context.obstacles, 1.0)
             .min(forecast.pickup_thrust_limit());
         let followup = forecast.has_close_pickup_followup(next_positions);
         let slower_pass = has_nearby_pickup(ship, target.position, next_positions);
+        let maximum_savings = forecast.maximum_pickup_savings(next_positions);
         struct Approach {
             cost: f64,
-            score: f64,
             aim: HatchAim,
-            controls: (f64, f64),
-            arrives: bool,
-            seconds: f64,
+            pickup: Option<VerifiedPickup>,
         }
+        let full_horizon = 2.8_f64;
+        let horizon = full_horizon.min(deadline);
         let mut best: Option<Approach> = None;
-        // The outboard edges of the throats leave room for ore to move
-        // past a corner of the solid wing or door.
-        for fraction in [0.0, 0.44, 0.72] {
+        let mut within_reach = !forecast.shared_search;
+        let mut failed_first_inputs = SmallVec::<[_; 8]>::new();
+        // With one aim per hatch, leave room for the ore to clear the wing.
+        // Aiming at the center can send it straight into the leading edge.
+        let first = if shared { 0.92 } else { 0.0 };
+        for fraction in [first, 0.44, 0.72] {
             for index in 0..forecast.centers().len() {
                 let center = forecast.centers()[index];
                 let offset = forecast.outboard_offset(center, fraction);
@@ -642,77 +740,121 @@ impl Pilot {
                 let (thrust, turn) = forecast.pickup_controls();
                 let drive = thrust.min(limit);
                 let controls = [(drive * 0.55, turn), (drive, turn), (0.0, turn), (0.0, 0.0)];
-                let first = usize::from(!slower_pass);
-                for &controls in &controls[first..] {
-                    let Some(path) = forecast.predict(controls.0, controls.1, 2.8, 0.0) else {
+                let controls = &controls[usize::from(!slower_pass)..];
+                let switch = if previous.is_some_and(|(_, last)| {
+                    last.center.distance_squared(center) > 0.01
+                        || (last.offset - offset).abs() > 0.01
+                }) {
+                    0.18
+                } else {
+                    0.0
+                };
+                for (index, &command) in controls.iter().enumerate() {
+                    let key = control_bits(command);
+                    if failed_first_inputs.contains(&key)
+                        || controls[..index]
+                            .iter()
+                            .any(|&earlier| control_bits(earlier) == key)
+                    {
+                        continue;
+                    }
+                    let winner = best.as_ref().filter(|best| best.pickup.is_some());
+                    let path = if let Some(best) = winner {
+                        // Even a perfect exit can only save the bonus for extra catches.
+                        forecast.predict_competitive_pickup(
+                            command,
+                            horizon,
+                            PickupForecastLimit {
+                                latest_catch: best.cost + maximum_savings - switch,
+                                can_improve: &|future, seconds, impact| {
+                                    let optimistic_cost =
+                                        pickup_time_cost(ship, future, seconds, next_positions)
+                                            - maximum_savings
+                                            + switch
+                                            + impact * 0.04;
+                                    optimistic_cost < best.cost
+                                },
+                            },
+                        )
+                    } else {
+                        forecast.predict(command.0, command.1, horizon, 0.0)
+                    };
+                    let Some(path) = path else {
                         continue;
                     };
                     if !path.safe {
+                        // The aim only affects steering after the first held input.
+                        if path.initial_input_failure_time.is_some() {
+                            failed_first_inputs.push(key);
+                        }
                         continue;
                     }
-                    let switch = if previous.is_some_and(|(_, last)| {
-                        last.center.distance_squared(center) > 0.01
-                            || (last.offset - offset).abs() > 0.01
-                    }) {
-                        0.18
-                    } else {
-                        0.0
-                    };
-                    let arrives = forecast.reliable_pickup(&path, controls, 2.8);
-                    let score = if arrives {
-                        pickup_score(ship, forecast, &path, next_positions)
-                    } else {
-                        10.0 + (path.closest_distance * 0.8 + path.distance * 0.2)
-                            / ship.model_radius
-                    };
-                    let cost = score + switch + path.pickup_impact * 0.04;
-                    if best.as_ref().is_none_or(|best| {
-                        arrives && !best.arrives || arrives == best.arrives && cost < best.cost
-                    }) {
-                        best = Some(Approach {
-                            cost,
-                            score,
-                            aim: HatchAim { center, offset },
-                            controls,
-                            arrives,
-                            seconds: path.seconds,
-                        });
+                    within_reach |= path.closest_distance < ship.model_radius;
+                    let aim = HatchAim { center, offset };
+                    let cost = |score: f64| score + switch + path.pickup_impact * 0.04;
+                    if path.arrived && path.seconds < deadline {
+                        let score = pickup_score(ship, forecast, &path, next_positions);
+                        let cost = cost(score);
+                        if winner.is_none_or(|best| cost < best.cost)
+                            && forecast.reliable_pickup(&path, command, full_horizon)
+                        {
+                            best = Some(Approach {
+                                cost,
+                                aim,
+                                pickup: Some(VerifiedPickup {
+                                    controls: command,
+                                    seconds: path.seconds,
+                                    score,
+                                }),
+                            });
+                            continue;
+                        }
+                    }
+                    // A miss can guide steering only until we have a verified catch.
+                    if winner.is_none() {
+                        let gap = path.closest_distance * 0.8 + path.distance * 0.2;
+                        let cost = cost(10.0 + gap / ship.model_radius);
+                        if best.as_ref().is_none_or(|best| cost < best.cost) {
+                            best = Some(Approach {
+                                cost,
+                                aim,
+                                pickup: None,
+                            });
+                        }
                     }
                 }
             }
-            // A fast center pass is usually enough. With another piece in
-            // reach, also compare the outboard paths for a real second catch.
-            if best
-                .as_ref()
-                .is_some_and(|best| best.arrives && (!followup || best.seconds <= 0.8))
+            if shared
+                || best
+                    .as_ref()
+                    .and_then(|best| best.pickup.as_ref())
+                    .is_some_and(|pass| !followup || pass.seconds <= 0.8)
             {
                 break;
             }
         }
-        if let Some(Approach {
-            aim,
-            controls,
-            arrives,
-            seconds,
-            score,
-            ..
-        }) = best
-            && (nearby || arrives)
+        if let Some(Approach { aim, pickup, .. }) = best
+            && (nearby || pickup.is_some())
         {
             forecast.pickup_center = Some(aim.center);
             forecast.pickup_offset = aim.offset;
             self.pickup_hatch = Some((item, aim));
-            if arrives {
+            if pickup.is_some() {
                 self.hatch_pass = None;
-                return Some(VerifiedPickup {
-                    controls,
-                    seconds,
-                    score,
-                });
+                return pickup;
             }
         }
-        if nearby {
-            self.pivot_pickup(context, forecast, limit, next_positions)
+        if shared {
+            self.retry_pickup_search.rotate_right(1);
+            self.retry_pickup_search[0] = (
+                item,
+                context.tick + (1.6 / context.simulation_step).round() as u64,
+            );
+        }
+        // A pivot sweeps the hatch across the hull. In a busy field, keep
+        // approaching if every safe pass still leaves a wider gap than that.
+        if nearby && within_reach {
+            self.pivot_pickup(context, forecast, limit, next_positions, deadline)
         } else {
             None
         }
@@ -725,22 +867,14 @@ impl Pilot {
         next: &[Vector],
         seconds: f64,
     ) -> Option<VerifiedPickup> {
-        self.choose_verified_pickup(context, forecast, next, |pickup| pickup.seconds < seconds)
-    }
-
-    pub(in crate::npc) fn choose_verified_pickup(
-        &mut self,
-        context: FlightContext<'_>,
-        forecast: &mut ContactForecast<'_>,
-        next: &[Vector],
-        accept: impl FnOnce(&VerifiedPickup) -> bool,
-    ) -> Option<VerifiedPickup> {
+        if seconds <= context.simulation_step || seconds.is_nan() {
+            return None;
+        }
         let committed = (self.pickup_hatch, self.hatch_pass, self.pivot_retry);
         let aim = (forecast.pickup_center, forecast.pickup_offset);
         let catch = self
-            .verified_pickup(context, forecast, next)
-            .filter(|pickup| pickup.score.is_finite())
-            .filter(accept);
+            .search_pickup(context, forecast, next, seconds)
+            .filter(|pickup| pickup.score.is_finite() && pickup.seconds < seconds);
         if catch.is_none() {
             (self.pickup_hatch, self.hatch_pass, self.pivot_retry) = committed;
             (forecast.pickup_center, forecast.pickup_offset) = aim;
@@ -748,12 +882,13 @@ impl Pilot {
         catch
     }
 
-    pub(in crate::npc) fn pivot_pickup(
+    fn pivot_pickup(
         &mut self,
         context: FlightContext<'_>,
         forecast: &mut ContactForecast<'_>,
         limit: f64,
         next_positions: &[Vector],
+        deadline: f64,
     ) -> Option<VerifiedPickup> {
         let item = forecast.target();
         let ship = context.ship;
@@ -762,7 +897,7 @@ impl Pilot {
             ship.position.distance_squared(item.position) <= (ship.model_radius * 2.15).powi(2);
         // Close enough to sweep the mouth past the item even with some
         // drift. Each candidate still has to catch with a clear hull sweep.
-        let speed_limit: f64 = if near { 40.0 } else { 22.0 };
+        let speed_limit = if near { 40.0 } else { PIVOT_SPEED };
         if (ship.velocity - item.velocity).length_squared() > speed_limit.powi(2)
             || self
                 .pivot_retry
@@ -774,91 +909,115 @@ impl Pilot {
             item.id,
             context.tick + (0.6 / context.simulation_step).ceil() as u64,
         ));
-        let mut best = None;
+        let mut best: Option<PickupCandidate> = None;
         let drives = [limit * 0.3, 0.0, limit * 0.6, limit];
-        let first = usize::from(!slower_pass);
+        let drives = &drives[usize::from(!slower_pass)..];
+        let maximum_savings = forecast.maximum_pickup_savings(next_positions);
         // A clean pivot can swing the opposite hatch into place without moving the bow.
         for turn in [-0.85, -0.45, 0.45, 0.85] {
+            let turn_cost = f64::abs(turn) * 0.12;
+            let mut failures = SmallVec::<[_; 2]>::new();
             for delay in [0.35, 0.7] {
-                for &drive in &drives[first..] {
+                let mut tried = SmallVec::<[_; 4]>::new();
+                for &drive in drives {
                     let plan = HeldControls {
                         initial: (0.0, turn),
                         after: Some((delay, (drive, 0.0))),
                     };
-                    let horizon = best
+                    let full_horizon = best
                         .as_ref()
-                        .map_or(2.6, |(_, pickup, _): &(_, VerifiedPickup, _)| {
-                            (pickup.seconds + 0.6).min(2.6)
-                        });
-                    let Some(path) = forecast.held_motion(plan, horizon) else {
+                        .map_or(2.6, |best| (best.seconds + 0.6).min(2.6));
+                    let horizon = full_horizon.min(deadline);
+                    let key = (drive.to_bits(), horizon.to_bits());
+                    if tried.contains(&key)
+                        || failures.iter().any(|&(failed_horizon, failed_at)| {
+                            failed_horizon == horizon.to_bits() && failed_at < delay.min(horizon)
+                        })
+                    {
+                        continue;
+                    }
+                    tried.push(key);
+                    let winner = best.as_ref().map(|best| best.cost);
+                    let can_improve = |future: &GameObject, seconds, impact| {
+                        let optimistic = pickup_time_cost(ship, future, seconds, next_positions)
+                            - maximum_savings
+                            + impact * 0.06
+                            + turn_cost;
+                        winner.is_none_or(|winner| optimistic < winner)
+                    };
+                    let limit = winner.map(|winner| PickupForecastLimit {
+                        latest_catch: winner + maximum_savings - turn_cost,
+                        can_improve: &can_improve,
+                    });
+                    let path = match limit {
+                        Some(limit) => forecast.held_competitive_pickup(plan, horizon, limit),
+                        None => forecast.held_motion(plan, horizon),
+                    };
+                    let Some(path) = path else {
                         continue;
                     };
+                    if !path.safe {
+                        if let Some(failed_at) = path.initial_input_failure_time {
+                            failures.push((horizon.to_bits(), failed_at));
+                        }
+                        continue;
+                    }
                     let score = pickup_score(ship, forecast, &path, next_positions);
-                    let cost = score + path.pickup_impact * 0.06 + turn.abs() * 0.12;
-                    if forecast.reliable_held_pickup(&path, plan, horizon + 0.25)
-                        && best.as_ref().is_none_or(|(best, _, _)| cost < *best)
+                    let cost = score + path.pickup_impact * 0.06 + turn_cost;
+                    if winner.is_none_or(|best| cost < best)
+                        && path.seconds < deadline
+                        && forecast.reliable_held_pickup(&path, plan, full_horizon + 0.25)
                     {
-                        best = Some((
+                        best = Some(PickupCandidate {
+                            controls: plan,
                             cost,
-                            VerifiedPickup {
-                                controls: plan.initial,
-                                seconds: path.seconds,
-                                score,
-                            },
-                            plan,
-                        ));
+                            score,
+                            seconds: path.seconds,
+                            arrives: true,
+                        });
                     }
                 }
             }
         }
-        if let Some((_, pickup, controls)) = best {
-            self.hatch_pass = Some(HatchPass::new(item.id, controls, pickup.seconds, context));
-            return Some(pickup);
-        }
         let item = item.id;
-        let (center, plan) = search_pickup_turns(context, forecast, limit, next_positions)?;
-        forecast.pickup_center = Some(center);
-        forecast.pickup_offset = 0.0;
-        self.pickup_hatch = Some((
-            item,
-            HatchAim {
-                center,
-                offset: 0.0,
-            },
-        ));
+        let plan = if let Some(best) = best {
+            best
+        } else {
+            let (center, plan) =
+                search_pickup_turns(context, forecast, limit, next_positions, deadline)?;
+            forecast.pickup_center = Some(center);
+            forecast.pickup_offset = 0.0;
+            self.pickup_hatch = Some((
+                item,
+                HatchAim {
+                    center,
+                    offset: 0.0,
+                },
+            ));
+            plan
+        };
         self.hatch_pass = Some(HatchPass::new(item, plan.controls, plan.seconds, context));
-        Some(VerifiedPickup {
-            controls: plan.controls.initial,
-            seconds: plan.seconds,
-            score: plan.score,
-        })
+        Some(plan.verified())
     }
 
     #[cfg(feature = "benchmark-fixtures")]
     pub(in crate::npc) fn verified_pickup_plan(&self) -> &'static str {
-        if self.hatch_pass.is_some_and(|pass| {
-            pass.controls.initial.0 == 0.0
-                && pass.controls.initial.1.abs() < 0.1
-                && pass
-                    .controls
-                    .after
-                    .is_some_and(|(_, input)| input == (0.0, 0.0))
-        }) {
-            "Coasting through a tested hatch pass"
-        } else if self.hatch_pass.is_some_and(|pass| {
-            pass.controls
-                .after
-                .is_some_and(|(_, (_, turn))| turn.abs() > f64::EPSILON)
-        }) {
-            "Following a tested curve into the hatch"
-        } else if self.hatch_pass.is_some() {
-            "Following a tested pivot and catch"
-        } else {
-            "Following a tested hatch approach"
+        let Some(pass) = self.hatch_pass else {
+            return "Following a tested hatch approach";
+        };
+        let (thrust, turn) = pass.controls.initial;
+        match pass.controls.after {
+            Some((_, (0.0, 0.0))) if thrust == 0.0 && turn.abs() < 0.1 => {
+                "Coasting through a tested hatch pass"
+            }
+            Some((_, (_, next_turn))) if next_turn.abs() > f64::EPSILON => {
+                "Following a tested curve into the hatch"
+            }
+            _ => "Following a tested pivot and catch",
         }
     }
 
-    #[cfg(feature = "benchmark-fixtures")]
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub(in crate::npc) fn record_pickup_forecast(
         &mut self,
         context: FlightContext<'_>,
@@ -914,7 +1073,7 @@ impl Pilot {
         let ship = context.ship;
         let target = forecast.target();
         if let Some(pass) = self.hatch_pass.take()
-            && let Some((controls, _)) = pass.verify(context, forecast)
+            && let Some((controls, _)) = pass.verify(context, forecast, f64::INFINITY)
         {
             self.hatch_pass = Some(pass);
             return controls.initial;
@@ -930,15 +1089,26 @@ impl Pilot {
             return ordinary;
         }
         let mut best = None;
-        let consider = |best: &mut Option<(f64, HeldControls)>, controls, default_horizon| {
-            let horizon = best.map_or(default_horizon, |(seconds, _)| seconds);
-            if let Some(path) = forecast.held_motion(controls, horizon)
-                && forecast.reliable_held_pickup(&path, controls, horizon + 0.25)
-                && best.is_none_or(|(seconds, _)| path.seconds < seconds)
-            {
-                *best = Some((path.seconds, controls));
-            }
-        };
+        let mut tried = SmallVec::<[_; 24]>::new();
+        let mut consider =
+            |best: &mut Option<(f64, HeldControls)>, controls: HeldControls, default_horizon| {
+                let horizon = best.map_or(default_horizon, |(seconds, _)| seconds);
+                // Clamped thrust and turn can produce the same pass. A faster
+                // catch shortens the next simulation, so include its horizon.
+                if controls.after.is_none() {
+                    let key = (control_bits(controls.initial), horizon.to_bits());
+                    if tried.contains(&key) {
+                        return;
+                    }
+                    tried.push(key);
+                }
+                if let Some(path) = forecast.held_motion(controls, horizon)
+                    && best.is_none_or(|(seconds, _)| path.seconds < seconds)
+                    && forecast.reliable_held_pickup(&path, controls, horizon + 0.25)
+                {
+                    *best = Some((path.seconds, controls));
+                }
+            };
         let (approach, turn) = forecast.pickup_controls();
         let limit = approach_thrust_limit(ship, context.rules, context.obstacles, 1.0)
             .min(forecast.pickup_thrust_limit());
@@ -953,11 +1123,7 @@ impl Pilot {
             let heading = pickup_turn(ship, heading);
             for thrust in [0.0, approach.min(limit), limit * 0.5, limit] {
                 let thrust = crate::npc::shared::steering::restart_thrust(ship, thrust);
-                let controls = HeldControls {
-                    initial: (thrust, heading),
-                    after: None,
-                };
-                consider(&mut best, controls, 1.4);
+                consider(&mut best, HeldControls::constant((thrust, heading)), 1.4);
             }
         }
         if best.is_none() && (ship.velocity - target.velocity).length_squared() <= 18.0_f64.powi(2)

@@ -85,7 +85,7 @@ export const createSaves = () => {
       if (screen.signal.aborted) return;
       verifiedPlayerId = candidate;
       screen.element.querySelector('[data-preview]').textContent =
-        `${identity[0]} · ${identity[2][0]} · ${identity[1]}$`;
+        `${identity[0]} / ${identity[2][0]} / ${identity[1]}$`;
       importStatus.textContent = 'Identity verified. Confirm to switch pilots.';
       dialog.showModal();
     } catch (error) {

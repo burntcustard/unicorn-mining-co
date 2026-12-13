@@ -54,7 +54,17 @@ impl AuthoritativeSession {
 
     pub(super) fn play(&mut self, id: i64) {
         #[cfg(feature = "benchmark-fixtures")]
-        self.prepare_benchmark(id);
+        if let Err(error) = self.prepare_benchmark(id) {
+            eprintln!("prepare benchmark fixture: {error}");
+            if let Some(client) = self
+                .accounts
+                .get(&id)
+                .and_then(|account| account.socket.as_ref())
+            {
+                client.socket.close_with(1011, &error.to_string());
+            }
+            return;
+        }
         let Some(account) = self.accounts.get_mut(&id) else {
             return;
         };

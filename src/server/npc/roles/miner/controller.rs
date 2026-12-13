@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::npc::shared::approach_pickup::PickupRequirement;
 use crate::npc::shared::docking::DockingGuide;
+use crate::npc::shared::flight_recovery::waypoint_progress_duration;
 use crate::npc::shared::forecast_contact::HeldControls;
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::pilot::{Movement, Pilot};
@@ -123,9 +124,54 @@ pub(crate) enum StationService {
     Replaced(i64),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct DrillDetourFrame {
+    pub(crate) parent: i64,
+    pub(crate) position: Vector,
+    pub(crate) rotation: f64,
+}
+
+struct DrillDetourProgress {
+    target: i64,
+    parent: i64,
+    observed_at: f64,
+    anchor: Option<(Vector, f64)>,
+}
+
+impl DrillDetourProgress {
+    fn duration(
+        progress: &mut Option<Self>,
+        now: f64,
+        target: i64,
+        frame: DrillDetourFrame,
+        position: Vector,
+    ) -> f64 {
+        if progress
+            .as_ref()
+            .is_some_and(|progress| progress.target != target || progress.parent != frame.parent)
+        {
+            *progress = None;
+        }
+        let progress = progress.get_or_insert(Self {
+            target,
+            parent: frame.parent,
+            observed_at: now,
+            anchor: None,
+        });
+        progress.observed_at = now;
+        waypoint_progress_duration(
+            &mut progress.anchor,
+            now,
+            rotate_point(position - frame.position, -frame.rotation),
+        )
+    }
+}
+
 pub(crate) trait MinerEnvironment: WorkEnvironment {
+    fn repeat_trips(&self) -> bool;
     fn asteroids(&self) -> impl Iterator<Item = &Asteroid>;
     fn asteroid(&self, id: i64) -> Option<&Asteroid>;
+    fn drill_detour_frame(&self, ship: i64, target: i64) -> Option<DrillDetourFrame>;
     fn has_asteroid_source(&self, source: i64) -> bool;
     fn clear_view(&self, from: Vector, to: Vector, id: i64) -> bool;
     fn staging_hatches_would_deflect(
@@ -166,6 +212,9 @@ pub(crate) trait MinerEnvironment: WorkEnvironment {
     fn pirate_near(&self, position: Vector, radius: f64) -> bool;
     fn approaching_shot(&self, ship: &Ship, checked: i64) -> Option<i64>;
     fn can_keep_mining(&self, id: i64) -> bool;
+    fn share_planning(&self, _ship: i64) -> bool {
+        false
+    }
     fn departure_prospect(
         &mut self,
         home: &StationDescription,
@@ -181,6 +230,7 @@ pub(crate) trait MinerEnvironment: WorkEnvironment {
     fn set_miner_state(&mut self, id: i64, activity: Activity);
 }
 
+#[derive(Default)]
 pub struct Controller {
     pub ship_id: i64,
     pub observer_id: i64,
@@ -200,16 +250,17 @@ pub struct Controller {
     pub(super) checked_shot: i64,
     pub(super) released_site: Option<i64>,
     pub(super) interrupted_pickup_cut: Option<(i64, i64)>,
-    pub(super) ore_viewpoint: (Option<Vector>, f64),
     pub(super) outbound_destination: Option<Vector>,
     pub(super) outbound_pickup: Option<(i64, f64)>,
     pub(super) passed_pickups: Vec<i64>,
     pub(super) loaded_site: Option<Vector>,
     pub(super) think_after: f64,
+    deferred_work: bool,
     pub(super) search_light_requested: bool,
     pub(super) search_light_unused_since: Option<f64>,
     pub(super) input: Input,
     pub(super) attempt: TargetAttempt,
+    drill_detour_progress: Option<DrillDetourProgress>,
     pub(super) seam_clearance_attempt: TargetAttempt,
     pub(super) ore_focus: Option<(i64, Vector)>,
     pub(super) ore_cut: Option<clearance::CutPlan>,
@@ -236,59 +287,21 @@ pub struct Controller {
 }
 
 impl Controller {
+    pub(super) fn record_plan(&mut self, _plan: &'static str) {
+        #[cfg(feature = "benchmark-fixtures")]
+        {
+            self.pickup_plan = Some(_plan);
+        }
+    }
+
     pub fn restore(ship_id: i64, observer_id: i64, state: State) -> Self {
         Self {
             ship_id,
             observer_id,
             state,
-            survey: SurveyMemory::default(),
-            #[cfg(feature = "benchmark-fixtures")]
-            decision: None,
-            #[cfg(feature = "benchmark-fixtures")]
-            pickup_plan: None,
             pilot: Pilot::miner(),
             docking: DockingGuide::miner(),
-            return_progress: None,
-            return_flank: None,
-            return_bypass: None,
-            demand_pickup: None,
-            attack_warning: None,
-            checked_shot: 0,
-            released_site: None,
-            interrupted_pickup_cut: None,
-            ore_viewpoint: (None, 0.0),
-            outbound_destination: None,
-            outbound_pickup: None,
-            passed_pickups: Vec::new(),
-            loaded_site: None,
-            think_after: 0.0,
-            search_light_requested: false,
-            search_light_unused_since: None,
-            input: Input::default(),
-            attempt: TargetAttempt::default(),
-            seam_clearance_attempt: TargetAttempt::default(),
-            ore_focus: None,
-            ore_cut: None,
-            ore_approach: None,
-            fragment_work: None,
-            cut_flank: None,
-            clearing_rock: None,
-            clearing_pickup_velocity: None,
-            pickup_exit_cut: None,
-            pickup_split: None,
-            triangle_splits: VecDeque::new(),
-            exit_cut: None,
-            pocket_escape: None,
-            pocket_escape_after: 0.0,
-            pickup_approach: PickupApproach::default(),
-            pickup_order: Vec::new(),
-            pickup_order_uses_hatches: false,
-            last_cargo: 0,
-            catch_coast_until: 0.0,
-            pickup_departure_until: 0.0,
-            scan_approach: ScanApproach::default(),
-            explored: Vec::new(),
-            deferred: HashMap::new(),
+            ..Self::default()
         }
     }
 
@@ -391,10 +404,7 @@ impl Controller {
                         self.survey.released.insert(
                             item_id,
                             ReleasedOre {
-                                release_position: item.position,
-                                last_seen: None,
-                                last_rock: None,
-                                source_anchor: None,
+                                last_seen: item.position,
                                 source: Some(source_id),
                             },
                         );
@@ -459,7 +469,6 @@ impl Controller {
             "releasedSite": self.released_site,
             "outboundDestination": self.outbound_destination,
             "outboundPickup": self.outbound_pickup.map(|(id, _)| id),
-            "oreViewpoint": self.ore_viewpoint.0,
             "drillApproach": self.ore_approach.or_else(|| self.fragment_work.as_ref()?.approach()).map(|approach| serde_json::json!({
                 "rock": approach.rock,
                 "localFace": approach.local_face,
@@ -494,7 +503,10 @@ impl Controller {
         self.decision = None;
         self.pickup_plan = None;
         self.pilot.route_waypoint = None;
-        self.pilot.pickup_forecast = None;
+        #[cfg(feature = "test-fixtures")]
+        {
+            self.pilot.pickup_forecast = None;
+        }
         self.pilot.nominal_controls = None;
         self.pilot.assisted_cut_approach = false;
         self.pilot.evading_fire = false;
@@ -517,13 +529,20 @@ impl Controller {
             return false;
         }
         if ship.craft.docked_to == Some(self.state.home_id) {
+            if !environment.repeat_trips() {
+                environment.sell_cargo(self.ship_id, &mut self.state.credits);
+                environment.remove(self.ship_id, self.observer_id);
+                return false;
+            }
             self.search_light_requested = false;
             self.search_light_unused_since = None;
+            self.deferred_work = false;
             self.last_cargo = 0;
             self.loaded_site = None;
             self.catch_coast_until = 0.0;
             self.pickup_departure_until = 0.0;
             self.pilot.reset_waypoint_progress();
+            self.drill_detour_progress = None;
             self.exit_cut = None;
             self.pocket_escape = None;
             self.pocket_escape_after = 0.0;
@@ -645,6 +664,27 @@ impl Controller {
             .is_some_and(|escape| phase_due(escape.started_at, escape.controls));
         // In open space the next pass can use the momentum at the catch.
         let ready_after_catch = caught && self.catch_coast_until <= now;
+        // Recheck traffic when a normal decision is due. Hold at most one extra
+        // interval. Fractures, pickups and control phase changes still wake us below.
+        if self.think_after > 0.0
+            && now + 1e-9 >= self.think_after
+            && !self.deferred_work
+            && !self.state.cargo_demanded
+            && !self.input.cargo_hatch
+            && self.pocket_escape.is_none()
+            && matches!(
+                self.state.activity,
+                Activity::Collecting | Activity::Clearing
+            )
+            && let Some(target) = self.state.target_id
+            && environment
+                .item(target)
+                .is_some_and(crate::npc::shared::approach_pickup::eligible)
+            && environment.share_planning(self.ship_id)
+        {
+            self.deferred_work = true;
+            self.think_after += catalog.npc_movement.decision_interval;
+        }
         if full && (self.state.activity != Activity::Returning || self.input.horn_drill)
             || fractured
             || ready_after_catch
@@ -659,6 +699,7 @@ impl Controller {
             if pickup_moved {
                 self.pickup_exit_cut = None;
             }
+            self.deferred_work = false;
             self.clearing_pickup_velocity = None;
             self.clearing_rock = None;
             self.think_after = now + catalog.npc_movement.decision_interval;
@@ -668,6 +709,13 @@ impl Controller {
             #[cfg(feature = "benchmark-fixtures")]
             self.reset_flight_telemetry();
             let mut input = self.input_for(now, catalog, ship, full, environment);
+            if self
+                .drill_detour_progress
+                .as_ref()
+                .is_some_and(|progress| progress.observed_at != now)
+            {
+                self.drill_detour_progress = None;
+            }
             input.search_light = self.search_light_for(now, input.search_light);
             self.input = input;
             if self.state.activity != Activity::Scanning {
@@ -814,16 +862,13 @@ impl Controller {
                 .filter(|item| !item.dead && !item.buried);
             let destination = item
                 .and_then(|_| self.survey.released.get(&id))
-                .map(ReleasedOre::last_seen_position);
+                .map(|ore| ore.last_seen);
             if let Some(destination) = destination.filter(|&destination| {
                 position.distance_squared(destination)
-                    > (crate::npc::shared::perception::SIGHT_RANGE * 0.45).powi(2)
+                    > (crate::npc::shared::perception::SIGHT_RANGE * 0.3).powi(2)
             }) {
                 self.state.activity = Activity::Collecting;
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Returning to ore already released");
-                }
+                self.record_plan("Returning to ore already released");
                 return self.steer_to(
                     now,
                     environment,
@@ -846,25 +891,22 @@ impl Controller {
             self.released_site = None;
         }
         if let Some(source) = self.state.asteroid_source
-            && let Some(survey) = self.survey.batch(source)
+            && let Some(destination) = self.survey.batch(source).map(|batch| batch.position)
             && !environment
                 .asteroids()
                 .any(|rock| rock.source_id == source && !rock.object.dead)
         {
-            if position.distance_squared(survey.position)
+            if position.distance_squared(destination)
                 > (crate::npc::shared::perception::SIGHT_RANGE * 0.75).powi(2)
             {
                 self.state.activity = Activity::Mining;
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Returning to a surveyed asteroid");
-                }
+                self.record_plan("Returning to a surveyed asteroid");
                 return self.steer_to(
                     now,
                     environment,
                     ship.motion,
                     Movement {
-                        position: survey.position,
+                        position: destination,
                         ..Movement::default()
                     },
                     area,
@@ -883,10 +925,7 @@ impl Controller {
                 })
             {
                 self.state.activity = Activity::Mining;
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Repositioning to reach the ore");
-                }
+                self.record_plan("Repositioning to reach the ore");
                 return self.steer_to(
                     now,
                     environment,
@@ -994,14 +1033,19 @@ impl Controller {
             self.finish_mining_batch(environment, catalog);
         }
         let committed = committed.and_then(|(id, seam, _)| Some((environment.asteroid(id)?, seam)));
-        let closest = self.asteroid_target(environment, ship.motion, catalog, &load, None, now);
         // Finish a nearby detour with the ordinary pickup pilot if its
         // short outbound approach ran out of time.
         let retrying_outbound_pickup =
             self.outbound_destination.is_some() && !self.passed_pickups.is_empty();
+        let consider_pickup = committed.is_none() || retrying_outbound_pickup;
+        let closest = if consider_pickup {
+            self.asteroid_target(environment, ship.motion, catalog, &load, None, now)
+        } else {
+            None
+        };
         if slots > 0
-            && (committed.is_none() || retrying_outbound_pickup)
-            && let Some((mut movement, close_pickups)) = self.pickup_target(
+            && consider_pickup
+            && let Some((movement, close_pickups)) = self.pickup_target(
                 environment,
                 ship.motion,
                 rules.operating_radius,
@@ -1009,8 +1053,7 @@ impl Controller {
                 now,
             )
             && (committed.is_none()
-                || retrying_outbound_pickup
-                    && self.passed_pickups.contains(&movement.ignore_id)
+                || self.passed_pickups.contains(&movement.ignore_id)
                     && position.distance_squared(movement.position)
                         < (ship.motion.model_radius * 4.0).powi(2))
             && (self.state.target_id == Some(movement.ignore_id)
@@ -1022,449 +1065,21 @@ impl Controller {
                         )
                 }))
         {
-            self.ore_viewpoint = (None, 0.0);
-            let distant = position.distance_squared(movement.position)
-                > (ship.motion.model_radius * 4.0).powi(2);
-            if distant
-                && self.state.activity != Activity::Collecting
-                && environment.asteroids().any(|rock| {
-                    clearance::near_catch_terrain(position, ship.motion.model_radius * 1.6, rock)
-                })
-            {
-                self.pickup_departure_until = now + 0.9;
-            }
-            let changed_pickup =
-                self.state.target_id != Some(movement.ignore_id) || !self.input.cargo_hatch;
-            let was_clearing = self.state.activity == Activity::Clearing;
-            self.state.activity = Activity::Collecting;
-            self.state.target_id = Some(movement.ignore_id);
-            // A catch or cut can leave the wing beside rock. Ease the first
-            // turn toward the next distant item and check the actual hull.
-            movement.guard_collection_departure = distant
-                && (now < self.pickup_departure_until
-                    || self.catch_coast_until > 0.0 && now < self.catch_coast_until + 1.1);
-            let checked = if let Some((mut input, mut seconds)) = environment.verified_pickup(
-                self.ship_id,
-                &mut self.pilot,
-                &movement,
-                PickupRequirement::Any,
-            ) {
-                let mut target = &movement;
-                if changed_pickup && seconds > 1.5 {
-                    // An earlier hatch entry can be safer and quicker than
-                    // finishing a wide swing around another loose piece.
-                    for other in &close_pickups {
-                        if let Some((faster, time)) = environment.verified_pickup(
-                            self.ship_id,
-                            &mut self.pilot,
-                            other,
-                            PickupRequirement::Within(seconds - 0.9),
-                        ) {
-                            input = faster;
-                            seconds = time;
-                            target = other;
-                            break;
-                        }
-                    }
-                }
-                Some((target, input, seconds))
-            } else {
-                None
-            };
-            if checked.is_none()
-                && let Some(item) = environment.item(movement.ignore_id)
-                && let Some(hull) = environment.ship(self.ship_id)
-                && crate::npc::shared::approach_pickup::pickup_at_hatch(hull, item, |from, to| {
-                    environment.clear_view(from, to, item.id)
-                })
-            {
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Item at hatch");
-                }
-                return Input {
-                    cargo_hatch: true,
-                    ..Input::default()
-                };
-            }
-            let horn = &catalog.module_specs["hornDrill"];
-            let damage_rate = horn.damage * horn.damage_steps_per_second;
-            let target = checked.map_or(&movement, |(target, _, _)| target);
-            let active_split = self
-                .pickup_split
-                .filter(|split| split.item == target.ignore_id && now < split.until);
-            let source = self
-                .survey
-                .released
-                .get(&target.ignore_id)
-                .and_then(|ore| ore.source);
-            let recent_splits = self.triangle_splits.iter().rev().copied().filter(|pair| {
-                (changed_pickup || was_clearing)
-                    && active_split.is_none_or(|active| active.triangles != *pair)
-                    && source.is_some_and(|source| {
-                        pair.iter().copied().any(|id| {
-                            environment
-                                .asteroid(id)
-                                .is_some_and(|rock| !rock.object.dead && rock.source_id == source)
-                        })
-                    })
-            });
-            if let Some((triangles, (cut, _pair_intact))) = active_split
-                .map(|split| split.triangles)
-                .into_iter()
-                .chain(recent_splits)
-                .find_map(|triangles| {
-                    clearance::finish_pickup_split(
-                        self.ship_id,
-                        ship.motion,
-                        target,
-                        triangles,
-                        damage_rate,
-                        checked.map(|(_, _, seconds)| seconds),
-                        environment,
-                    )
-                    .map(|cut| (triangles, cut))
-                })
-                && let Some(input) =
-                    self.begin_pickup_exit_cut(now, environment, ship.motion, target, cut, area)
-            {
-                self.state.target_id = Some(target.ignore_id);
-                self.pickup_split = Some(
-                    active_split
-                        .filter(|split| split.triangles == triangles)
-                        .unwrap_or(PickupSplit {
-                            item: target.ignore_id,
-                            triangles,
-                            until: now + 3.5,
-                        }),
-                );
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some(if _pair_intact {
-                        "Clearing a triangle from the same split"
-                    } else {
-                        "Clearing the second triangle from the same split"
-                    });
-                }
-                return input;
-            }
-            if (changed_pickup || was_clearing)
-                && let Some(cut) = clearance::split_pickup_cut(
-                    self.ship_id,
-                    ship.motion,
-                    target,
-                    &close_pickups,
-                    damage_rate,
-                    checked.map(|(_, _, seconds)| seconds),
-                    environment,
-                )
-                && let Some(input) =
-                    self.begin_pickup_exit_cut(now, environment, ship.motion, target, cut, area)
-            {
-                self.state.target_id = Some(target.ignore_id);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Clearing an intact triangle from the hatch lane");
-                }
-                return input;
-            }
-            if (changed_pickup || was_clearing)
-                && let Some(source) = source
-                && let Some(cut) = clearance::pickup_triangle_within_horn_reach(
-                    self.ship_id,
-                    ship.motion,
-                    target,
-                    source,
-                    damage_rate,
-                    checked.map(|(_, _, seconds)| seconds),
-                    environment,
-                )
-                && let Some(input) =
-                    self.begin_pickup_exit_cut(now, environment, ship.motion, target, cut, area)
-            {
-                self.state.target_id = Some(target.ignore_id);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Clearing an intact triangle beside the horn");
-                }
-                return input;
-            }
-            if let Some((target, input, _)) = checked {
-                self.state.target_id = Some(target.ignore_id);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.decision = Some((target.position, target.ignore_id));
-                    self.pickup_plan = Some(if target.ignore_id == movement.ignore_id {
-                        self.pilot.verified_pickup_plan()
-                    } else {
-                        "Taking a quicker checked hatch approach"
-                    });
-                }
-                return input;
-            }
-            if let Some(cut) = self.pickup_exit_cut.take().filter(|cut| {
-                cut.approach.is_none() && cut.item == movement.ignore_id && now < cut.until
-            }) && let Some(rock) = environment
-                .asteroid(cut.rock)
-                .filter(|rock| !rock.object.dead)
-            {
-                let face = rock.object.position + rotate_point(cut.face, rock.object.rotation);
-                if let Some(controls) = environment.verified_cut(
-                    self.ship_id,
-                    ship.motion,
-                    cut.rock,
-                    face,
-                    Some(cut.item),
-                ) {
-                    self.pickup_exit_cut = Some(cut);
-                    return self.clear_pickup_wall(
-                        environment,
-                        ship.motion,
-                        &movement,
-                        (cut.rock, face, controls),
-                        area,
-                    );
-                }
-            }
-            if !close_pickups.is_empty()
-                && !self.input.horn_drill
-                && let Some(cut) = clearance::quick_pickup_cut(
-                    self.ship_id,
-                    ship.motion,
-                    &movement,
-                    damage_rate,
-                    environment,
-                )
-                && let Some(input) =
-                    self.begin_pickup_exit_cut(now, environment, ship.motion, &movement, cut, area)
-            {
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Clearing a triangle from the pickup lane");
-                }
-                return input;
-            }
-            // Try another nearby ready item when the current one needs a
-            // longer cut. Only switch if the forecast can complete it now.
-            for other in close_pickups {
-                if let Some((input, _)) = environment.verified_pickup(
-                    self.ship_id,
-                    &mut self.pilot,
-                    &other,
-                    PickupRequirement::Any,
-                ) {
-                    self.state.target_id = Some(other.ignore_id);
-                    #[cfg(feature = "benchmark-fixtures")]
-                    {
-                        self.decision = Some((other.position, other.ignore_id));
-                        self.pickup_plan = Some("Taking a reachable nearby item first");
-                    }
-                    return input;
-                }
-            }
-            if let Some(cut) = self.pickup_approach.cut_pickup_pocket(
+            return self.collect_ore(
                 now,
-                self.ship_id,
                 ship.motion,
-                &movement,
                 environment,
-                true,
-            ) {
-                let input =
-                    self.clear_pickup_path(now, environment, ship.motion, &movement, cut, area);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Opening the pocket shared by loose ore");
-                }
-                return input;
-            }
-            if let Some((id, face, approach)) = clearance::pickup_transit_cut(
-                self.ship_id,
-                ship.motion,
-                &movement,
-                environment,
-                |rock| {
-                    // Keep ore for another trip when this cut would only
-                    // shorten the flight to a load we have already freed.
-                    !load.enough_loose() || self.known_seams(rock, catalog).next().is_none()
-                },
-            ) && let Some(rock) = environment.asteroid(id)
-            {
-                self.hold_pickup_cut(now, movement.ignore_id, rock, face, approach);
-                let input = self.clear_pickup_wall(
-                    environment,
-                    ship.motion,
-                    &movement,
-                    (id, face, approach.input()),
-                    area,
-                );
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Cutting a split fragment on the way to loose ore");
-                }
-                return input;
-            }
-            if let Some(exit) =
-                self.pickup_approach
-                    .recover(now, ship.motion, &movement, environment)
-            {
-                self.state.activity = Activity::Clearing;
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Backing out of stalled approach");
-                }
-                let input = self.fly_to(environment, exit, area);
-                if (self.pilot.terrain_turn_needs_cut()
-                    || input.thrust < 0.025
-                        && ship.motion.velocity.length_squared() < 14.0_f64.powi(2))
-                    && let Some(cut) =
-                        self.cut_pickup_exit(now, environment, ship.motion, area, false)
-                {
-                    return cut;
-                }
-                return input;
-            }
-            if self.pickup_approach.exhausted() {
-                // Preserve the loose ore in memory and retry when the
-                // fragments move or there is a different line in.
-                self.pickup_approach = PickupApproach::default();
-                self.remember_pickup_path(&movement, ship.motion, environment);
-                return self.defer_target(movement.ignore_id, now);
-            }
-            if let Some(hull) = environment.ship(self.ship_id)
-                && let Some(entry) = self.pickup_approach.hatch_approach(
-                    now,
-                    ship.motion,
-                    &movement,
-                    hull,
-                    catalog,
-                    environment,
-                )
-            {
-                if let Some((cut, _plan)) = self.pickup_approach.cut_hatch_shortcut(
-                    self.ship_id,
-                    ship.motion,
-                    &movement,
-                    &entry,
-                    damage_rate,
-                    environment,
-                ) && let Some(input) =
-                    self.begin_pickup_exit_cut(now, environment, ship.motion, &movement, cut, area)
-                {
-                    #[cfg(feature = "benchmark-fixtures")]
-                    {
-                        self.pickup_plan = Some(_plan);
-                    }
-                    return input;
-                }
-                if let Some(source) = source
-                    && let Some(cut) = clearance::cut_hatch_lane_fragment(
-                        self.ship_id,
-                        ship.motion,
-                        &movement,
-                        &entry,
-                        damage_rate,
-                        source,
-                        environment,
-                    )
-                {
-                    let input =
-                        self.clear_pickup_path(now, environment, ship.motion, &movement, cut, area);
-                    #[cfg(feature = "benchmark-fixtures")]
-                    {
-                        self.pickup_plan = Some("Cutting a compound fragment from the hatch lane");
-                    }
-                    return input;
-                }
-                return self.fly_pickup_entry(now, ship.motion, environment, entry, area);
-            }
-            if let Some(cut) = self.pickup_approach.stage_transit_fragment(
-                now,
-                self.ship_id,
-                ship.motion,
-                &movement,
-                damage_rate,
-                environment,
-            ) {
-                let input =
-                    self.clear_pickup_path(now, environment, ship.motion, &movement, cut, area);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Approaching a split fragment that blocks the pickup");
-                }
-                return input;
-            }
-            if let Some(cut) = self.pickup_approach.cut_pickup_lip(
-                now,
-                self.ship_id,
-                ship.motion,
-                &movement,
-                environment,
-            ) {
-                let input = self.clear_obstruction(environment, ship.motion, &movement, cut, area);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Clearing the wall that narrows the hatch approach");
-                }
-                return input;
-            }
-            if let Some(hull) = environment.ship(self.ship_id)
-                && let Some(cut) = self.pickup_approach.cut(
-                    now,
-                    self.ship_id,
-                    ship.motion,
-                    &movement,
-                    hull,
-                    environment,
-                )
-            {
-                return self.clear_pickup_path(now, environment, ship.motion, &movement, cut, area);
-            }
-            if let Some(position) = self.pickup_approach.waypoint(
-                now,
-                self.ship_id,
-                ship.motion,
-                &movement,
-                environment,
-            ) {
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.decision = Some((position, 0));
-                    self.pickup_plan = Some("Repositioning around the item");
-                }
-                let input = environment.steer(
-                    self.ship_id,
-                    &mut self.pilot,
-                    Movement {
-                        position,
-                        target_id: movement.ignore_id,
-                        protected_pickup: Some(movement.ignore_id),
-                        escape_terrain: true,
-                        ..Default::default()
-                    },
-                    area,
-                );
-                return self.finish_pickup_flight(now, environment, ship.motion, area, input);
-            }
-            #[cfg(feature = "benchmark-fixtures")]
-            if movement.guard_collection_departure {
-                self.pickup_plan = Some("Turning clear before flying to the next item");
-            }
-            let input = self.fly_to(environment, movement, area);
-            return self.finish_pickup_flight(now, environment, ship.motion, area, input);
+                catalog,
+                (movement, close_pickups),
+                load.enough_loose(),
+            );
         }
 
-        if slots > 0
-            && committed.is_none()
-            && !load.enough_loose()
-            && let Some(point) = self.revisit_released_ore(
-                now,
-                ship.motion,
-                environment,
-                ship.motion.model_radius * 7.0,
-            )
-        {
-            return self.regain_sight_of_released_ore(now, ship.motion, environment, area, point);
+        if load.enough_loose() {
+            self.state.target_id = None;
+            self.state.activity = Activity::Collecting;
+            self.record_plan("Waiting to retry released ore");
+            return Input::default();
         }
 
         let reach = catalog.module_specs["searchLight"].reach;
@@ -1490,21 +1105,65 @@ impl Controller {
                     && position.distance(rock.object.position) - rock.object.radius
                         < reach + ship.motion.model_radius
             });
+        // Estimate useful cargo from the size and the field type. Mixed
+        // fields contain some ore we wouldn't pick up.
+        let expected_cargo = |rock: &Asteroid| {
+            rock.object.resource.map_or(1.0, |resource| {
+                let fraction = if resource > 3 {
+                    (0..4)
+                        .filter(|&ore| targets::wanted(ore, catalog))
+                        .map(mixed_ore_fraction)
+                        .sum()
+                } else {
+                    f64::from(targets::wanted(resource, catalog))
+                };
+                if fraction == 0.0 {
+                    return 0.0;
+                }
+                let room = (load.mining_space() as f64 / fraction).floor() as usize;
+                expected_asteroid_items(
+                    rock.object.radius,
+                    resource,
+                    &catalog.region_generation,
+                    room,
+                ) * fraction
+            })
+        };
+        let can_survey = |miner: &Self, rock: &Asteroid| {
+            !rock.object.dead
+                && !rock.decaying()
+                && !rock.exposed_contents()
+                && !miner.is_deferred(rock.object.id, now)
+                && miner.within_work_site(rock.object.position)
+                && rock.object.position.distance(home) < rules.operating_radius
+                && !miner.already_surveyed(rock)
+        };
+        // Early in a trip, look for a fuller batch before committing to a
+        // long cut. Don't keep skipping a rock we deferred on this trip.
+        if committed.is_none()
+            && slots * 3 >= ship.cargo_space * 2
+            && let Some((rock, _)) = closest
+            && !load.started(rock.source_id)
+            && !self.is_deferred(rock.object.id, self.state.launch_after)
+            && load.observed(rock.source_id) * 3 <= load.mining_space() * 2
+            && self.already_surveyed(rock)
+            && environment.asteroids().any(|other| {
+                position.distance(other.object.position)
+                    < crate::npc::shared::perception::SIGHT_RANGE
+                    && can_survey(self, other)
+                    && expected_cargo(other) > (load.observed(rock.source_id) as f64).max(2.0)
+            })
+        {
+            return self.defer_target(rock.object.id, now);
+        }
         let survey_local = committed.is_none()
             && closest.is_some_and(|(rock, ore)| {
                 let point = rock.object.position + rotate_point(ore, rock.object.rotation);
                 position.distance(point) > reach * 1.65
                     && environment.asteroids().any(|candidate| {
-                        !candidate.object.dead
-                            && !candidate.decaying()
-                            && !candidate.exposed_contents()
-                            && !self.is_deferred(candidate.object.id, now)
-                            && !self.already_surveyed(candidate)
-                            && self.within_work_site(candidate.object.position)
-                            && position.distance(candidate.object.position)
-                                - candidate.object.radius
-                                < reach * 0.75
-                            && candidate.object.position.distance(home) < rules.operating_radius
+                        position.distance(candidate.object.position) - candidate.object.radius
+                            < reach * 0.75
+                            && can_survey(self, candidate)
                             && environment.clear_view(
                                 position,
                                 candidate.object.position,
@@ -1538,10 +1197,14 @@ impl Controller {
             let same_seam = self.ore_focus.is_some_and(|(id, previous)| {
                 id == rock.source_id && previous.distance_squared(ore + rock.source_offset) < 1e-8
             });
+            // Line up nearby cuts on departure. On a longer run, leave the
+            // choice of cutting face until the miner is closer to the rock.
+            let sight = crate::npc::shared::perception::SIGHT_RANGE;
             let returning_to_survey = committed.is_some()
                 && self.outbound_destination.is_some()
                 && self.survey.batch(rock.source_id).is_some()
-                && range < crate::npc::shared::perception::SIGHT_RANGE;
+                && range < sight
+                && (range < sight * 0.5 || position.distance_squared(home) < sight * sight);
             let close = near && range < object.radius + ship.motion.radius * 5.0;
             // Visible ore needs no survey, but another rock can still
             // block the hull from reaching its exposed face.
@@ -1584,10 +1247,7 @@ impl Controller {
                     // Aim for the working face on the way in. The shared
                     // pilot still brakes for the rock and the staging pose.
                     movement.approach_speed = None;
-                    #[cfg(feature = "benchmark-fixtures")]
-                    {
-                        self.pickup_plan = Some("Approaching a remembered cutting face");
-                    }
+                    self.record_plan("Approaching a remembered cutting face");
                 }
                 movement
             });
@@ -1623,13 +1283,30 @@ impl Controller {
                     (id, face, controls),
                     area,
                 );
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan =
-                        Some("Removing a split triangle to reach the closer ore face");
-                }
+                self.record_plan("Removing a split triangle to reach the closer ore face");
                 return input;
             }
+            // The blocker check and the final approach use the same forecasts.
+            // Reuse both successful and failed trials for this decision only.
+            let miner = self.ship_id;
+            let verified = |face| {
+                environment
+                    .verified_drill_approach(miner, ship.motion, object.id, face, None, None)
+                    .map(|drill| (face, drill))
+            };
+            let planned = std::cell::LazyCell::new(|| verified(planned_face));
+            let alternate = std::cell::OnceCell::new();
+            let other_cut = |miner: &Self| {
+                *alternate.get_or_init(|| {
+                    miner.reachable_observed_seam(
+                        environment,
+                        ship.motion,
+                        rock,
+                        ore,
+                        (catalog, &load),
+                    )
+                })
+            };
             let mut staged_blocker = None;
             if near
                 && (movement.staged_cut
@@ -1652,27 +1329,14 @@ impl Controller {
                     let ready = (position.distance_squared(planned_face)
                         < (ship.motion.model_radius * 2.6).powi(2))
                     .then(|| {
-                        let drill = environment.verified_drill_approach(
-                            self.ship_id,
-                            ship.motion,
-                            object.id,
-                            planned_face,
-                            None,
-                            None,
-                        )?;
+                        let (_, drill) = (*planned)?;
                         drill
                             .reaches_seam(rock, ore)
                             .then_some((rock, ore, planned_face, drill))
                     })
                     .flatten();
                     let cut = ready.or_else(|| {
-                        let (candidate, seam, face, drill) = self.reachable_observed_seam(
-                            environment,
-                            ship.motion,
-                            rock,
-                            ore,
-                            (catalog, &load),
-                        )?;
+                        let (candidate, seam, face, drill) = other_cut(self)?;
                         drill
                             .reaches_seam(candidate, seam)
                             .then_some((candidate, seam, face, drill))
@@ -1682,10 +1346,7 @@ impl Controller {
                         if changed_seam {
                             self.ore_cut = None;
                         }
-                        #[cfg(feature = "benchmark-fixtures")]
-                        {
-                            self.pickup_plan = Some("Cutting a reachable ore-bearing section");
-                        }
+                        self.record_plan("Cutting a reachable ore-bearing section");
                         return self.follow_ore_approach(
                             now,
                             candidate,
@@ -1734,14 +1395,9 @@ impl Controller {
                 }
             }
             if staged_blocker.is_none()
-                && self.attempt.stalled(
-                    object.id,
-                    position,
-                    movement.position,
-                    object.health,
-                    rock.segment_state_revision(),
-                    now,
-                )
+                && self
+                    .attempt
+                    .stalled_at(rock, position, movement.position, now)
             {
                 let retry = self.deferred.entry(object.id).or_default();
                 let previous = retry
@@ -1788,20 +1444,8 @@ impl Controller {
             {
                 let face = planned_face;
                 let ahead = face - position;
-                let verified = |face| {
-                    environment
-                        .verified_drill_approach(
-                            self.ship_id,
-                            ship.motion,
-                            object.id,
-                            face,
-                            None,
-                            None,
-                        )
-                        .map(|drill| (face, drill))
-                };
                 let cut = (ahead.length_squared() < (ship.motion.model_radius * 3.0).powi(2))
-                    .then(|| verified(face))
+                    .then(|| *planned)
                     .flatten()
                     .or_else(|| {
                         let craft = environment.ship(self.ship_id)?;
@@ -1823,27 +1467,24 @@ impl Controller {
                     if point != face {
                         self.pickup_plan = Some("Cutting a face the horn can already reach");
                     }
-                    let hold = drill.controls.initial.0 >= 0.32 && drill.controls.after.is_some();
+                    // A strong feed can carry the ship past the speed limit
+                    // for planning a new cut. Recheck the existing one instead.
+                    let hold = drill.controls.initial.0 >= 0.32
+                        && (drill.controls.after.is_some()
+                            || position.distance_squared(point)
+                                > (ship.motion.model_radius * 1.75).powi(2))
+                        || environment.share_planning(self.ship_id);
                     return self.follow_ore_approach(now, rock, ore, point, drill, hold);
                 }
             }
 
             if (movement.staged_cut || self.attempt.cut_has_paused(object.id, now, 1.6))
-                && let Some((candidate, seam, face, drill)) = self.reachable_observed_seam(
-                    environment,
-                    ship.motion,
-                    rock,
-                    ore,
-                    (catalog, &load),
-                )
+                && let Some((candidate, seam, face, drill)) = other_cut(self)
             {
                 // A split can leave an easier observed seam in another body.
                 // Check the nearby cut before moving to a distant stance.
                 self.ore_cut = None;
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Taking a reachable seam on the same asteroid");
-                }
+                self.record_plan("Taking a reachable seam on the same asteroid");
                 return self.follow_ore_approach(now, candidate, seam, face, drill, true);
             }
 
@@ -1866,27 +1507,17 @@ impl Controller {
                 self.attempt.retry_from_flank(now);
                 self.ore_cut = None;
                 self.cut_flank = Some((object.id, waypoint, now + 4.0));
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Taking another approach to the remaining seam");
-                }
+                self.record_plan("Taking another approach to the remaining seam");
                 return Input::default();
             }
 
             if let Some((cut, fragment)) = staged_blocker {
                 let body = &fragment.object;
-                if !self.seam_clearance_attempt.stalled(
-                    body.id,
-                    position,
-                    cut.position,
-                    body.health,
-                    fragment.segment_state_revision(),
-                    now,
-                ) {
-                    #[cfg(feature = "benchmark-fixtures")]
-                    {
-                        self.pickup_plan = Some("Approaching a fragment that blocks the ore");
-                    }
+                if !self
+                    .seam_clearance_attempt
+                    .stalled_at(fragment, position, cut.position, now)
+                {
+                    self.record_plan("Approaching a fragment that blocks the ore");
                     return self.clear_obstruction(environment, ship.motion, &movement, cut, area);
                 }
                 self.deferred
@@ -1907,7 +1538,24 @@ impl Controller {
                 && self
                     .attempt
                     .stationary_cut(target_id, position, ship.motion.model_radius, now);
-            let mut input = self.steer_to(now, environment, ship.motion, movement, area);
+            // The hull's route can overlap a neighboring fragment even
+            // when the horn is already touching the newly exposed seam.
+            let mut input = if exposed
+                && close
+                && same_seam
+                && self.input.horn_drill
+                && let Some(craft) = environment.ship(self.ship_id)
+                && clearance::rock_near_horn(
+                    craft,
+                    catalog.module_specs["hornDrill"].drill_tip.radius,
+                    std::iter::once(rock),
+                )
+                .is_some()
+            {
+                self.fly_to(environment, movement, area)
+            } else {
+                self.steer_to(now, environment, ship.motion, movement, area)
+            };
             if self.state.activity == Activity::Clearing || self.pilot.terrain_turn_recovering() {
                 return input;
             }
@@ -1930,10 +1578,7 @@ impl Controller {
                 self.attempt = TargetAttempt::default();
                 self.ore_cut = None;
                 self.cut_flank = Some((target_id, waypoint, now + 4.0));
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Moving aside after the horn cannot reach");
-                }
+                self.record_plan("Moving aside after the horn cannot reach");
                 return Input::default();
             }
             if stalled && now >= self.pocket_escape_after {
@@ -1966,28 +1611,6 @@ impl Controller {
         }
 
         self.state.target_id = None;
-        if load.enough_loose() {
-            self.state.activity = Activity::Collecting;
-            if let Some(point) = self.revisit_released_ore(
-                now,
-                ship.motion,
-                environment,
-                crate::npc::shared::perception::SIGHT_RANGE,
-            ) {
-                return self.regain_sight_of_released_ore(
-                    now,
-                    ship.motion,
-                    environment,
-                    area,
-                    point,
-                );
-            }
-            #[cfg(feature = "benchmark-fixtures")]
-            {
-                self.pickup_plan = Some("Waiting to retry released ore");
-            }
-            return Input::default();
-        }
         // Hunt for a fresh face from which the stock ship has a reasonable
         // chance of reaching its bay during a normal pirate demand.
         let pirate = &catalog.pirate_spec;
@@ -2027,15 +1650,9 @@ impl Controller {
                 let mut prospects = environment
                     .asteroids()
                     .filter(|r| {
-                        !r.object.dead
-                            && !r.decaying()
-                            && !r.exposed_contents()
-                            && !self.is_deferred(r.object.id, now)
-                            && self.within_work_site(r.object.position)
-                            && r.object.position.distance(home) < rules.operating_radius
-                            && position.distance(r.object.position)
-                                < crate::npc::shared::perception::SIGHT_RANGE
-                            && !self.already_surveyed(r)
+                        position.distance(r.object.position)
+                            < crate::npc::shared::perception::SIGHT_RANGE
+                            && can_survey(self, r)
                             && (!survey_local
                                 || position.distance(r.object.position) - r.object.radius
                                     < reach * 0.75
@@ -2059,29 +1676,7 @@ impl Controller {
                         // still needs a seam seen in the search light.
                         let radius = rock.object.radius;
                         let digging = (radius - 75.0).max(0.0) * (1.0 + radius / 75.0);
-                        let expected = rock.object.resource.map_or(1.0, |resource| {
-                            let fraction = if resource > 3 {
-                                (0..4)
-                                    .filter(|&ore| targets::wanted(ore, catalog))
-                                    .map(mixed_ore_fraction)
-                                    .sum()
-                            } else {
-                                f64::from(targets::wanted(resource, catalog))
-                            };
-                            if fraction == 0.0 {
-                                return 0.0;
-                            }
-                            // Estimate the portion we can bring back. For
-                            // mixed ore, allow for the unwanted fraction.
-                            let room = (load.mining_space() as f64 / fraction).floor() as usize;
-                            expected_asteroid_items(
-                                radius,
-                                resource,
-                                &catalog.region_generation,
-                                room,
-                            ) * fraction
-                        });
-                        let useful = expected.min(slots as f64).max(1.0);
+                        let useful = expected_cargo(rock).min(slots as f64).max(1.0);
                         // At the field entrance it can be quicker to reach a
                         // fuller source and make one survey and collection pass.
                         if comparing_prospects && useful < slots as f64 * 0.55 {
@@ -2115,7 +1710,10 @@ impl Controller {
                     .chain(prospects)
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(rock, _)| rock)
-            });
+            })
+            // Crossing the comparison range can otherwise send us back
+            // toward the exploration point before the lamp reaches the rock.
+            .or(prior_scan);
         if let Some(rock) = scan {
             self.state.activity = Activity::Scanning;
             let obj = &rock.object;
@@ -2181,7 +1779,9 @@ impl Controller {
             if aim.is_none()
                 && remaining > 0
                 && distance - obj.radius < ship.motion.model_radius * 2.5
-                && ship.motion.velocity.length_squared() < 36.0_f64.powi(2)
+                // Let the last push bring the far side into lamp range before
+                // asking for another push toward the rock.
+                && ship.motion.velocity.length_squared() < 18.0_f64.powi(2)
                 && let Some(light) = light
                 && let Some(point) = self
                     .scan_approach
@@ -2200,10 +1800,7 @@ impl Controller {
             {
                 let mut input = self.fly_scan_viewpoint(environment, obj.id, point, area);
                 input.search_light = true;
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Moving to light the remaining rock");
-                }
+                self.record_plan("Moving to light the remaining rock");
                 return input;
             }
             let movement = Movement {
@@ -2221,10 +1818,7 @@ impl Controller {
         }
         if self.loaded_site.is_some() {
             self.state.activity = Activity::Collecting;
-            #[cfg(feature = "benchmark-fixtures")]
-            {
-                self.pickup_plan = Some("Holding in the current mining area");
-            }
+            self.record_plan("Holding in the current mining area");
             return self.wait_in_field(ship.motion, environment, area);
         }
         // Once a patch is surveyed, look beyond sight range for fresh rock.
@@ -2284,6 +1878,333 @@ impl Controller {
         }
         self.ore_focus = None;
         self.ore_cut = None;
+    }
+
+    fn checked_pickup<'a>(
+        &mut self,
+        environment: &mut impl MinerEnvironment,
+        movement: &'a Movement,
+        nearby: &'a [Movement],
+        changed: bool,
+    ) -> Option<(&'a Movement, Input, f64)> {
+        let (input, seconds) = environment.verified_pickup(
+            self.ship_id,
+            &mut self.pilot,
+            movement,
+            PickupRequirement::Any,
+        )?;
+        // On a new approach, a nearby item may enter the hatch before
+        // the ship finishes a wide turn to the original target.
+        if changed && seconds > 1.5 {
+            for other in nearby {
+                if let Some((input, time)) = environment.verified_pickup(
+                    self.ship_id,
+                    &mut self.pilot,
+                    other,
+                    PickupRequirement::Within(seconds - 0.9),
+                ) {
+                    return Some((other, input, time));
+                }
+            }
+        }
+        Some((movement, input, seconds))
+    }
+
+    fn collect_ore(
+        &mut self,
+        now: f64,
+        ship: ShipMotion,
+        environment: &mut impl MinerEnvironment,
+        catalog: &Catalog,
+        (mut movement, close_pickups): (Movement, Vec<Movement>),
+        enough_loose: bool,
+    ) -> Input {
+        let position = ship.position;
+        let area = Some((
+            self.state.home.position,
+            catalog.miner_spec.operating_radius,
+        ));
+        let distant =
+            position.distance_squared(movement.position) > (ship.model_radius * 4.0).powi(2);
+        if distant
+            && self.state.activity != Activity::Collecting
+            && environment
+                .asteroids()
+                .any(|rock| clearance::near_catch_terrain(position, ship.model_radius * 1.6, rock))
+        {
+            self.pickup_departure_until = now + 0.9;
+        }
+        let changed_pickup =
+            self.state.target_id != Some(movement.ignore_id) || !self.input.cargo_hatch;
+        let check_splits = changed_pickup || self.state.activity == Activity::Clearing;
+        self.state.activity = Activity::Collecting;
+        self.state.target_id = Some(movement.ignore_id);
+        // A catch or cut can leave the wing beside rock. Ease the first
+        // turn toward the next distant item and check the actual hull.
+        movement.guard_collection_departure = distant
+            && (now < self.pickup_departure_until
+                || self.catch_coast_until > 0.0 && now < self.catch_coast_until + 1.1);
+        let checked = self.checked_pickup(environment, &movement, &close_pickups, changed_pickup);
+        if checked.is_none()
+            && let Some(item) = environment.item(movement.ignore_id)
+            && let Some(hull) = environment.ship(self.ship_id)
+            && crate::npc::shared::approach_pickup::pickup_at_hatch(hull, item, |from, to| {
+                environment.clear_view(from, to, item.id)
+            })
+        {
+            self.record_plan("Item at hatch");
+            return Input {
+                cargo_hatch: true,
+                ..Input::default()
+            };
+        }
+        let horn = &catalog.module_specs["hornDrill"];
+        let damage_rate = horn.damage * horn.damage_steps_per_second;
+        let target = checked.map_or(&movement, |(target, _, _)| target);
+        let pickup_seconds = checked.map(|(_, _, seconds)| seconds);
+        let active_split = self
+            .pickup_split
+            .filter(|split| split.item == target.ignore_id && now < split.until);
+        let source = self
+            .survey
+            .released
+            .get(&target.ignore_id)
+            .and_then(|ore| ore.source);
+        let recent_splits = self.triangle_splits.iter().rev().copied().filter(|pair| {
+            check_splits
+                && active_split.is_none_or(|active| active.triangles != *pair)
+                && source.is_some_and(|source| {
+                    pair.iter().copied().any(|id| {
+                        environment
+                            .asteroid(id)
+                            .is_some_and(|rock| !rock.object.dead && rock.source_id == source)
+                    })
+                })
+        });
+        if let Some((triangles, (cut, pair_intact))) = active_split
+            .map(|split| split.triangles)
+            .into_iter()
+            .chain(recent_splits)
+            .find_map(|triangles| {
+                clearance::finish_pickup_split(
+                    self.ship_id,
+                    ship,
+                    target,
+                    triangles,
+                    damage_rate,
+                    pickup_seconds,
+                    environment,
+                )
+                .map(|cut| (triangles, cut))
+            })
+            && let Some(input) =
+                self.begin_pickup_exit_cut(now, environment, ship, target, cut, area)
+        {
+            self.state.target_id = Some(target.ignore_id);
+            self.pickup_split = Some(
+                active_split
+                    .filter(|split| split.triangles == triangles)
+                    .unwrap_or(PickupSplit {
+                        item: target.ignore_id,
+                        triangles,
+                        until: now + 3.5,
+                    }),
+            );
+            self.record_plan(if pair_intact {
+                "Clearing a triangle from the same split"
+            } else {
+                "Clearing the second triangle from the same split"
+            });
+            return input;
+        }
+        if check_splits {
+            let cut = clearance::split_pickup_cut(
+                self.ship_id,
+                ship,
+                target,
+                &close_pickups,
+                damage_rate,
+                pickup_seconds,
+                environment,
+            )
+            .map(|cut| (cut, "Clearing an intact triangle from the hatch lane"))
+            .or_else(|| {
+                let cut = clearance::pickup_triangle_within_horn_reach(
+                    self.ship_id,
+                    ship,
+                    target,
+                    source?,
+                    damage_rate,
+                    pickup_seconds,
+                    environment,
+                )?;
+                Some((cut, "Clearing an intact triangle beside the horn"))
+            });
+            if let Some((cut, plan)) = cut
+                && let Some(input) =
+                    self.begin_pickup_exit_cut(now, environment, ship, target, cut, area)
+            {
+                self.state.target_id = Some(target.ignore_id);
+                self.record_plan(plan);
+                return input;
+            }
+        }
+        if let Some((target, input, _)) = checked {
+            // A checked pivot can sweep the next piece into the hatch
+            // while coasting. Holding the bow straight invalidates it.
+            if now < self.catch_coast_until
+                && input.thrust == 0.0
+                && input.turn != 0.0
+                && position.distance_squared(target.position) < ship.radius.powi(2)
+            {
+                self.catch_coast_until = now;
+            }
+            self.state.target_id = Some(target.ignore_id);
+            #[cfg(feature = "benchmark-fixtures")]
+            {
+                self.decision = Some((target.position, target.ignore_id));
+                self.pickup_plan = Some(if target.ignore_id == movement.ignore_id {
+                    self.pilot.verified_pickup_plan()
+                } else {
+                    "Taking a quicker checked hatch approach"
+                });
+            }
+            return input;
+        }
+        if let Some(cut) = self.pickup_exit_cut.take().filter(|cut| {
+            cut.approach.is_none() && cut.item == movement.ignore_id && now < cut.until
+        }) && let Some(rock) = environment
+            .asteroid(cut.rock)
+            .filter(|rock| !rock.object.dead)
+        {
+            let face = rock.object.position + rotate_point(cut.face, rock.object.rotation);
+            if let Some(controls) =
+                environment.verified_cut(self.ship_id, ship, cut.rock, face, Some(cut.item))
+            {
+                self.pickup_exit_cut = Some(cut);
+                return self.clear_pickup_wall(
+                    environment,
+                    ship,
+                    &movement,
+                    (cut.rock, face, controls),
+                    area,
+                );
+            }
+        }
+        if !close_pickups.is_empty()
+            && !self.input.horn_drill
+            && let Some(cut) =
+                clearance::quick_pickup_cut(self.ship_id, ship, &movement, damage_rate, environment)
+            && let Some(input) =
+                self.begin_pickup_exit_cut(now, environment, ship, &movement, cut, area)
+        {
+            self.record_plan("Clearing a triangle from the pickup lane");
+            return input;
+        }
+        // Try another nearby ready item when the current one needs a
+        // longer cut. Only switch if the forecast can complete it now.
+        for other in close_pickups {
+            if let Some((input, _)) = environment.verified_pickup(
+                self.ship_id,
+                &mut self.pilot,
+                &other,
+                PickupRequirement::Any,
+            ) {
+                self.state.target_id = Some(other.ignore_id);
+                #[cfg(feature = "benchmark-fixtures")]
+                {
+                    self.decision = Some((other.position, other.ignore_id));
+                    self.pickup_plan = Some("Taking a reachable nearby item first");
+                }
+                return input;
+            }
+        }
+        if let Some(cut) = self.pickup_approach.cut_pickup_pocket(
+            now,
+            self.ship_id,
+            ship,
+            &movement,
+            environment,
+            true,
+        ) {
+            let input = self.clear_pickup_path(now, environment, ship, &movement, cut, area);
+            self.record_plan("Opening the pocket shared by loose ore");
+            return input;
+        }
+        if let Some((id, face, approach)) =
+            clearance::pickup_transit_cut(self.ship_id, ship, &movement, environment, |rock| {
+                // Keep ore for another trip when this cut would only
+                // shorten the flight to a load we have already freed.
+                !enough_loose || self.known_seams(rock, catalog).next().is_none()
+            })
+            && let Some(rock) = environment.asteroid(id)
+        {
+            self.hold_pickup_cut(now, movement.ignore_id, rock, face, approach);
+            let input = self.clear_pickup_wall(
+                environment,
+                ship,
+                &movement,
+                (id, face, approach.input()),
+                area,
+            );
+            self.record_plan("Cutting a split fragment on the way to loose ore");
+            return input;
+        }
+        if let Some(exit) = self
+            .pickup_approach
+            .recover(now, ship, &movement, environment)
+        {
+            self.state.activity = Activity::Clearing;
+            self.record_plan("Backing out of stalled approach");
+            let input = self.fly_to(environment, exit, area);
+            if (self.pilot.terrain_turn_needs_cut()
+                || input.thrust < 0.025 && ship.velocity.length_squared() < 14.0_f64.powi(2))
+                && let Some(cut) = self.cut_pickup_exit(now, environment, ship, area, false)
+            {
+                return cut;
+            }
+            return input;
+        }
+        if self.pickup_approach.exhausted() {
+            // Preserve the loose ore in memory and retry when the
+            // fragments move or there is a different line in.
+            self.pickup_approach = PickupApproach::default();
+            self.remember_pickup_path(&movement, ship, environment);
+            return self.defer_target(movement.ignore_id, now);
+        }
+        if let Some(hull) = environment.ship(self.ship_id)
+            && let Some(entry) = self.pickup_approach.hatch_approach(
+                now,
+                ship,
+                &movement,
+                hull,
+                catalog,
+                environment,
+            )
+        {
+            return self.fly_pickup_entry(now, ship, environment, entry, area);
+        }
+        if let Some(cut) =
+            self.pickup_approach
+                .cut_pickup_lip(now, self.ship_id, ship, &movement, environment)
+        {
+            let input = self.clear_obstruction(environment, ship, &movement, cut, area);
+            self.record_plan("Clearing the wall that narrows the hatch approach");
+            return input;
+        }
+        if let Some(hull) = environment.ship(self.ship_id)
+            && let Some(cut) =
+                self.pickup_approach
+                    .cut(now, self.ship_id, ship, &movement, hull, environment)
+        {
+            return self.clear_pickup_path(now, environment, ship, &movement, cut, area);
+        }
+        #[cfg(feature = "benchmark-fixtures")]
+        if movement.guard_collection_departure {
+            self.pickup_plan = Some("Turning clear before flying to the next item");
+        }
+        let input = self.fly_to(environment, movement, area);
+        self.finish_pickup_flight(now, environment, ship, area, input)
     }
 
     fn collect_on_departure(
@@ -2398,35 +2319,6 @@ impl Controller {
         })
     }
 
-    fn regain_sight_of_released_ore(
-        &mut self,
-        now: f64,
-        ship: ShipMotion,
-        environment: &mut impl MinerEnvironment,
-        area: Option<(Vector, f64)>,
-        point: Vector,
-    ) -> Input {
-        self.state.activity = Activity::Collecting;
-        self.state.target_id = None;
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Moving to regain sight of released ore");
-        }
-        self.steer_to(
-            now,
-            environment,
-            ship,
-            Movement {
-                position: point,
-                approach_speed: Some(65.0),
-                escape_terrain: true,
-                avoid_deflecting_ore: true,
-                ..Movement::default()
-            },
-            area,
-        )
-    }
-
     pub(super) fn steer_to(
         &mut self,
         now: f64,
@@ -2437,7 +2329,8 @@ impl Controller {
     ) -> Input {
         let home = &self.state.home;
         let station_gap = ship.position.distance(home.position) - home.radius;
-        movement.departure_station = ((self.outbound_destination.is_some()
+        movement.departure_station = ((self.state.prospect.is_some()
+            || self.outbound_destination.is_some()
             || self.released_site.is_some())
             && (ship.radius..ship.model_radius * 8.0).contains(&station_gap)
             && ship.position.distance_squared(movement.position)
@@ -2517,6 +2410,25 @@ impl Controller {
             && route.is_some_and(|point| {
                 point.distance_squared(movement.position) > ship.model_radius.powi(2)
             });
+        // Station rotation can carry the hull and ore through world space
+        // without making progress on this mining detour.
+        let blocked_for = if drill_detour
+            && let Some(target) = self
+                .state
+                .target_id
+                .filter(|&id| movement.ignore_id == id || movement.target_id == id)
+            && let Some(frame) = environment.drill_detour_frame(self.ship_id, target)
+        {
+            DrillDetourProgress::duration(
+                &mut self.drill_detour_progress,
+                now,
+                target,
+                frame,
+                ship.position,
+            )
+        } else {
+            blocked_for
+        };
         // A detour can end at a nearby corner while the ship is still
         // pinned. Use the same recovery as a route that reports a hold.
         let scan_pocket = self.state.activity == Activity::Scanning
@@ -2580,6 +2492,7 @@ impl Controller {
                 let object = &rock_body.object;
                 let local = rotate_point(face - object.position, -object.rotation);
                 self.exit_cut = Some((rock, local, now + 3.2));
+                self.drill_detour_progress = None;
                 return self.clear_route_fragment(
                     environment,
                     ship,
@@ -2601,11 +2514,9 @@ impl Controller {
             )
         {
             self.pilot.reset_waypoint_progress();
+            self.drill_detour_progress = None;
             self.cut_flank = Some((id, waypoint, now + 4.0));
-            #[cfg(feature = "benchmark-fixtures")]
-            {
-                self.pickup_plan = Some("Taking a different route to the drill stage");
-            }
+            self.record_plan("Taking a different route to the drill stage");
             return self.fly_to(
                 environment,
                 Movement {
@@ -2649,10 +2560,7 @@ impl Controller {
         movement: Movement,
         area: Option<(Vector, f64)>,
     ) -> Input {
-        #[cfg(feature = "benchmark-fixtures")]
-        {
-            self.pickup_plan = Some("Following a checked hatch route");
-        }
+        self.record_plan("Following a checked hatch route");
         let staged = movement.arrival_heading.is_some() && !movement.waiting;
         let item = movement.ignore_id;
         #[cfg(feature = "benchmark-fixtures")]
@@ -2686,10 +2594,7 @@ impl Controller {
             && !self.pilot.terrain_turn_recovering()
         {
             if let Some(cut) = self.cut_pickup_exit(now, environment, ship, area, true) {
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.pickup_plan = Some("Cutting the rock beside a stalled hatch approach");
-                }
+                self.record_plan("Cutting the rock beside a stalled hatch approach");
                 return cut;
             }
             if input.thrust < 0.025
@@ -2723,10 +2628,7 @@ impl Controller {
             )
         {
             input.cargo_hatch = false;
-            #[cfg(feature = "benchmark-fixtures")]
-            {
-                self.pickup_plan = Some("Keeping the doors clear while lining up the hatch");
-            }
+            self.record_plan("Keeping the doors clear while lining up the hatch");
         }
         input
     }
@@ -2822,6 +2724,35 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drill_detour_progress_uses_real_motion_in_the_station_frame() {
+        let center = Vector::new(-50_081.0, 92_842.0);
+        let offset = Vector::new(520.0, 0.0);
+        let mut progress = None;
+        let mut sample = |now, local, rotation, target, parent| {
+            let position = center + rotate_point(local, rotation);
+            DrillDetourProgress::duration(
+                &mut progress,
+                now,
+                target,
+                DrillDetourFrame {
+                    parent,
+                    position: center,
+                    rotation,
+                },
+                position,
+            )
+        };
+        assert!(offset.distance(rotate_point(offset, 0.042)) > 14.0);
+        assert_eq!(sample(0.0, offset, 0.0, 1, 10), 0.0);
+        assert_eq!(sample(1.0, offset, 0.042, 1, 10), 1.0);
+        let moved = offset + Vector::new(15.0, 0.0);
+        assert_eq!(sample(2.0, moved, 0.084, 1, 10), 0.0);
+        assert_eq!(sample(3.0, moved, 0.126, 1, 10), 1.0);
+        assert_eq!(sample(4.0, moved, 0.168, 1, 11), 0.0);
+        assert_eq!(sample(5.0, moved, 0.210, 2, 11), 0.0);
+    }
 
     #[test]
     fn holds_the_search_light_between_local_tasks_and_extinguishes_it_on_return() {

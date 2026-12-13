@@ -40,6 +40,7 @@ impl SectorNpcs {
             capture_npc(world, "miner", miner.ship_id, &miner.state, &mut npcs)?;
         }
         saved.miner_dispatch_at = self.miner_dispatch_at;
+        saved.miner_launches.clone_from(&self.miner_launches);
         saved.pirate_dispatch_at = self.pirates.dispatch_at;
         saved.npc_dispatch = serde_json::to_value(self.collector_dispatch.stations())
             .map_err(|error| error.to_string())?;
@@ -53,6 +54,7 @@ impl SectorNpcs {
         let mut access = WorldAccess::new(world, &mut self.access);
         self.pirates.dispatch_at = saved.pirate_dispatch_at;
         self.miner_dispatch_at = saved.miner_dispatch_at;
+        self.miner_launches.clone_from(&saved.miner_launches);
         if !saved.npc_dispatch.is_null() {
             let stations: Vec<StationDispatch> = serde_json::from_value(saved.npc_dispatch.clone())
                 .map_err(|error| format!("collector dispatch: {error}"))?;
@@ -66,9 +68,6 @@ impl SectorNpcs {
         let world = &mut access.world.running.world;
         let mut controllers = Vec::with_capacity(saved.npcs.len());
         for entry in &saved.npcs {
-            if entry.kind == "miner" && !self.miners_enabled {
-                continue;
-            }
             let controller = SavedController::decode(entry)?;
             let bytes = STANDARD_NO_PAD
                 .decode(&entry.model)
@@ -120,7 +119,7 @@ impl SectorNpcs {
                 }
             }
         }
-        access.miners = self.miners_enabled.then_some(&mut self.miners);
+        access.miners = (!self.miners.is_empty()).then_some(&mut self.miners);
         for (id, observer, state) in pirates {
             if !self.pirates.restore(observer, state, &mut access) {
                 access.remove(id, observer);

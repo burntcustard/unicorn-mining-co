@@ -3,9 +3,7 @@ use std::sync::Arc;
 use crate::npc::roles::miner;
 use crate::npc::roles::miner::retreat::evade_mining_projectiles;
 use crate::npc::sector::SectorNpcs;
-use crate::npc::sector::flight_context::flight_context;
 use crate::npc::sector::world_access::WorldAccess;
-use crate::npc::shared::perception::ObstacleSnapshot;
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::test_support::*;
 use crate::objects::craft::CargoObject;
@@ -267,14 +265,16 @@ fn miner_keeps_a_checked_turn_until_the_volley_passes() {
         ..Default::default()
     };
     let mut pilot = Pilot::miner();
-    let mut snapshot = ObstacleSnapshot::default();
+    let mut npcs = SectorNpcs::new(0, &catalog);
     // The normal dock approach wanted a left turn before the shells had
     // passed. Replay those successive requests through the real simulation.
     for (index, turn) in [0.08251, -0.16238, -0.57218, -0.81413]
         .into_iter()
         .enumerate()
     {
-        let context = flight_context(&fixture.running, &mut snapshot, ship_id, &movement);
+        let context = npcs
+            .access
+            .flight_context(&fixture.running, ship_id, &movement);
         let (thrust, turn) = evade_mining_projectiles(
             &fixture.running,
             ship_id,

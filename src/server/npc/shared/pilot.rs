@@ -17,7 +17,7 @@ use crate::protocol::Input;
 use crate::specs::NpcMovement;
 use crate::utilities::vector::Vector;
 
-#[cfg(feature = "benchmark-fixtures")]
+#[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
 use crate::npc::shared::approach_pickup::PickupForecast;
 
 #[derive(Clone, Debug, Default)]
@@ -127,7 +127,7 @@ pub struct Pilot {
     pub(in crate::npc) careful: bool,
     pub(in crate::npc) waypoint_progress: Option<(Vector, f64)>,
     pub(crate) route_waypoint: Option<RouteWaypoint>,
-    #[cfg(feature = "benchmark-fixtures")]
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub(crate) pickup_forecast: Option<PickupForecast>,
     pub(crate) nominal_controls: Option<NominalControls>,
     #[cfg(feature = "benchmark-fixtures")]
@@ -151,6 +151,7 @@ pub struct Pilot {
     pub(in crate::npc) target_motion: MotionObservation,
     pub(in crate::npc) collection: CollectionProgress,
     pub(super) pickup_hatch: Option<(i64, HatchAim)>,
+    pub(super) retry_pickup_search: [(i64, u64); 3],
     pub(super) hatch_pass: Option<HatchPass>,
     pub(in crate::npc) hatch_pass_retry: u64,
     pub(in crate::npc) pivot_retry: Option<(i64, u64)>,
@@ -214,6 +215,20 @@ impl Pilot {
                 approach_thrust_limit(ship, context.rules, context.obstacles, thrust),
                 damped_turn(ship, turn),
             );
+            // The broad avoidance circle can leave the miner creeping past
+            // a chip. Check a short push and the ensuing coast with the hull.
+            let push = (0.09, controls.1);
+            if self.careful
+                && controls.0 < 0.08
+                && controls.1.abs() < 0.12
+                && (ship.velocity - destination.velocity).length_squared() < 28.0_f64.powi(2)
+                && let Some(scene) = forecast.filter(|scene| scene.precise_pickup)
+                && (scene.target().position - ship.position).dot(direction_of(ship.rotation))
+                    > ship.model_radius * 3.0
+                && scene.avoids_bad_pickup_contact(push, 1.6)
+            {
+                return push;
+            }
             return forecast
                 .filter(|forecast| {
                     forecast.precise_pickup
@@ -221,7 +236,17 @@ impl Pilot {
                             < (ship.model_radius * 4.0).powi(2)
                 })
                 .map_or(controls, |forecast| {
-                    let input = (controls.0.min(forecast.pickup_thrust_limit()), controls.1);
+                    let item = forecast.target();
+                    let offset = item.position - ship.position;
+                    let drift = ship.velocity - item.velocity;
+                    // At high sideways speed a gentle hatch turn carries us past the ore.
+                    let input = if !forecast.rocks
+                        && drift.cross(offset.normalized()).abs() > ship.maximum_speed * 0.5
+                    {
+                        (0.0, (controls.1 * 1.8).clamp(-1.0, 1.0))
+                    } else {
+                        (controls.0.min(forecast.pickup_thrust_limit()), controls.1)
+                    };
                     forecast
                         .guard_inbound_pickup(input)
                         .unwrap_or_else(|| forecast.guard_pickup_controls(input, true))
@@ -251,6 +276,15 @@ impl Pilot {
             }
         }
         let mut turn = damped_turn(ship, turn);
+        // Even a small turn throttles one engine. Let the miner run straight
+        // between course corrections while there's still room to steer.
+        if thrust == 1.0
+            && turn.abs() < 0.13
+            && ship.position.distance_squared(destination.position)
+                > (ship.maximum_speed * 2.9).powi(2)
+        {
+            turn = 0.0;
+        }
         // A stationary hull can still swing a wing into a nearby rock.
         if !destination.drilling
             && !clear_segment(
@@ -309,16 +343,32 @@ impl Pilot {
         } else {
             destination.ignore_id
         };
+        if ignore_id == 0
+            || !context
+                .obstacles
+                .iter()
+                .any(|obstacle| obstacle.entity_id == ignore_id)
+        {
+            self.scene.clear();
+            return self.steer_scene(
+                context,
+                destination,
+                context.obstacles,
+                target,
+                forecast,
+                aim,
+            );
+        }
         let mut scene = std::mem::take(&mut self.scene);
         scene.clear();
         scene.extend(
             context
                 .obstacles
                 .iter()
-                .filter(|obstacle| ignore_id == 0 || obstacle.entity_id != ignore_id)
+                .filter(|obstacle| obstacle.entity_id != ignore_id)
                 .cloned(),
         );
-        let result = self.steer_scene(context, destination, &mut scene, target, forecast, aim);
+        let result = self.steer_scene(context, destination, &scene, target, forecast, aim);
         self.scene = scene;
         result
     }
@@ -330,17 +380,11 @@ impl Pilot {
         // Fractured rock moves across the drill's path. Feed the drill at low
         // relative speed in contact, but use the flight pilot to reach the face.
         self.scene.clear();
-        self.scene.extend(
-            context
-                .obstacles
-                .iter()
-                .filter(|obstacle| {
-                    (!obstacle.asteroid && obstacle.entity_id != destination.target_id)
-                        || (!contact && obstacle.entity_id != destination.ignore_id)
-                        || (ship.velocity - obstacle.velocity).length() > 30.0
-                })
-                .cloned(),
-        );
+        let obstacles = context.obstacles.iter().filter(|obstacle| {
+            (!obstacle.asteroid && obstacle.entity_id != destination.target_id)
+                || (!contact && obstacle.entity_id != destination.ignore_id)
+                || (ship.velocity - obstacle.velocity).length() > 30.0
+        });
         let relative = ship.velocity - destination.velocity;
         let direction = aim.normalized();
         let lateral = relative - direction * relative.dot(direction);
@@ -357,14 +401,14 @@ impl Pilot {
         };
         let turn = turn_command(angle, ship.maximum_turn_rate, 3.0);
         self.avoidance
-            .avoid(ship, context.rules, heading, thrust, turn, &self.scene)
+            .avoid(ship, context.rules, heading, thrust, turn, obstacles)
     }
 
     fn steer_scene(
         &mut self,
         context: FlightContext<'_>,
         destination: &Movement,
-        obstacles: &mut Vec<Obstacle>,
+        obstacles: &[Obstacle],
         target_entity: Option<FlightTarget>,
         forecast: Option<&ContactForecast<'_>>,
         aim: Option<AttackAim>,
@@ -558,7 +602,17 @@ impl Pilot {
                 }
             }
             if detour {
-                thrust *= 0.0_f64.max(angle.cos());
+                // Cruise through shallow bends on the way to a prospect.
+                // The bend and obstacle limits below still have the last say.
+                if !self.careful
+                    || destination.collect
+                    || destination.drilling
+                    || destination.reserve_station_envelope
+                    || distance < ship.maximum_speed * 2.5
+                    || angle.abs() > 1.0
+                {
+                    thrust *= 0.0_f64.max(angle.cos());
+                }
                 if let Some((gap, onward)) = bend {
                     thrust = thrust.min(arrival_thrust(
                         ship,
@@ -590,17 +644,14 @@ impl Pilot {
                 turn_command(angle, ship.maximum_turn_rate, 1.8),
             )
         };
-        if let Some(target) = target_entity
-            && target.is_ship
-            && (destination.pass_distance > 0.0 || follow > 0.0)
-        {
-            obstacles.push(Obstacle {
+        let target_obstacle = target_entity
+            .filter(|target| target.is_ship && (destination.pass_distance > 0.0 || follow > 0.0))
+            .map(|target| Obstacle {
                 entity_id: target.entity_id,
                 velocity: target.velocity,
                 acceleration: target_acceleration,
                 ..Obstacle::circle(target.position, target.radius)
             });
-        }
         if aim.is_some()
             && let Some(direction) = self.reverse_combat_turn(context, destination.target_id, turn)
         {
@@ -611,8 +662,14 @@ impl Pilot {
             // Brake toward sharp changes in the target bearing before countersteering.
             turn = damped_turn(ship, turn);
         }
-        self.avoidance
-            .avoid(ship, rules, heading, thrust, turn, obstacles)
+        self.avoidance.avoid(
+            ship,
+            rules,
+            heading,
+            thrust,
+            turn,
+            obstacles.iter().chain(target_obstacle.iter()),
+        )
     }
 
     pub fn steer_within_with_pickup(

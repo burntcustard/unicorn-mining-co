@@ -32,6 +32,7 @@ impl ShipMotion {
     pub fn from_ship(ship: &Ship, catalog: &Catalog, physical_radius: f64) -> Self {
         let object = &ship.craft.object;
         let rules = &catalog.simulation;
+        let performance = ship.flight_performance();
         let visible_substep =
             rules.simulation_step / f64::from(rules.update_tiers["visible"].substeps);
         Self {
@@ -41,10 +42,10 @@ impl ShipMotion {
             spin: object.spin,
             radius: physical_radius.max(1.0),
             model_radius: object.radius,
-            acceleration: rules.flight.thrust_scale * ship.forward_thrust() / object.mass,
-            angular_acceleration: ship.angular_acceleration(),
-            maximum_turn_rate: ship.maximum_turn_rate(),
-            maximum_speed: ship.max_speed(),
+            acceleration: rules.flight.thrust_scale * performance.forward_thrust / object.mass,
+            angular_acceleration: performance.angular_acceleration,
+            maximum_turn_rate: performance.maximum_turn_rate,
+            maximum_speed: performance.maximum_speed,
             drag: object.drag,
             angular_drag: object.angular_drag,
             max_speed_drag: rules.motion.max_speed_drag,

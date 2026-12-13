@@ -6,7 +6,9 @@ use crate::npc::roles::miner::clearance::{staging_hatches_would_deflect, verifie
 use crate::npc::roles::miner::dispatch::DispatchEnvironment;
 use crate::npc::roles::miner::dispatch::ready_to_mine;
 use crate::npc::roles::miner::drilling::verified_drill_approach;
-use crate::npc::roles::miner::{Activity, DrillApproach, MinerEnvironment, StationService};
+use crate::npc::roles::miner::{
+    Activity, DrillApproach, DrillDetourFrame, MinerEnvironment, StationService,
+};
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::shared::forecast_contact::HeldControls;
 use crate::npc::shared::forecast_motion::ShipMotion;
@@ -25,6 +27,34 @@ use crate::specs::Miner;
 use crate::utilities::vector::Vector;
 
 impl MinerEnvironment for WorldAccess<'_, '_> {
+    fn repeat_trips(&self) -> bool {
+        self.state.benchmark && self.state.launch_miners
+    }
+
+    fn drill_detour_frame(&self, ship: i64, target: i64) -> Option<DrillDetourFrame> {
+        let ship = &self.live_ship(ship)?.craft.object;
+        let parent = ship
+            .local_movement
+            .parent
+            .filter(|_| ship.local_movement.rate == 1.0)?;
+        let EntityKind::Asteroid(rock) = &self.live().entity(target)?.model else {
+            return None;
+        };
+        let rock = &rock.object;
+        if rock.dead
+            || rock.local_movement.parent != Some(parent)
+            || rock.local_movement.rate != 1.0
+        {
+            return None;
+        }
+        let station = &as_station(self.live().entity(parent)?)?.craft.object;
+        (!station.dead).then_some(DrillDetourFrame {
+            parent,
+            position: station.position,
+            rotation: station.rotation,
+        })
+    }
+
     fn approaching_shot(&self, ship: &Ship, checked: i64) -> Option<i64> {
         let object = &ship.craft.object;
         if !self.pirate_near(object.position, SIGHT_RANGE) {
@@ -176,6 +206,42 @@ impl MinerEnvironment for WorldAccess<'_, '_> {
         self.live_ship(id).is_some_and(ready_to_mine)
     }
 
+    fn share_planning(&self, id: i64) -> bool {
+        if !self.state.shared_planning {
+            return false;
+        }
+        let Some(ship) = self.live_ship(id) else {
+            return false;
+        };
+        // Once the hold starts filling, give more planning time to finishing
+        // the batch and getting a loaded ship out of the pocket.
+        if ship.craft.cargo_contents.len() >= ship.cargo_space.div_ceil(2) {
+            return false;
+        }
+        let object = &ship.craft.object;
+        !self.world.players.iter().any(|player| {
+            player.in_sector
+                && self.live_ship(player.ship_id).is_some_and(|other| {
+                    other.craft.docked_to.is_none()
+                        && !other.craft.object.dead
+                        && other
+                            .craft
+                            .object
+                            .position
+                            .distance_squared(object.position)
+                            < SIGHT_RANGE.powi(2)
+                })
+        }) && crate::npc::roles::miner::retreat::incoming_projectiles(
+            self.live(),
+            object.position,
+            object.velocity,
+            object.radius,
+            object.player_number,
+        )
+        .next()
+        .is_none()
+    }
+
     fn asteroids(&self) -> impl Iterator<Item = &Asteroid> {
         self.live()
             .entities()
@@ -203,7 +269,7 @@ impl MinerEnvironment for WorldAccess<'_, '_> {
     }
 
     fn clear_view(&self, from: Vector, to: Vector, id: i64) -> bool {
-        crate::npc::shared::perception::clear_sight(from, to, id, self.live().entities())
+        self.state.miner_sight.clear_view(self.live(), from, to, id)
     }
 
     fn pirate_near(&self, position: Vector, radius: f64) -> bool {
@@ -230,8 +296,13 @@ impl DispatchEnvironment for WorldAccess<'_, '_> {
         self.tick()
     }
 
+    fn sample(&mut self) -> f64 {
+        self.world.running.world.random.next_float()
+    }
+
     fn mining_observers(&self) -> impl Iterator<Item = Vector> {
-        self.world
+        let players = self
+            .world
             .players
             .iter()
             .filter(|player| player.in_sector && player.connected)
@@ -240,14 +311,24 @@ impl DispatchEnvironment for WorldAccess<'_, '_> {
                 let object = &ship.craft.object;
                 (!object.dead && object.player_number == Some(player.observer_id))
                     .then_some(object.position)
-            })
+            });
+        #[cfg(feature = "benchmark-fixtures")]
+        let players = players.chain(self.state.benchmark_miner_positions.iter().copied());
+        players
     }
 
-    fn mining_stations(&mut self, origin: Vector) -> Vec<(i64, Arc<StationDescription>)> {
+    fn mining_stations(
+        &mut self,
+        origin: Vector,
+        radius: f64,
+    ) -> Vec<(i64, Arc<StationDescription>)> {
+        if !self.state.launch_miners {
+            return Vec::new();
+        }
         self.world
             .regions
             .procedural
-            .station_markers(origin, SIGHT_RANGE)
+            .station_markers(origin, radius)
             .into_iter()
             .map(|home| (self.station_id(&home), home))
             .collect()
@@ -340,5 +421,45 @@ impl WorldAccess<'_, '_> {
                     < clearance.powi(2)
             })
         })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn nearby_players_and_incoming_shots_keep_full_planning() {
+    use crate::npc::sector::SectorNpcs;
+    use crate::npc::test_support::Fixture;
+    use crate::objects::projectile::Projectile;
+    use crate::specs::Catalog;
+
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let miner = fixture.new_player(Vector::ZERO);
+    fixture.players.clear();
+    let other = fixture.new_player(Vector::new(150.0, 0.0));
+    let mut can_share = |fixture: &mut Fixture, busy| {
+        npcs.access.shared_planning = busy;
+        WorldAccess::new(fixture.context(), &mut npcs.access).share_planning(miner)
+    };
+    assert!(!can_share(&mut fixture, true));
+    fixture.ship_mut(other).craft.object.position.x = SIGHT_RANGE * 2.0;
+    assert!(!can_share(&mut fixture, false));
+    for (x, allowed) in [(SIGHT_RANGE * 2.0, true), (150.0, false)] {
+        let world = &mut fixture.running.world;
+        let shot = Projectile::new(
+            world.ids.entity(),
+            "autogun",
+            ObjectProperties {
+                position: Vector::new(x, 0.0),
+                velocity: Vector::new(-1000.0, 0.0),
+                player_number: Some(6),
+                ..Default::default()
+            },
+            &catalog,
+        )
+        .unwrap();
+        world.add_entity(EntityKind::Projectile(Box::new(shot)), false);
+        assert_eq!(can_share(&mut fixture, true), allowed);
     }
 }

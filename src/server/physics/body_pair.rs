@@ -3,7 +3,7 @@
 use super::arena::Arena;
 use crate::utilities::vector_math::TransformValue;
 
-use super::{Body, BodyId, ContactId};
+use super::{Body, BodyId, Contact, ContactId};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct PairKey(BodyId, BodyId);
@@ -11,10 +11,6 @@ pub(super) struct PairKey(BodyId, BodyId);
 impl PairKey {
     pub fn new(a: BodyId, b: BodyId) -> Self {
         if a < b { Self(a, b) } else { Self(b, a) }
-    }
-
-    pub fn other(self, body: BodyId) -> BodyId {
-        if self.0 == body { self.1 } else { self.0 }
     }
 }
 
@@ -52,24 +48,33 @@ impl BodyPair {
         }
     }
 
+    pub fn other(&self, body: BodyId) -> BodyId {
+        if self.a == body { self.b } else { self.a }
+    }
+
     pub fn allows_collision(
         &mut self,
         bodies: &Arena<BodyId, Body>,
         neighbor_epoch: Option<u64>,
     ) -> bool {
-        let allowed =
-            || bodies[&self.a].allows_collision(self.b) && bodies[&self.b].allows_collision(self.a);
         let Some(epoch) = neighbor_epoch else {
-            return allowed();
+            return true;
         };
         if self.neighbor_epoch != epoch || epoch == 0 {
             self.neighbor_epoch = epoch;
-            self.allowed = allowed();
+            self.allowed = bodies[&self.a].allows_collision(self.b)
+                && bodies[&self.b].allows_collision(self.a);
         }
         self.allowed
     }
 
-    pub fn motion(&mut self, a: &Body, b: &Body) -> f64 {
+    pub fn motion(&mut self, contact: &Contact, a: &Body, b: &Body) -> f64 {
+        // Keep the same body order for every contact sharing the motion bound.
+        let (a, b) = if self.a == contact.body_a {
+            (a, b)
+        } else {
+            (b, a)
+        };
         let versions = (a.pose_version, b.pose_version);
         if !self.motion_ready || self.pose_versions != versions {
             let relative = b.xf.detransform(a.xf);
@@ -87,6 +92,10 @@ impl BodyPair {
             self.motion_ready = true;
         }
         self.motion_bound
+    }
+
+    pub fn known_separated(&mut self, contact: &Contact, a: &Body, b: &Body) -> bool {
+        contact.separation_until > 0.0 && contact.separation_until > self.motion(contact, a, b)
     }
 
     pub fn sweep_motion(&mut self, a: &Body, b: &Body, revision: u64) -> f64 {

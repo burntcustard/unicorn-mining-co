@@ -154,8 +154,12 @@ layout seed.
 
 ### Miner trips
 
-The miner NPC is temporarily disabled in regular gameplay due to high server
-CPU usage. The benchmark enables it in its own world.
+In regular play, each station with a connected player within 10,000 meters
+can send out one miner at a time. Docked players count. The first delay is
+up to five minutes. Later departures are scheduled four to six minutes after
+launch. A miner heads home if the last nearby player leaves, sells any cargo,
+and retires on docking. The benchmark launches immediately and allows the same
+miner to leave again after five seconds in the hangar.
 
 A stock Mustang spends five trips mining in the normal procedural field.
 It returns to its home station when the hold fills or a pirate demands cargo
@@ -174,7 +178,7 @@ same frame's detailed telemetry in the linked `frames.jsonl`. The live viewer
 defaults to gameplay speed with `--watch` and 2× with capture alone.
 `--speed` accepts values from 0.25 to 4.
 
-The shift must earn **over 100 net unicredits per gameplay minute** with
+The shift must earn **over 110 net unicredits per gameplay minute** with
 **zero repairs**. Net earnings subtract repair and refuel charges from sale
 proceeds. A missed target produces a nonzero exit code. The world uses
 `WORLD_SEED` or defaults to seed 25. Use `--seed N` to override the seed,
@@ -215,9 +219,11 @@ roughly 1,400 units of the station. The five ordinary collector CPU scenes keep
 their existing layouts and timing.
 
 The report records each seed, mineral sequence, and station-relative positions.
-Its summary
-includes completion rate, average fraction collected, and mean/median completion
-time with the number of completed runs. Unfinished runs stay in the success and
+It also records `prelaunchTicks`, the number of simulation ticks between
+preparing the sector and requesting launch. Compare this value when two runs of
+the same layout take different routes.
+The summary includes completion rate, average fraction collected, and mean/median
+completion time with the number of completed runs. Unfinished runs stay in the success and
 pickup averages; completion times include completed runs only. Pickups after the
 measurement cutoff do not count toward collection scores.
 
@@ -300,8 +306,8 @@ unwatched results separate when comparing host load.
 
 Compare one mining NPC with zero using the same fixture watcher and world seed.
 The cases share a docked observer and a fresh sector with no loose items at
-setup. `miner-active` enables normal miner dispatch in its fixture sector, and
-`miner-empty` keeps it disabled. The active window must include ore released
+setup. `miner-active` launches a miner immediately in its fixture sector, and
+`miner-empty` keeps dispatch disabled. The active window must include ore released
 by the miner.
 Check the recorded `serverCores` memory budget and compare serial `serverCpu`
 results.
@@ -309,6 +315,71 @@ results.
 ```sh
 npm run benchmark:npc -- --scenario miner-empty,miner-active --seconds 60 --cores 4
 ```
+
+The scaled miner cases use a shared procedural sector with 4, 16, or 64 station
+homes. Each active home uses the same quick departures as the single-miner
+benchmark. The matching empty case keeps the same homes and terrain awake with
+dispatch disabled. A single docked client observes the first home. The headless
+runner connects directly to the release server on port 3001.
+
+For a browser view, start Vite on port 3000 and set `NPC_BENCHMARK_WATCH=1`
+when starting the fixture server. Add `--watch` to the runner to follow the
+first home's miner from launch into the asteroid field. Restart the server
+without `NPC_BENCHMARK_WATCH=1` before measuring CPU. Watch mode increases
+the area the server sends to the observer.
+
+Some world seeds have too few stations near mineable ore for these fixtures.
+Set `WORLD_SEED` on the server to the same eligible seed for active and
+empty cases. The `--seed` option on `benchmark:npc` controls collector layouts.
+
+Build the client and benchmark release server before starting the experiments.
+Stop the previous benchmark server, use a new private `DATABASE_PATH`, and run
+`npm run reset-world:local` before each experiment. Wait at least 60 seconds
+after the new server responds to its health check, then run one case with one
+repetition. Keep the same seed and duration across matching cases and builds.
+Write each result to a separate file. The fixture sectors live in memory and
+are rebuilt when the client joins.
+
+```sh
+npm run build:client
+node scripts/build-server.ts --benchmark-fixtures
+miner_world=$(mktemp -d /tmp/unicorn-miner.XXXXXX)
+export DATABASE_PATH="$miner_world/world.sqlite" WORLD_SEED=25
+npm run reset-world:local
+npm run benchmark:npc:prepare -- "$miner_world/fixture"
+systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 -- \
+  env SERVER_BENCHMARK_FIXTURES=1 NPC_BENCHMARK_FIXTURE="$PWD/benchmarking/_local/npc-fixture.json" \
+  taskset -c 4-7 ./bin/benchmark/server
+
+# Run in a separate terminal.
+until curl -fsS http://127.0.0.1:3001/healthz >/dev/null; do sleep 1; done
+sleep 60
+taskset -c 0-3 npm run benchmark:npc -- --scenario miner-active-64 \
+  --repetitions 1 --warmup 15 --seconds 90 --cores 4 --output benchmarking/_local/miner-active-64.json
+```
+
+Use `miner-empty-64` for the paired control and replace `64` with `4` or `16`
+for the smaller pairs. Adapt the example CPU lists to your host and keep them
+fixed across experiments. Check `serverCores` for the effective 1 GiB memory
+limit, zero swap, and the four selected CPUs. Each result's `serverCpu.process`
+contains `cpuMs` and `cpuPercentOfOneCore`. Compare active CPU with the paired
+empty case and check `serverCpuMsPerTick`, `simulationTicksPerSecond`, and the
+miner activity in `authoritativeCollection.mining`. The tick count comes from the observed
+snapshots. Miner events, roster transitions, and catchup batches come from the
+server. Active runs require at least as many distinct miner launches as the
+requested roster by capture end, including launches during warmup.
+Compare `firstPickupSeconds.samples` with the roster as well as
+comparing timings, since the timing distribution covers miners that reached a
+pickup. Use `--gameplay-time` for a separate comparison over matching simulated
+durations when an overloaded server falls behind wall time. This stops at the
+next observed snapshot at or beyond the requested number of ticks. Compare
+using the actual ticks reported in each capture. Long gameplay-time captures
+send an observer activity message every four wall-clock minutes to keep the
+connection open without sending flight controls.
+Compare gathered and released ore, time to first pickup, and airborne counts
+before crediting a lower CPU number as an improvement.
+
+### Collector fixtures
 
 The ordinary collector fixture creates six gold items at fixed clear
 positions near one existing station. It primes the active station's initial item

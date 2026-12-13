@@ -61,7 +61,7 @@ export const CreditsScreen = () => (
           >
             Source code and project information
           </a>
-          {' · '}
+          {' and '}
           <a href="https://js13kgames.com/" target="_blank" rel="noreferrer">
             Js13kGames
           </a>
