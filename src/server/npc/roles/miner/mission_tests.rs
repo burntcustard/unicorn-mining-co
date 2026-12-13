@@ -26,7 +26,7 @@ fn miner_sells_once_and_relaunches_the_same_ship_with_its_own_credits() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_miners_enabled(true);
+    npcs.set_benchmark_miners(true);
     npcs.dispatch(fixture.context());
     let ship_id = npcs.miners[0].ship_id;
     let observer = npcs.miners[0].observer_id;
@@ -79,7 +79,7 @@ fn miner_sells_once_and_relaunches_the_same_ship_with_its_own_credits() {
             .any(|cargo| cargo.id() == item_id)
     );
     let delay =
-        (catalog.miner_spec.launch_interval / catalog.simulation.simulation_step).ceil() as u64;
+        (catalog.miner_spec.check_interval / catalog.simulation.simulation_step).ceil() as u64;
     fixture.running.world.tick += delay - 1;
     npcs.update(fixture.context());
     assert!(!fixture.inputs[&observer].input.launch);
@@ -164,7 +164,7 @@ fn miner_trades_in_an_unaffordable_ship_for_its_saved_starting_loadout() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_miners_enabled(true);
+    npcs.set_benchmark_miners(true);
     npcs.dispatch(fixture.context());
     let original_id = npcs.miners[0].ship_id;
     let loadout = |ship: &Ship| serde_json::to_value(ShipLoadout::capture(ship)).unwrap();
@@ -199,7 +199,7 @@ fn miner_trades_in_an_unaffordable_ship_for_its_saved_starting_loadout() {
         .sync(&mut restored.running.world, &[home.position]);
     restored.running.world.ids = fixture.running.world.ids;
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_miners_enabled(true);
+    npcs.set_benchmark_miners(true);
     npcs.restore(restored.context(), &saved).unwrap();
     let observer = npcs.miners[0].observer_id;
     npcs.update(restored.context());
@@ -240,7 +240,7 @@ fn miner_trades_in_an_unaffordable_ship_for_its_saved_starting_loadout() {
     );
 
     restored.running.world.tick =
-        (catalog.miner_spec.launch_interval / catalog.simulation.simulation_step).ceil() as u64;
+        (catalog.miner_spec.check_interval / catalog.simulation.simulation_step).ceil() as u64;
     npcs.update(restored.context());
     assert!(restored.inputs[&observer].input.launch);
     restored.step();
@@ -258,7 +258,7 @@ fn miner_detours_for_loose_ore_before_a_batch_that_would_fill_the_hold() {
         .regions
         .sync(&mut fixture.running.world, &[home.position]);
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_miners_enabled(true);
+    npcs.set_benchmark_miners(true);
     npcs.dispatch(fixture.context());
     let miner = &npcs.miners[0];
     let ship_id = miner.ship_id;
@@ -322,7 +322,7 @@ fn miner_detours_for_loose_ore_before_a_batch_that_would_fill_the_hold() {
     });
     npcs.after_tick(fixture.context(), &released);
     let delay =
-        (catalog.miner_spec.launch_interval / catalog.simulation.simulation_step).ceil() as u64;
+        (catalog.miner_spec.check_interval / catalog.simulation.simulation_step).ceil() as u64;
     fixture.running.world.tick += delay;
     npcs.update(fixture.context());
     assert!(fixture.inputs[&observer].input.launch);

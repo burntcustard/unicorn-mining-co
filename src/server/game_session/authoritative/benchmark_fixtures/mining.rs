@@ -21,7 +21,7 @@ use super::AuthoritativeSession;
 
 mod watch;
 
-const TARGET_NET_UNICREDITS_PER_MINUTE: f64 = 100.0;
+const TARGET_NET_UNICREDITS_PER_MINUTE: f64 = 110.0;
 
 type RecordSink<'a> = dyn FnMut(u8, u64, &[u8]) -> io::Result<()> + 'a;
 
@@ -450,7 +450,7 @@ impl MiningCase {
         };
         session.receive(&client, Control::Hello { player_id: None });
         let index = session.sectors.start;
-        session.sectors[index].npcs.set_miners_enabled(true);
+        session.sectors[index].npcs.set_benchmark_miners(true);
         let observer_ship = session.accounts.get(&1).unwrap().ship_id;
         let home = session.sectors[index]
             .regions

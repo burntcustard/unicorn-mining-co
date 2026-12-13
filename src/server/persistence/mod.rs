@@ -68,6 +68,8 @@ pub struct SectorState {
     pub pirate_dispatch_at: u64,
     #[serde(default)]
     pub miner_dispatch_at: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub miner_launches: BTreeMap<i64, u64>,
     pub pirate_cooldowns: BTreeMap<String, u64>,
     pub npcs: Vec<SavedNpc>,
     pub npc_dispatch: serde_json::Value,

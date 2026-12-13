@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use crate::npc::sector::flight_context::flight_context;
+use crate::npc::sector::SectorNpcs;
 use crate::npc::shared::flight_recovery::{self};
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::Obstacle;
-use crate::npc::shared::perception::ObstacleSnapshot;
 use crate::npc::shared::pilot::{FlightContext, Movement, Pilot};
 use crate::npc::test_support::ship_motion;
 use crate::npc::test_support::*;
@@ -41,8 +40,8 @@ fn either_pilot_recovers_a_turn_held_at_zero_by_hull_clearance() {
     fixture.warm_up();
 
     let movement = Movement::pickup(3, Vector::new(90.0, 0.0), Vector::ZERO);
-    let mut snapshot = ObstacleSnapshot::default();
-    let context = flight_context(&fixture.running, &mut snapshot, id, &movement);
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let context = npcs.access.flight_context(&fixture.running, id, &movement);
     for mut pilot in [Pilot::default(), Pilot::miner()] {
         pilot.nominal_controls = Some(crate::npc::shared::pilot::NominalControls {
             thrust: 0.0,

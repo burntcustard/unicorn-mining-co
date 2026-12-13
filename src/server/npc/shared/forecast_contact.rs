@@ -80,6 +80,12 @@ pub struct ForecastSource<'a> {
     pub prepared: Option<PreparedCollisionBody<'a, ObjectCollider>>,
 }
 
+struct ForecastNeighbor<'a, T> {
+    object: &'a GameObject,
+    kind: ForecastKind,
+    source: T,
+}
+
 pub struct ForecastOptions<'a> {
     pub catalog: &'a Catalog,
     pub ship_motion: ShipMotion,
@@ -105,6 +111,20 @@ pub struct HeldControls {
 }
 
 impl HeldControls {
+    pub(super) fn constant(initial: (f64, f64)) -> Self {
+        Self {
+            initial,
+            after: None,
+        }
+    }
+
+    pub(super) fn coast_after(initial: (f64, f64), seconds: f64) -> Self {
+        Self {
+            initial,
+            after: Some((seconds, (0.0, 0.0))),
+        }
+    }
+
     pub(in crate::npc) fn phase_tick(self, started_at: u64, step: f64) -> Option<u64> {
         let (seconds, _) = self.after?;
         Some(started_at + ((seconds - 1e-9) / step).ceil() as u64)
@@ -115,10 +135,7 @@ impl HeldControls {
             return self;
         };
         if elapsed + 1e-9 >= seconds {
-            return Self {
-                initial: command,
-                after: None,
-            };
+            return Self::constant(command);
         }
         Self {
             initial: self.initial,
@@ -128,17 +145,17 @@ impl HeldControls {
 }
 
 #[derive(Clone, Copy)]
-enum ForecastCourse {
-    Follow {
-        bay: f64,
-        careful: bool,
-    },
+enum ForecastCourse<'a> {
+    Follow { bay: f64 },
     Coast,
-    Drill(HeldControls),
-    Hold {
-        controls: HeldControls,
-        coast_after: f64,
-    },
+    Drill(Option<DrillContinuation<'a>>),
+    Hold { coast_after: f64 },
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::npc) struct PickupForecastLimit<'a> {
+    pub latest_catch: f64,
+    pub can_improve: &'a dyn Fn(&GameObject, f64, f64) -> bool,
 }
 
 pub struct ContactPrediction {
@@ -146,6 +163,7 @@ pub struct ContactPrediction {
     pub collision_damage: f64,
     pub projectile_hit: bool,
     pub arrived: bool,
+    pub(in crate::npc) initial_input_failure_time: Option<f64>,
     pub seconds: f64,
     pub distance: f64,
     pub closest_distance: f64,
@@ -154,7 +172,7 @@ pub struct ContactPrediction {
     loose_ore_impact: f64,
     pub(in crate::npc) ore_positions: SmallVec<[Vector; 4]>,
     pub(in crate::npc) additional_catches: SmallVec<[i64; 4]>,
-    #[cfg(feature = "benchmark-fixtures")]
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub catch_mount: Option<usize>,
     drills: SmallVec<[DrillContact; 4]>,
     pub ship: GameObject,
@@ -170,6 +188,16 @@ pub(in crate::npc) struct DrillContact {
     pub segment: Option<usize>,
     pub damage_per_tick: f64,
 }
+
+pub(in crate::npc) struct DrillProgress<'a> {
+    pub contacts: &'a [DrillContact],
+    pub next_contact: f64,
+    pub remaining_contacts: u64,
+    pub contacts_per_tick: usize,
+    pub last_tick: f64,
+}
+
+type DrillContinuation<'a> = &'a dyn Fn(DrillProgress<'_>) -> bool;
 
 #[derive(Clone, Copy)]
 struct DrillOverlap {
@@ -205,6 +233,7 @@ pub struct ContactForecast<'a> {
     pub(in crate::npc) precise_pickup: bool,
     pub(in crate::npc) pickup_center: Option<Vector>,
     pub(in crate::npc) pickup_offset: f64,
+    pub(in crate::npc) shared_search: bool,
     hatch_radii: SmallVec<[(Vector, f64); 4]>,
     hatch_frames: Vec<Vec<ProjectedCollider>>,
     protected_pickup: Option<i64>,
@@ -248,38 +277,49 @@ impl<'a> ContactForecast<'a> {
         target: ForecastSource<'a>,
         nearby: impl IntoIterator<Item = ForecastSource<'a>>,
     ) -> Self {
-        Self::with_terrain_reach(options, ship, target, nearby, 0.0)
+        Self::with_terrain_reach(
+            options,
+            ship,
+            target,
+            nearby.into_iter().map(|source| ForecastNeighbor {
+                object: source.object,
+                kind: source.kind,
+                source,
+            }),
+            0.0,
+            |source, _| source,
+        )
     }
 
-    pub(in crate::npc) fn with_terrain_reach(
+    fn with_terrain_reach<T>(
         options: ForecastOptions<'a>,
         ship: ForecastSource<'a>,
         target: ForecastSource<'a>,
-        nearby: impl IntoIterator<Item = ForecastSource<'a>>,
+        nearby: impl IntoIterator<Item = ForecastNeighbor<'a, T>>,
         terrain_reach: f64,
+        prepare: impl Fn(T, ForecastKind) -> ForecastSource<'a>,
     ) -> Self {
         let mut sources = vec![ship, target];
         let pickup = sources[1].object.item && !options.centers.is_empty();
         let mut rocks = false;
-        for source in nearby {
-            let object = source.object;
+        for ForecastNeighbor {
+            object,
+            kind,
+            source,
+        } in nearby
+        {
             if object.dead || object.id == sources[1].object.id || object.id == sources[0].object.id
             {
                 continue;
             }
-            let padding = match source.kind {
+            let padding = match kind {
                 ForecastKind::Station { .. } => options.ship_motion.maximum_speed * 6.0,
                 ForecastKind::Ship | ForecastKind::PoweredShip { .. } => {
                     let velocity = object.velocity - sources[0].object.velocity;
                     60.0 + velocity.length().min(650.0) * 1.5
                 }
-                ForecastKind::Asteroid | ForecastKind::DecayingAsteroid
-                    if source
-                        .prepared
-                        .as_ref()
-                        .is_some_and(|body| body.fixtures().next().is_some()) =>
-                {
-                    let reach = if pickup {
+                ForecastKind::Asteroid | ForecastKind::DecayingAsteroid => {
+                    let reach = if pickup || options.docking {
                         60.0 + options.ship_motion.maximum_speed * 1.2
                     } else {
                         60.0
@@ -295,7 +335,16 @@ impl<'a> ContactForecast<'a> {
                 .distance_squared(object.position)
                 .min(sources[1].object.position.distance_squared(object.position));
             if distance < reach * reach {
-                rocks |= source.kind.is_asteroid()
+                let source = prepare(source, kind);
+                if kind.is_asteroid()
+                    && source
+                        .prepared
+                        .as_ref()
+                        .is_none_or(|body| body.fixtures().next().is_none())
+                {
+                    continue;
+                }
+                rocks |= kind.is_asteroid()
                     && distance < (object.radius + options.ship_motion.radius + 60.0).powi(2);
                 sources.push(source);
             }
@@ -313,6 +362,7 @@ impl<'a> ContactForecast<'a> {
             sources,
             pickup_center,
             pickup_offset: 0.0,
+            shared_search: false,
             hatch_radii: SmallVec::new(),
             options,
             rocks,
@@ -374,6 +424,14 @@ impl<'a> ContactForecast<'a> {
                 });
             }
         }
+    }
+
+    pub(in crate::npc) fn single_drill_damage_per_tick(&self) -> Option<f64> {
+        let [drill] = self.drills.as_slice() else {
+            return None;
+        };
+        let dt = self.options.catalog.simulation.simulation_step;
+        Some(drill.spec.damage * drill.spec.damage_steps_per_second * dt)
     }
 
     pub(in crate::npc) fn avoid_projectiles(
@@ -513,12 +571,7 @@ impl<'a> ContactForecast<'a> {
     }
 
     pub fn pickup_controls(&self) -> (f64, f64) {
-        self.controls_for(
-            self.sources[0].object,
-            self.target(),
-            0.0,
-            self.precise_pickup,
-        )
+        self.controls_for(self.sources[0].object, self.target(), 0.0)
     }
 
     pub fn centers(&self) -> &[Vector] {
@@ -551,6 +604,20 @@ impl<'a> ContactForecast<'a> {
             })
             .count()
             .min(2) as f64
+            * 1.5
+    }
+
+    pub(in crate::npc) fn maximum_pickup_savings(&self, next: &[Vector]) -> f64 {
+        self.sources[2..]
+            .iter()
+            .filter(|source| {
+                source.object.item
+                    && next
+                        .iter()
+                        .any(|&point| point.distance_squared(source.object.position) < 1.0)
+            })
+            .take(2)
+            .count() as f64
             * 1.5
     }
 
@@ -592,12 +659,40 @@ impl<'a> ContactForecast<'a> {
         bay: f64,
     ) -> Option<ContactPrediction> {
         self.predict_motion(
-            (thrust, turn),
+            HeldControls::constant((thrust, turn)),
             horizon,
-            ForecastCourse::Follow {
-                bay,
-                careful: self.precise_pickup,
+            ForecastCourse::Follow { bay },
+            None,
+        )
+    }
+
+    pub(super) fn predict_competitive_pickup(
+        &self,
+        controls: (f64, f64),
+        horizon: f64,
+        limit: PickupForecastLimit<'_>,
+    ) -> Option<ContactPrediction> {
+        self.predict_motion(
+            HeldControls::constant(controls),
+            horizon,
+            ForecastCourse::Follow { bay: 0.0 },
+            Some(limit),
+        )
+    }
+
+    pub(super) fn held_competitive_pickup(
+        &self,
+        controls: HeldControls,
+        horizon: f64,
+        limit: PickupForecastLimit<'_>,
+    ) -> Option<ContactPrediction> {
+        self.predict_motion(
+            controls,
+            horizon,
+            ForecastCourse::Hold {
+                coast_after: horizon,
             },
+            Some(limit),
         )
     }
 
@@ -616,12 +711,10 @@ impl<'a> ContactForecast<'a> {
         coast: f64,
     ) -> Option<ContactPrediction> {
         self.predict_motion(
-            controls.initial,
+            controls,
             hold + coast,
-            ForecastCourse::Hold {
-                controls,
-                coast_after: hold,
-            },
+            ForecastCourse::Hold { coast_after: hold },
+            None,
         )
     }
 
@@ -631,9 +724,12 @@ impl<'a> ContactForecast<'a> {
         controls: (f64, f64),
         horizon: f64,
     ) -> bool {
-        reliable_capture(prediction, controls, |(thrust, turn)| {
-            self.predict(thrust, turn, horizon, 0.0)
-        })
+        self.reliable_capture(
+            prediction,
+            HeldControls::constant(controls),
+            horizon,
+            ForecastCourse::Follow { bay: 0.0 },
+        )
     }
 
     pub(in crate::npc) fn reliable_held_pickup(
@@ -642,15 +738,55 @@ impl<'a> ContactForecast<'a> {
         controls: HeldControls,
         horizon: f64,
     ) -> bool {
-        reliable_capture(prediction, controls.initial, |initial| {
-            self.held_motion(
-                HeldControls {
-                    initial,
-                    ..controls
-                },
-                horizon,
-            )
-        })
+        self.reliable_capture(
+            prediction,
+            controls,
+            horizon,
+            ForecastCourse::Hold {
+                coast_after: horizon,
+            },
+        )
+    }
+
+    fn reliable_capture(
+        &self,
+        prediction: &ContactPrediction,
+        controls: HeldControls,
+        horizon: f64,
+        course: ForecastCourse<'_>,
+    ) -> bool {
+        if !prediction.safe || !prediction.arrived {
+            return false;
+        }
+        if prediction.pickup_impact <= 10.0 {
+            return true;
+        }
+        // A door or hull can guide ore into the sensor. Check that small
+        // changes to the first input still catch it on the same course.
+        let (thrust, turn) = controls.initial;
+        let latest = prediction.seconds + 0.75;
+        let limit = PickupForecastLimit {
+            latest_catch: latest,
+            can_improve: &|_, seconds, _| seconds <= latest,
+        };
+        [(0.03, -0.055), (-0.03, 0.055)]
+            .into_iter()
+            .all(|(change_thrust, change_turn)| {
+                let initial = (
+                    (thrust + change_thrust).clamp(0.0, 1.0),
+                    (turn + change_turn).clamp(-1.0, 1.0),
+                );
+                self.predict_motion(
+                    HeldControls {
+                        initial,
+                        ..controls
+                    },
+                    horizon,
+                    course,
+                    Some(limit),
+                )
+                .is_some_and(|path| path.safe && path.arrived && path.seconds <= latest)
+            })
     }
 
     pub(in crate::npc) fn avoids_bad_pickup_contact(
@@ -658,15 +794,16 @@ impl<'a> ContactForecast<'a> {
         controls: (f64, f64),
         horizon: f64,
     ) -> bool {
-        self.predict_motion(controls, horizon, ForecastCourse::Coast)
-            .is_some_and(|path| {
-                path.safe
-                    && (path.pickup_impact <= 8.0
-                        || path.arrived
-                            && reliable_capture(&path, controls, |input| {
-                                self.predict_motion(input, horizon, ForecastCourse::Coast)
-                            }))
-            })
+        self.coast_motion(controls, horizon).is_some_and(|path| {
+            path.safe
+                && (path.pickup_impact <= 8.0
+                    || self.reliable_capture(
+                        &path,
+                        HeldControls::constant(controls),
+                        horizon,
+                        ForecastCourse::Coast,
+                    ))
+        })
     }
 
     pub(in crate::npc) fn guard_pickup_controls(
@@ -708,10 +845,7 @@ impl<'a> ContactForecast<'a> {
             .into_iter()
             .flat_map(|turn| [(0.0, turn), (0.20, turn)])
             .filter_map(|input| {
-                let plan = HeldControls {
-                    initial: input,
-                    after: Some((0.4, (0.0, 0.0))),
-                };
+                let plan = HeldControls::coast_after(input, 0.4);
                 let path = self.held_motion(plan, horizon)?;
                 let caught = self.reliable_held_pickup(&path, plan, horizon);
                 if !path.safe || !caught && path.pickup_impact > 8.0 {
@@ -737,6 +871,7 @@ impl<'a> ContactForecast<'a> {
         let clears_ore = |path: ContactPrediction| {
             path.safe && (!slow_clearance || path.loose_ore_impact <= MAX_CLEARANCE_ORE_IMPACT)
         };
+        let turn_duration = self.options.catalog.npc_movement.decision_interval * 3.0;
         let safe = |input| {
             if !self.coast_motion(input, 0.9).is_some_and(clears_ore) {
                 return false;
@@ -744,17 +879,9 @@ impl<'a> ContactForecast<'a> {
             // The next steering decisions can keep turning toward the
             // same face. A coast after one decision can miss that sweep.
             !repeated_turn
+                || input == (0.0, 0.0)
                 || self
-                    .held_motion(
-                        HeldControls {
-                            initial: input,
-                            after: Some((
-                                self.options.catalog.npc_movement.decision_interval * 3.0,
-                                (0.0, 0.0),
-                            )),
-                        },
-                        0.9,
-                    )
+                    .held_motion(HeldControls::coast_after(input, turn_duration), 0.9)
                     .is_some_and(clears_ore)
         };
         if safe(controls) {
@@ -777,6 +904,7 @@ impl<'a> ContactForecast<'a> {
         controls: (f64, f64),
         safe: impl Fn((f64, f64)) -> bool,
     ) -> Option<(f64, f64)> {
+        let mut previous = controls;
         [
             (controls.0 * 0.25, controls.1),
             (0.0, controls.1),
@@ -784,7 +912,7 @@ impl<'a> ContactForecast<'a> {
             (0.0, 0.0),
         ]
         .into_iter()
-        .find(|&input| safe(input))
+        .find(|&input| input != std::mem::replace(&mut previous, input) && safe(input))
     }
 
     pub(in crate::npc) fn coast_motion(
@@ -792,7 +920,12 @@ impl<'a> ContactForecast<'a> {
         controls: (f64, f64),
         horizon: f64,
     ) -> Option<ContactPrediction> {
-        self.predict_motion(controls, horizon, ForecastCourse::Coast)
+        self.predict_motion(
+            HeldControls::constant(controls),
+            horizon,
+            ForecastCourse::Coast,
+            None,
+        )
     }
 
     pub(in crate::npc) fn drill_contact_ticks(
@@ -800,15 +933,8 @@ impl<'a> ContactForecast<'a> {
         controls: (f64, f64),
         horizon: f64,
     ) -> Option<u32> {
-        self.drill_approach(
-            HeldControls {
-                initial: controls,
-                after: None,
-            },
-            horizon,
-            |_| true,
-        )
-        .map(|contact| contact.ticks)
+        self.drill_approach(HeldControls::constant(controls), horizon, |_| true)
+            .map(|contact| contact.ticks)
     }
 
     pub(in crate::npc) fn drill_approach(
@@ -817,7 +943,17 @@ impl<'a> ContactForecast<'a> {
         horizon: f64,
         accepts: impl Fn(DrillContact) -> bool,
     ) -> Option<DrillContact> {
-        self.predict_motion(controls.initial, horizon, ForecastCourse::Drill(controls))
+        self.drill_approach_while(controls, horizon, accepts, None)
+    }
+
+    pub(in crate::npc) fn drill_approach_while(
+        &self,
+        controls: HeldControls,
+        horizon: f64,
+        accepts: impl Fn(DrillContact) -> bool,
+        worthwhile: Option<DrillContinuation<'_>>,
+    ) -> Option<DrillContact> {
+        self.predict_motion(controls, horizon, ForecastCourse::Drill(worthwhile), None)
             .filter(|prediction| prediction.safe)
             .and_then(|prediction| {
                 prediction
@@ -834,12 +970,18 @@ impl<'a> ContactForecast<'a> {
 
     fn predict_motion(
         &self,
-        (mut thrust, mut turn): (f64, f64),
+        controls: HeldControls,
         horizon: f64,
-        course: ForecastCourse,
+        course: ForecastCourse<'_>,
+        pickup_limit: Option<PickupForecastLimit<'_>>,
     ) -> Option<ContactPrediction> {
+        let (mut thrust, mut turn) = controls.initial;
         let rules = &self.options.catalog.simulation;
         let motion = self.options.ship_motion;
+        let (activate_drill, worthwhile) = match course {
+            ForecastCourse::Drill(worthwhile) => (true, worthwhile),
+            _ => (false, None),
+        };
         let mut world = World::new(rules);
         let mut bodies = Vec::with_capacity(self.sources.len());
         let mut hatch_geometry = None;
@@ -883,7 +1025,6 @@ impl<'a> ContactForecast<'a> {
                 spin: 0.0,
             });
         }
-        let activate_drill = matches!(course, ForecastCourse::Drill(_));
         let mut drills = self.drills.clone();
         for drill in &mut drills {
             drill.state.set_active(
@@ -904,7 +1045,7 @@ impl<'a> ContactForecast<'a> {
             target_dead: false,
             pickup_impact: 0.0,
             loose_ore_impact: 0.0,
-            #[cfg(feature = "benchmark-fixtures")]
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
             catch_mount: None,
             protected_pickup: self.protected_pickup,
             protect_ore: self.protect_ore,
@@ -916,21 +1057,34 @@ impl<'a> ContactForecast<'a> {
             collecting: SmallVec::new(),
             drills,
         };
-        let dt = rules.simulation_step;
-        let substeps = rules.update_tiers["visible"].substeps;
-        let drift_substeps = rules.update_tiers["drift"].substeps;
-        let interval =
-            1.max((self.options.catalog.npc_movement.decision_interval / dt).round() as u64);
-        let mut parents = Vec::new();
-        let mut seconds = 0.0;
         let mut closest_squared = f64::INFINITY;
         let mut closest_centers = self.sources[0]
             .object
             .position
             .distance_squared(self.sources[1].object.position);
         let mut drill_contacts = SmallVec::<[DrillContact; 4]>::new();
-        let mut projectile_hit = false;
         let mut spent = [false; MAX_PROJECTILE_FORECASTS];
+        let mut additional_catches = SmallVec::new();
+        let dt = rules.simulation_step;
+        let substeps = rules.update_tiers["visible"].substeps;
+        let drift_substeps = rules.update_tiers["drift"].substeps;
+        let interval =
+            1.max((self.options.catalog.npc_movement.decision_interval / dt).round() as u64);
+        let stations: SmallVec<[(usize, f64); 2]> = self
+            .sources
+            .iter()
+            .enumerate()
+            .filter_map(|(index, source)| match source.kind {
+                ForecastKind::Station {
+                    local_movement_radius,
+                } => Some((index, local_movement_radius)),
+                _ => None,
+            })
+            .collect();
+        let mut parents = SmallVec::<[MovementParent; 2]>::new();
+        let mut seconds = 0.0;
+        let mut initial_input_failure_time = None;
+        let mut projectile_hit = false;
         let mut hatch_colliders = Vec::new();
         let check_pickup_exit = self.precise_pickup && self.sources.len() > 2;
         let exit_time = if check_pickup_exit { 1.2 } else { 0.0 };
@@ -948,7 +1102,6 @@ impl<'a> ContactForecast<'a> {
                 SmallVec::new()
             }
         };
-        let mut additional_catches = SmallVec::new();
         let object = self.sources[0].object;
         let hatch_pose = GeometryPose {
             pose: Pose {
@@ -960,7 +1113,8 @@ impl<'a> ContactForecast<'a> {
             angular_inertia_scale: object.angular_inertia_scale,
             source: None,
         };
-        for tick in 0..((horizon + exit_time) / dt).ceil() as u64 {
+        let ticks = ((horizon + exit_time) / dt).ceil() as u64;
+        for tick in 0..ticks {
             if let Some(frame) = self.hatch_frames.get(tick as usize)
                 && let Some(hatch_geometry) = &mut hatch_geometry
             {
@@ -970,50 +1124,28 @@ impl<'a> ContactForecast<'a> {
             }
             match course {
                 _ if catch.is_some() => (thrust, turn) = (0.0, 0.0),
-                ForecastCourse::Follow { bay, careful } if tick > 0 && tick % interval == 0 => {
-                    (thrust, turn) =
-                        self.controls_for(&bodies[0].object, &bodies[1].object, bay, careful);
+                ForecastCourse::Follow { bay } if tick > 0 && tick % interval == 0 => {
+                    (thrust, turn) = self.controls_for(&bodies[0].object, &bodies[1].object, bay);
                 }
                 ForecastCourse::Coast if tick >= interval => (thrust, turn) = (0.0, 0.0),
-                ForecastCourse::Hold { coast_after, .. }
-                    if tick as f64 * dt + 1e-9 >= coast_after =>
-                {
+                ForecastCourse::Hold { coast_after } if tick as f64 * dt + 1e-9 >= coast_after => {
                     (thrust, turn) = (0.0, 0.0);
                 }
-                ForecastCourse::Hold {
-                    controls:
-                        HeldControls {
-                            after: Some((seconds, command)),
-                            ..
-                        },
-                    ..
-                }
-                | ForecastCourse::Drill(HeldControls {
-                    after: Some((seconds, command)),
-                    ..
-                }) if tick as f64 * dt + 1e-9 >= seconds => {
-                    (thrust, turn) = command;
+                ForecastCourse::Hold { .. } | ForecastCourse::Drill(_) => {
+                    (thrust, turn) = controls.remaining(tick as f64 * dt).initial;
                 }
                 _ => {}
             }
+            parents.clear();
+            parents.extend(stations.iter().map(|&(index, radius)| {
+                let object = &bodies[index].object;
+                let mut parent =
+                    MovementParent::radial(object.id, object.position, object.spin, radius);
+                parent.dead = object.dead;
+                parent
+            }));
+            let mut next_parent = 0;
             for index in 0..bodies.len() {
-                parents.clear();
-                for (body, source) in bodies.iter().zip(&self.sources) {
-                    if let ForecastKind::Station {
-                        local_movement_radius,
-                    } = source.kind
-                    {
-                        let object = &body.object;
-                        let mut parent = MovementParent::radial(
-                            object.id,
-                            object.position,
-                            object.spin,
-                            local_movement_radius,
-                        );
-                        parent.dead = object.dead;
-                        parents.push(parent);
-                    }
-                }
                 let future = &mut bodies[index];
                 let object = &mut future.object;
                 let kind = self.sources[index].kind;
@@ -1071,6 +1203,14 @@ impl<'a> ContactForecast<'a> {
                             ..MotionContext::default()
                         },
                     );
+                }
+                if matches!(kind, ForecastKind::Station { .. }) {
+                    // Later bodies observe the station after its motion update.
+                    let parent = &mut parents[next_parent];
+                    parent.position = object.position;
+                    parent.spin = object.spin;
+                    parent.dead = object.dead;
+                    next_parent += 1;
                 }
                 if matches!(kind, ForecastKind::DecayingAsteroid) && object.dead {
                     // The live world removes expired debris before solving
@@ -1210,6 +1350,20 @@ impl<'a> ContactForecast<'a> {
                     }
                 }
             }
+            if let Some(worthwhile) = worthwhile
+                && tick + 1 < ticks
+                && listener.safe
+                && !worthwhile(DrillProgress {
+                    contacts: &drill_contacts,
+                    next_contact: (tick + 2) as f64 * dt,
+                    remaining_contacts: (ticks - tick - 1)
+                        .saturating_mul(listener.drills.len() as u64),
+                    contacts_per_tick: listener.drills.len(),
+                    last_tick: ticks as f64 * dt,
+                })
+            {
+                return None;
+            }
             for future in &mut bodies {
                 future.object.round_motion();
             }
@@ -1230,17 +1384,42 @@ impl<'a> ContactForecast<'a> {
                     .min(self.hatch_distance_squared(&bodies[0].object, &bodies[1].object));
             }
             if check_pickup_exit && listener.arrived && catch.is_none() {
+                if listener.safe
+                    && let Some(limit) = pickup_limit
+                    && !(limit.can_improve)(&bodies[0].object, seconds, listener.pickup_impact)
+                {
+                    return None;
+                }
                 catch = Some((seconds, bodies[0].object.clone(), bodies[1].object.clone()));
             }
             if coast_start.is_none()
-                && matches!(course, ForecastCourse::Hold { coast_after, .. }
+                && matches!(course, ForecastCourse::Hold { coast_after }
                     if coast_after < horizon && seconds + 1e-9 >= coast_after)
             {
                 coast_start = Some((seconds, bodies[0].object.clone(), bodies[1].object.clone()));
                 coast_start_ore = Some(ore_positions(&bodies));
             }
-            if !listener.safe
-                || listener.arrived && !check_pickup_exit
+            if listener.safe
+                && !listener.arrived
+                && let Some(limit) = pickup_limit
+                && seconds >= limit.latest_catch
+            {
+                return None;
+            }
+            if !listener.safe {
+                let control_time = tick as f64 * dt + 1e-9;
+                initial_input_failure_time = match course {
+                    ForecastCourse::Follow { .. } => tick < interval,
+                    ForecastCourse::Hold { coast_after } => {
+                        control_time < coast_after
+                            && controls.after.is_none_or(|(delay, _)| control_time < delay)
+                    }
+                    _ => false,
+                }
+                .then_some(control_time);
+                break;
+            }
+            if listener.arrived && !check_pickup_exit
                 || catch
                     .as_ref()
                     .is_some_and(|(at, _, _)| seconds >= at + exit_time)
@@ -1264,6 +1443,7 @@ impl<'a> ContactForecast<'a> {
             collision_damage: listener.collision_damage,
             projectile_hit,
             arrived: listener.arrived,
+            initial_input_failure_time,
             seconds,
             distance,
             closest_distance: closest_squared.sqrt().min(distance),
@@ -1272,7 +1452,7 @@ impl<'a> ContactForecast<'a> {
             loose_ore_impact: listener.loose_ore_impact,
             ore_positions,
             additional_catches,
-            #[cfg(feature = "benchmark-fixtures")]
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
             catch_mount: listener.catch_mount,
             drills: drill_contacts,
             ship,
@@ -1371,14 +1551,9 @@ impl<'a> ContactForecast<'a> {
         offset.y.atan2(offset.x) - side
     }
 
-    fn controls_for(
-        &self,
-        ship: &GameObject,
-        target: &GameObject,
-        bay: f64,
-        careful: bool,
-    ) -> (f64, f64) {
+    fn controls_for(&self, ship: &GameObject, target: &GameObject, bay: f64) -> (f64, f64) {
         let motion = self.options.ship_motion;
+        let careful = self.precise_pickup;
         let docking = self.options.docking;
         let station = DockingStation {
             id: target.id,
@@ -1466,40 +1641,9 @@ impl<'a> ContactForecast<'a> {
     }
 }
 
-fn reliable_capture(
-    prediction: &ContactPrediction,
-    (thrust, turn): (f64, f64),
-    predict: impl Fn((f64, f64)) -> Option<ContactPrediction>,
-) -> bool {
-    if !prediction.safe || !prediction.arrived {
-        return false;
-    }
-    if prediction.pickup_impact <= 10.0 {
-        return true;
-    }
-    // A door or hull can guide ore into the sensor. Check that a small
-    // change in speed or angle still catches it instead of batting it away.
-    [(0.03, -0.055), (-0.03, 0.055)]
-        .into_iter()
-        .all(|(change_thrust, change_turn)| {
-            let input = (
-                (thrust + change_thrust).clamp(0.0, 1.0),
-                (turn + change_turn).clamp(-1.0, 1.0),
-            );
-            predict(input).is_some_and(|path| {
-                path.safe && path.arrived && path.seconds <= prediction.seconds + 0.75
-            })
-        })
-}
-
 impl DockingForecast for ContactForecast<'_> {
     fn controls(&mut self, bay: f64) -> (f64, f64) {
-        self.controls_for(
-            self.sources[0].object,
-            self.sources[1].object,
-            bay,
-            self.precise_pickup,
-        )
+        self.controls_for(self.sources[0].object, self.target(), bay)
     }
 
     fn reaches_bay(&mut self, bay: f64, thrust: f64, turn: f64, horizon: f64) -> bool {
@@ -1519,7 +1663,7 @@ struct ForecastContacts<'a> {
     target_dead: bool,
     pickup_impact: f64,
     loose_ore_impact: f64,
-    #[cfg(feature = "benchmark-fixtures")]
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     catch_mount: Option<usize>,
     protected_pickup: Option<i64>,
     protect_ore: bool,
@@ -1583,7 +1727,7 @@ impl ContactListener<ObjectCollider> for ForecastContacts<'_> {
                     self.cargo_slots -= 1;
                 }
                 self.collecting.push(other);
-                #[cfg(feature = "benchmark-fixtures")]
+                #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
                 if other == target.id && !self.arrived {
                     let own = if a.owner == ship.id { a } else { b };
                     if let ColliderPart::Module { mount, .. } = own.part {
@@ -1594,23 +1738,30 @@ impl ContactListener<ObjectCollider> for ForecastContacts<'_> {
             }
             return;
         }
-        let manifold = context.world_manifold();
-        if manifold.point_count == 0 {
-            return;
-        }
         let (own, other, rock_body) = if a.owner == ship.id {
             (a, b, context.body_b)
         } else {
             (b, a, context.body_a)
         };
-        if own.owner == ship.id
+        let drill = if own.owner == ship.id
             && let ColliderPart::DrillTip { mount, model_part } = own.part
-            && let Some(drill) = self.drills.iter_mut().find(|drill| {
+        {
+            self.drills.iter_mut().find(|drill| {
                 drill.mount == mount
                     && drill.model_part == model_part
                     && drill.state.drill_ready(&drill.spec)
             })
-        {
+        } else {
+            None
+        };
+        if drill.is_none() && !context.contact.physical {
+            return;
+        }
+        let manifold = context.world_manifold();
+        if manifold.point_count == 0 {
+            return;
+        }
+        if let Some(drill) = drill {
             let depth = manifold.separations[..manifold.point_count]
                 .iter()
                 .map(|separation| -*separation)
@@ -1748,7 +1899,16 @@ pub(in crate::npc) fn contact_forecast_with_terrain_reach<'a>(
     let ship_model = as_ship(ship_entity)?;
     let target_entity = world.entity(target)?;
     let object = target_entity.model.object();
-    let source = |entity: &'a Entity| {
+    let kind = |entity: &Entity| match &entity.model {
+        EntityKind::Ship(_) => ForecastKind::Ship,
+        EntityKind::Station(station) => ForecastKind::Station {
+            local_movement_radius: station.local_movement_radius,
+        },
+        EntityKind::Asteroid(rock) if rock.decaying() => ForecastKind::DecayingAsteroid,
+        EntityKind::Asteroid(_) => ForecastKind::Asteroid,
+        _ => ForecastKind::GameObject,
+    };
+    let source = |entity: &'a Entity, kind| {
         let object = entity.model.object();
         let kind = match &entity.model {
             EntityKind::Ship(other)
@@ -1761,13 +1921,7 @@ pub(in crate::npc) fn contact_forecast_with_terrain_reach<'a>(
                     controls: (other.forward, other.turn),
                 }
             }
-            EntityKind::Ship(_) => ForecastKind::Ship,
-            EntityKind::Station(station) => ForecastKind::Station {
-                local_movement_radius: station.local_movement_radius,
-            },
-            EntityKind::Asteroid(rock) if rock.decaying() => ForecastKind::DecayingAsteroid,
-            EntityKind::Asteroid(_) => ForecastKind::Asteroid,
-            _ => ForecastKind::GameObject,
+            _ => kind,
         };
         ForecastSource {
             object,
@@ -1789,8 +1943,8 @@ pub(in crate::npc) fn contact_forecast_with_terrain_reach<'a>(
                     || ship_model.craft.cargo_contents.len() < ship_model.cargo_space),
             centers: SmallVec::from_slice(centers),
         },
-        source(ship_entity),
-        source(target_entity),
+        source(ship_entity, kind(ship_entity)),
+        source(target_entity, kind(target_entity)),
         world
             .entities()
             .filter(|entity| match &entity.model {
@@ -1798,8 +1952,13 @@ pub(in crate::npc) fn contact_forecast_with_terrain_reach<'a>(
                 EntityKind::Ship(craft) => craft.craft.docked_to.is_none(),
                 _ => false,
             })
-            .map(source),
+            .map(|entity| ForecastNeighbor {
+                object: entity.model.object(),
+                kind: kind(entity),
+                source: entity,
+            }),
         terrain_reach,
+        source,
     );
     forecast.prepare_drill(ship_model);
     Some(forecast)

@@ -5,7 +5,7 @@ mod movement;
 pub(super) mod npc;
 mod pirate;
 
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use super::AuthoritativeSession;
 
@@ -49,12 +49,21 @@ impl AuthoritativeSession {
     }
 
     pub(super) fn start_benchmark_tick(&mut self, index: usize) {
+        // NPC fixtures choose their own roster. Other benchmarks can load
+        // additional sectors from storage after configuration.
+        if self.fixtures.npc.is_none()
+            && (self.fixtures.movement
+                || self.fixtures.pirate.is_some()
+                || self.fixtures.collector_cleanup.is_some())
+        {
+            self.sectors[index].npcs.set_benchmark_miners(false);
+        }
         self.record_collector_cleanup(index, false);
     }
 
-    pub(super) fn record_benchmarks(&mut self, index: usize) {
+    pub(super) fn record_benchmarks(&mut self, index: usize, ticks: u64) {
         self.record_collector_cleanup(index, true);
-        self.record_npc_benchmark(index);
+        self.record_npc_benchmark(index, ticks);
         self.record_pirate_benchmark(index);
     }
 
@@ -63,15 +72,16 @@ impl AuthoritativeSession {
         self.finish_pirate_benchmark(id);
     }
 
-    pub(super) fn prepare_benchmark(&mut self, id: i64) {
+    pub(super) fn prepare_benchmark(&mut self, id: i64) -> io::Result<()> {
         if self.fixtures.movement {
             self.prepare_movement_benchmark(id);
         }
         if self.fixtures.npc.is_some() {
-            self.prepare_npc_benchmark(id);
+            self.prepare_npc_benchmark(id)?;
         }
         if self.fixtures.pirate.is_some() {
             self.prepare_pirate_benchmark(id);
         }
+        Ok(())
     }
 }

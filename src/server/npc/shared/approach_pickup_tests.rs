@@ -2,13 +2,12 @@ use std::sync::Arc;
 
 use crate::npc::roles::miner;
 use crate::npc::sector::SectorNpcs;
-use crate::npc::sector::flight_context::flight_context;
 use crate::npc::sector::world_access::WorldAccess;
-use crate::npc::shared::approach_pickup::{collection_hatch_open, pickup_forecast};
-use crate::npc::shared::forecast_contact::HeldControls;
-use crate::npc::shared::forecast_contact::contact_forecast;
+use crate::npc::shared::approach_pickup::{
+    PickupRequirement, collection_centers, collection_hatch_open, pickup_forecast,
+};
+use crate::npc::shared::forecast_contact::{HeldControls, contact_forecast};
 use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::perception::ObstacleSnapshot;
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::shared::work_environment::WorkEnvironment;
 use crate::npc::test_support::*;
@@ -142,8 +141,11 @@ fn miner_checks_the_turn_past_loose_ore_while_the_hatches_are_closed() {
     fixture.inputs.entry(observer).or_default().input.turn = -0.45;
     fixture.step();
 
-    let mut snapshot = ObstacleSnapshot::default();
-    let ship = flight_context(&fixture.running, &mut snapshot, id, &Movement::default()).ship;
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let ship = npcs
+        .access
+        .flight_context(&fixture.running, id, &Movement::default())
+        .ship;
     let mut forecast = contact_forecast(&fixture.running, ship, id, ore, false, &[]).unwrap();
     forecast.predict_hatch_closing(fixture.ship(id));
     forecast.protect_loose_ore(None, false);
@@ -179,7 +181,7 @@ fn miner_checks_the_turn_past_loose_ore_while_the_hatches_are_closed() {
         waiting: true,
         ..Movement::default()
     };
-    let context = flight_context(&fixture.running, &mut snapshot, id, &aiming);
+    let context = npcs.access.flight_context(&fixture.running, id, &aiming);
     let raw = Pilot::miner().steer(context, &aiming);
     let expected = forecast.guard_clearance_controls(raw);
     assert!(
@@ -187,7 +189,6 @@ fn miner_checks_the_turn_past_loose_ore_while_the_hatches_are_closed() {
         "raw {raw:?}, guarded {expected:?}"
     );
     assert!(project(expected).safe);
-    let mut npcs = SectorNpcs::new(0, &catalog);
     let mut pilot = Pilot::miner();
     let mut access = WorldAccess::new(fixture.context(), &mut npcs.access);
     let input = access.steer(id, &mut pilot, aiming, None);
@@ -231,7 +232,7 @@ fn pickup_needs_the_items_center_inside_an_open_hatch() {
         &catalog.simulation,
     );
     let mut centers = Vec::new();
-    crate::npc::shared::approach_pickup::collection_centers(&ship, &mut centers);
+    collection_centers(&ship, &mut centers);
     let side = *centers.iter().find(|c| c.y > 0.0).unwrap();
     let mouth = ship.craft.object.position
         + crate::simulation::geometry::rotate_point(side, ship.craft.object.rotation);
@@ -305,4 +306,44 @@ fn a_straight_pickup_depends_on_the_installed_hatch_geometry() {
             .is_some_and(|path| forecast.reliable_held_pickup(&path, coast, 2.1));
         assert_eq!(catches, coasts, "{definition} at {lateral}");
     }
+}
+
+#[test]
+fn a_time_limited_pickup_bypasses_the_retry_delay() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let id = fixture.new_player(Vector::ZERO);
+    let ship = fixture.ship_mut(id);
+    ship.craft.set_module_active("cargoHatch", true);
+    ship.craft.update_modules(1.0, 1.0, None);
+    let world = &mut fixture.running.world;
+    let ore = world.ids.entity();
+    let position = Vector::new(28.0, 25.0);
+    add_mined_gold(
+        world,
+        ore,
+        ObjectProperties {
+            position,
+            ..Default::default()
+        },
+    );
+
+    fixture.warm_up();
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.access.shared_planning = true;
+    fixture.players.clear();
+    let mut pilot = Pilot::miner();
+    pilot.retry_pickup_search[2] = (ore, u64::MAX);
+    let movement = Movement::pickup(ore, position, Vector::ZERO);
+    let mut access = WorldAccess::new(fixture.context(), &mut npcs.access);
+    assert!(
+        access
+            .verified_pickup(id, &mut pilot, &movement, PickupRequirement::Any)
+            .is_none()
+    );
+    assert!(
+        access
+            .verified_pickup(id, &mut pilot, &movement, PickupRequirement::Within(1.15))
+            .is_some()
+    );
 }

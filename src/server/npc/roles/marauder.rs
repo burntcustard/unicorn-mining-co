@@ -4,9 +4,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::npc::shared::combat_flight::attack_weapon;
-use crate::npc::shared::combat_flight::{AttackOptions, AttackWeapon};
-use crate::npc::shared::pilot::{FlightContext, FlightTarget, Movement, Pilot};
+use crate::npc::shared::combat_flight::{AttackOptions, AttackWeapon, attack_weapon};
+use crate::npc::shared::pilot::{FlightContext, Movement, Pilot};
 use crate::npc::shared::search_pattern::Search;
 use crate::objects::ship::Ship;
 use crate::protocol::Input;
@@ -164,21 +163,9 @@ impl Manager {
                     },
                     ..State::default()
                 };
-                environment.set_state(ship_id, state.activity);
-                self.insert(ship_id, observer_id, state);
+                self.restore(environment, ship_id, observer_id, state);
             }
         }
-    }
-
-    fn insert(&mut self, ship_id: i64, observer_id: i64, state: State) {
-        self.marauders.push(Marauder {
-            state,
-            ship_id,
-            observer_id,
-            pilot: Pilot::default(),
-            input: Input::default(),
-            think_at: 0,
-        });
     }
 
     pub fn update(&mut self, environment: &mut impl MarauderEnvironment, catalog: &Catalog) {
@@ -239,7 +226,7 @@ impl Manager {
             .map(|npc| (npc.ship_id, &npc.state))
     }
 
-    /// The host registers the restored observer before passing it back to the manager.
+    /// The host registers the observer before handing over a new or restored ship.
     pub fn restore(
         &mut self,
         environment: &mut impl MarauderEnvironment,
@@ -248,7 +235,14 @@ impl Manager {
         state: State,
     ) {
         environment.set_state(ship_id, state.activity);
-        self.insert(ship_id, observer_id, state);
+        self.marauders.push(Marauder {
+            state,
+            ship_id,
+            observer_id,
+            pilot: Pilot::default(),
+            input: Input::default(),
+            think_at: 0,
+        });
     }
 }
 
@@ -295,33 +289,34 @@ impl Marauder {
             .ship(self.ship_id)
             .map_or(AttackWeapon::None, attack_weapon);
         let context = environment.flight_context(self.ship_id, target_id);
-        if let Some(target) = context
+        let state = &mut self.state;
+        let movement = if let Some(target) = context
             .target
             .filter(|target| Some(target.entity_id) == target_id)
         {
-            if self.state.target_id != Some(target.entity_id) {
-                self.state.combat_at = 0;
+            if state.target_id != target_id {
+                state.combat_at = 0;
             }
-            self.state.target_id = Some(target.entity_id);
-            self.state.search.origin = target.position;
+            state.target_id = target_id;
+            state.search.origin = target.position;
             let distance = position.distance(target.position);
-            if self.state.combat_at == 0 && distance <= rules.combat_distance {
-                self.state.combat_at = next_tick(
+            if state.combat_at == 0 && distance <= rules.combat_distance {
+                state.combat_at = next_tick(
                     timer(context.tick, rules.combat_delay, catalog),
                     || unreachable!(),
                 );
             }
-            if self.state.combat_at != 0 {
-                if context.tick < self.state.combat_at {
-                    self.state.activity = Activity::Preparing;
-                    return input;
-                }
-                self.state.activity = Activity::Fighting;
+            if state.combat_at > context.tick {
+                state.activity = Activity::Preparing;
+                return input;
+            }
+            if state.combat_at != 0 {
+                state.activity = Activity::Fighting;
                 input.flight_mode = false;
                 input.autogun_active = true;
                 input.laser_active = true;
                 input.plasma_active = true;
-                input.target_id = Some(target.entity_id);
+                input.target_id = target_id;
                 let firing_distance = match weapon {
                     AttackWeapon::Beam { range } => rules.firing_distance.min(range),
                     AttackWeapon::Projectile { .. } => rules.firing_distance,
@@ -340,26 +335,29 @@ impl Marauder {
                 );
                 return input;
             }
-            self.state.activity = Activity::Pursuing;
-            (input.thrust, input.turn) = self
-                .pilot
-                .steer(context, &pursuit(target, rules.pass_distance));
-            return input;
-        }
-        if self.state.target_id.is_some() {
-            self.state.search.heading = context.ship.rotation;
-            self.state.search.angle = 0.0;
-        }
-        self.state.target_id = None;
-        self.state.combat_at = 0;
-        let movement = if self.state.visited {
-            self.state.activity = Activity::Search;
-            self.state.search.movement(context)
-        } else {
-            self.state.activity = Activity::Pursuing;
+            state.activity = Activity::Pursuing;
             Movement {
-                position: self.state.destination,
+                position: target.position,
+                velocity: target.velocity,
+                pass_distance: rules.pass_distance,
+                target_id: target.entity_id,
                 ..Movement::default()
+            }
+        } else {
+            if state.target_id.take().is_some() {
+                state.search.heading = context.ship.rotation;
+                state.search.angle = 0.0;
+            }
+            state.combat_at = 0;
+            if state.visited {
+                state.activity = Activity::Search;
+                state.search.movement(context)
+            } else {
+                state.activity = Activity::Pursuing;
+                Movement {
+                    position: state.destination,
+                    ..Movement::default()
+                }
             }
         };
         (input.thrust, input.turn) = self.pilot.steer(context, &movement);
@@ -373,16 +371,6 @@ fn timer(tick: u64, interval: f64, catalog: &Catalog) -> TickTimerOptions {
         interval,
         interval_max: 0.0,
         step: catalog.simulation.simulation_step,
-    }
-}
-
-fn pursuit(target: FlightTarget, pass_distance: f64) -> Movement {
-    Movement {
-        position: target.position,
-        velocity: target.velocity,
-        pass_distance,
-        target_id: target.entity_id,
-        ..Movement::default()
     }
 }
 

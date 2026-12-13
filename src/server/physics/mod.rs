@@ -43,6 +43,7 @@ macro_rules! physics_id {
 physics_id!(pub BodyId);
 physics_id!(pub FixtureId);
 physics_id!(ContactId);
+physics_id!(PairId);
 
 #[derive(Clone, Copy, Debug)]
 pub struct PhysicsRules {

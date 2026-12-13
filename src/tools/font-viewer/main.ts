@@ -80,7 +80,7 @@ const updateFont = async (metadata: {
 
     if (activeFont) document.fonts.delete(activeFont);
     activeFont = face;
-    status.textContent = `${metadata.characters.length} glyphs · ${metadata.bytes.toLocaleString('en-US')} bytes (${(metadata.bytes / 1024).toFixed(2)} KiB)`;
+    status.textContent = `${metadata.characters.length} glyphs, ${metadata.bytes.toLocaleString('en-US')} bytes (${(metadata.bytes / 1024).toFixed(2)} KiB)`;
   } catch (error) {
     status.textContent = `Font preview failed: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
   }

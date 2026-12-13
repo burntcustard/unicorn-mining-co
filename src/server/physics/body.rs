@@ -6,7 +6,7 @@ use super::motion_sweep::Sweep;
 use crate::utilities::vector::Vector;
 use crate::utilities::vector_math::TransformValue;
 
-use super::{BodyId, ContactId, FixtureId, PairKey};
+use super::{BodyId, ContactId, FixtureId, PairId};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Velocity {
@@ -23,7 +23,7 @@ pub(super) struct Position {
 #[derive(Debug)]
 pub struct Body {
     pub(super) pose_version: u64,
-    pub(super) pairs: Vec<PairKey>,
+    pub(super) pairs: Vec<PairId>,
     pub(super) contacts: Vec<ContactId>,
     pub(super) solver_contacts: Vec<ContactId>,
     pub(super) fixtures: Vec<FixtureId>,

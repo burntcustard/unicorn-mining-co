@@ -51,7 +51,7 @@ fn survey_keeps_sleeping_fragments_and_forgets_destroyed_sources() {
     assert!(fixture.regions.sleeping(fragment_id).is_some());
 
     let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_miners_enabled(true);
+    npcs.set_benchmark_miners(true);
     npcs.miners.push(miner);
     let destroyed = |asteroid_id| SimulationEvent::AsteroidDestroyed {
         asteroid_id,
@@ -333,10 +333,7 @@ fn check_miner_reacquires_ore(distance_scale: f64, time_to_reacquire: f64, free_
     controller.survey.released.insert(
         item_id,
         ReleasedOre {
-            release_position: item_position - Vector::new(112.0, 0.0),
-            last_seen: Some(item_position),
-            last_rock: None,
-            source_anchor: None,
+            last_seen: item_position,
             source: Some(rock_id),
         },
     );

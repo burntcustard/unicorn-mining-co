@@ -32,6 +32,7 @@ kbd {
 }
 
 .uppercase {
+  font-family: Gemetric, sans-serif;
   text-transform: uppercase;
 }
 

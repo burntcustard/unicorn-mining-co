@@ -3,17 +3,14 @@
 use smallvec::SmallVec;
 
 use crate::npc::shared::approach_pickup::PickupRequirement;
-use crate::npc::shared::combat_flight::AttackWeapon;
-use crate::npc::shared::combat_flight::attack_weapon;
+use crate::npc::shared::combat_flight::{AttackWeapon, attack_weapon};
 use crate::npc::shared::flight_recovery::PROJECTILE_EVASION_TIME;
-use crate::npc::shared::forecast_contact::ContactPrediction;
-use crate::npc::shared::forecast_contact::HeldControls;
-use crate::npc::shared::forecast_contact::MAX_PROJECTILE_FORECASTS;
-use crate::npc::shared::forecast_contact::contact_forecast;
+use crate::npc::shared::forecast_contact::{
+    ContactPrediction, HeldControls, MAX_PROJECTILE_FORECASTS, contact_forecast,
+};
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::{SIGHT_RANGE, clear_sight};
-use crate::npc::shared::pilot::{FlightContext, ProjectileDodge};
-use crate::npc::shared::pilot::{Movement, Pilot};
+use crate::npc::shared::pilot::{FlightContext, Movement, Pilot, ProjectileDodge};
 use crate::npc::shared::ship_status::{as_ship, as_station};
 use crate::npc::shared::steering::heading_error;
 use crate::objects::projectile::Projectile;
@@ -27,7 +24,7 @@ use super::clearance;
 use super::controller::{
     Activity, Controller, DEMAND_PICKUP_GRACE, MinerEnvironment, PocketEscape,
 };
-use super::ore_selection as targets;
+use super::ore_selection::wanted_pickup;
 
 pub(super) struct DemandPickup {
     pub(super) item: Option<i64>,
@@ -94,34 +91,31 @@ impl Controller {
         }
     }
 
-    pub(super) fn checked_demand_pickup(
+    pub(super) fn checked_demand_pickup<E: MinerEnvironment>(
         &mut self,
         ship: ShipMotion,
         preferred: Option<i64>,
         remaining: f64,
         catalog: &Catalog,
-        environment: &mut impl MinerEnvironment,
+        environment: &mut E,
     ) -> Option<(Movement, Input)> {
-        let eligible = |item: &crate::simulation::game_object::GameObject| {
-            crate::npc::shared::approach_pickup::eligible(item)
-                && item.mined
-                && item
-                    .resource
-                    .is_some_and(|ore| targets::wanted(ore, catalog))
-        };
-        if let Some(item) = preferred
-            .and_then(|id| environment.item(id))
-            .filter(|item| eligible(item))
-        {
-            let pickup = Movement::pickup(item.id, item.position, item.velocity);
-            if let Some((input, _)) = environment.verified_pickup(
+        let mut verify = |pickup: Movement, environment: &mut E| {
+            let (input, _) = environment.verified_pickup(
                 self.ship_id,
                 &mut self.pilot,
                 &pickup,
                 PickupRequirement::Within(remaining),
-            ) {
-                return Some((pickup, input));
-            }
+            )?;
+            Some((pickup, input))
+        };
+        if let Some(item) = preferred.and_then(|id| environment.item(id))
+            && wanted_pickup(item, catalog)
+            && let Some(catch) = verify(
+                Movement::pickup(item.id, item.position, item.velocity),
+                environment,
+            )
+        {
+            return Some(catch);
         }
         let reach = ship.model_radius * 3.8;
         let mut nearby: Vec<_> = environment
@@ -130,7 +124,7 @@ impl Controller {
                 let distance = ship.position.distance_squared(item.position);
                 (Some(item.id) != preferred
                     && distance < reach.powi(2)
-                    && eligible(item)
+                    && wanted_pickup(item, catalog)
                     && environment.clear_view(ship.position, item.position, item.id))
                 .then(|| {
                     (
@@ -144,15 +138,10 @@ impl Controller {
             left.total_cmp(right)
                 .then_with(|| a.ignore_id.cmp(&b.ignore_id))
         });
-        nearby.into_iter().take(3).find_map(|(_, pickup)| {
-            let (input, _) = environment.verified_pickup(
-                self.ship_id,
-                &mut self.pilot,
-                &pickup,
-                PickupRequirement::Within(remaining),
-            )?;
-            Some((pickup, input))
-        })
+        nearby
+            .into_iter()
+            .take(3)
+            .find_map(|(_, pickup)| verify(pickup, environment))
     }
 
     pub(super) fn return_home(
@@ -193,8 +182,24 @@ impl Controller {
             });
         }
         let bypass = self.return_bypass.take().and_then(|bypass| {
+            let pirate = environment.ship(self.state.cargo_demand_from?)?;
+            let pirate = &pirate.craft.object;
+            let waypoint = bypass.point - ship.position;
+            let keep_waypoint = if bypass.can_rejoin {
+                // Leave the detour as soon as the pirate clears the route home.
+                let homeward = (home - ship.position).normalized();
+                let crossing = clearance::pirate_crossing(pirate) - ship.position;
+                (pirate.position - ship.position).dot(homeward) > 0.0
+                    && crossing.cross(homeward).abs()
+                        < ship.radius + pirate.radius + ship.model_radius * 2.0
+            } else {
+                // Don't turn back to a rejoin point we just skimmed past.
+                ship.velocity.dot(waypoint) > 0.0
+                    || waypoint.length_squared() > (ship.model_radius * 2.0).powi(2)
+            };
             if now < bypass.until
-                && ship.position.distance_squared(bypass.point) > (ship.model_radius * 1.3).powi(2)
+                && keep_waypoint
+                && waypoint.length_squared() > (ship.model_radius * 1.3).powi(2)
             {
                 return Some(bypass);
             }
@@ -203,9 +208,7 @@ impl Controller {
             if !bypass.can_rejoin || !clearance::departure_blocked(ship, home, environment) {
                 return None;
             }
-            let pirate = environment.ship(self.state.cargo_demand_from?)?;
-            let point =
-                clearance::return_bypass_rejoin(ship, home, &pirate.craft.object, environment)?;
+            let point = clearance::return_bypass_rejoin(ship, home, pirate, environment)?;
             Some(ReturnBypass {
                 point,
                 until: now + 5.0,
@@ -244,14 +247,18 @@ impl Controller {
             self.return_flank = None;
             previous = (stalled || now >= until).then_some(direction);
         }
-        // A route around rock can keep the ship moving sideways before it
-        // starts closing on home. Keep that route while it has momentum.
+        // A rock can deflect the ship sideways after the initial departure.
+        // Recheck the exit when almost all remaining speed is across the route.
+        let drifting_across = distance > ship.radius * 22.0
+            && ship.velocity.length_squared() < 40.0_f64.powi(2)
+            && ship.velocity.dot(home - ship.position).abs() <= distance;
         let stalled_on_route =
             now - progress.1 > 2.4 && ship.velocity.length_squared() < 18.0_f64.powi(2);
         if self.state.cargo_demanded
             && (previous.is_some()
                 || stalled_on_route
-                || first_turn && clearance::departure_blocked(ship, home, environment))
+                || (first_turn || drifting_across)
+                    && clearance::departure_blocked(ship, home, environment))
         {
             *progress = (distance, now);
             if let Some(point) = clearance::return_flank(ship, home, previous, environment) {
@@ -298,6 +305,14 @@ impl Controller {
             && distance > ship.radius * 22.0;
         movement.evade_fire = self.state.cargo_demanded && distance > ship.model_radius * 6.0;
         movement.hostile_pursuer = self.attack_warning;
+        // Compensate for drift from the last catch on the way home.
+        // Leave the final approach to the station pilot.
+        if full
+            && movement.controls.is_none()
+            && distance > self.state.home.radius + ship.model_radius * 7.0
+        {
+            movement.position -= ship.velocity * 0.8;
+        }
         if movement.evade_fire && movement.controls.is_some() {
             movement.position = home;
         }

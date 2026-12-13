@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::npc::roles::marauder::{self, MarauderEnvironment, MarauderSpawn};
-use crate::npc::sector::flight_context::flight_context;
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::sector::world_access::add_ammunition;
 use crate::npc::shared::pilot::{FlightContext, Movement};
@@ -45,9 +44,8 @@ impl MarauderEnvironment for WorldAccess<'_, '_> {
     }
 
     fn flight_context(&mut self, id: i64, target: Option<i64>) -> FlightContext<'_> {
-        flight_context(
+        self.state.flight_context(
             self.world.running,
-            self.state.obstacles.entry(id).or_default(),
             id,
             &Movement {
                 target_id: target.unwrap_or_default(),

@@ -166,14 +166,14 @@ pub struct Avoidance {
 }
 
 impl Avoidance {
-    pub fn avoid(
+    pub fn avoid<'a>(
         &mut self,
         ship: ShipMotion,
         rules: NpcMovement,
         heading: Vector,
         thrust: f64,
         turn: f64,
-        obstacles: &[Obstacle],
+        obstacles: impl IntoIterator<Item = &'a Obstacle>,
     ) -> (f64, f64) {
         let thrust = restart_thrust(ship, thrust);
         let reach = ship.maximum_speed.max(ship.velocity.length()) * rules.prediction_time
@@ -182,7 +182,7 @@ impl Avoidance {
         self.nearby.clear();
         self.nearby.extend(
             obstacles
-                .iter()
+                .into_iter()
                 .filter(|object| {
                     let travel = object.velocity.length() * rules.prediction_time
                         + object.acceleration.length()

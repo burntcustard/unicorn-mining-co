@@ -49,8 +49,14 @@
     --ui-color: #e6f;
   }
 
-  :where(.ui-surface) p {
+  :where(.ui-surface) p,
+  .ui-tooltip-content,
+  .ui-input {
     font-family: system-ui, sans-serif;
+    text-transform: none;
+  }
+
+  :where(.ui-surface) p {
     line-height: 1.65;
     color: #bbc;
   }
@@ -168,7 +174,8 @@
     max-width: 70ch;
 
     & ul {
-      padding-left: 20px;
+      padding-left: 0;
+      list-style: none;
       columns: 2;
     }
   }
@@ -404,7 +411,6 @@
     transform: translateY(-50%);
     z-index: 10;
     color: #eef;
-    font-family: system-ui, sans-serif;
     white-space: pre;
     pointer-events: none;
   }
@@ -455,7 +461,6 @@
     background: none;
     border: 2px solid var(--ui-line);
     color: inherit;
-    font-family: system-ui, sans-serif;
 
     &:focus-visible {
       border-color: var(--ui-color);

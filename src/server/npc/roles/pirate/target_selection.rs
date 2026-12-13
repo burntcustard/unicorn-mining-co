@@ -46,8 +46,7 @@ impl Pirate {
             }
             waiting |= held;
             if let Some(item) = loose
-                && (nearest.is_none()
-                    || nearest.is_some_and(|(id, _)| Some(id) != self.loot_target))
+                && nearest.is_none_or(|(id, _)| Some(id) != self.loot_target)
             {
                 let distance = ship.motion.position.distance_squared(item.position);
                 if Some(id) == self.loot_target || distance < best {

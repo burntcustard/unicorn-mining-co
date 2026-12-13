@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type * as Vec from '../../src/client/utilities/vector.ts';
+import { minerWorkload } from './options.ts';
 
 /*
  * Count confirmed pickups once per item. Missing targets or another actor's
@@ -216,6 +217,7 @@ export async function readNPCReport({
   end,
   trip,
   allowEarlyCompletion = false,
+  captureTicks,
 }: {
   shipId: number;
   scenario: string;
@@ -224,6 +226,7 @@ export async function readNPCReport({
   end: number;
   trip?: { id: number; startTick: number; endTick: number };
   allowEarlyCompletion?: boolean;
+  captureTicks?: { start: number; end: number };
 }) {
   const manifest = JSON.parse(
     await readFile(
@@ -244,8 +247,14 @@ export async function readNPCReport({
     items: number;
     simulationStep?: number;
     launchStationRotation?: number | null;
+    prelaunchTicks?: number | null;
     maximumActive: number;
     deposited: number;
+    requestedMiners?: number;
+    workloadStartTick?: number;
+    minerHomes?: Vec.Value[];
+    minerActivity?: MinerActivity[];
+    catchupBatches?: { tick: number; ticks: number }[];
     events: {
       At: number;
       Tick?: number;
@@ -316,7 +325,9 @@ export async function readNPCReport({
       ? event.tick >= trip.startTick &&
         event.tick <= trip.endTick &&
         (event.shipId === trip.id || event.kind === 'external-pickup')
-      : event.at >= start && event.at <= end,
+      : captureTicks
+        ? event.tick > captureTicks.start && event.tick <= captureTicks.end
+        : event.at >= start && event.at <= end,
   );
   const launch = captureEvents.find((event) => event.kind === 'launch');
   const dock = captureEvents.find(
@@ -338,9 +349,44 @@ export async function readNPCReport({
     validateNPCActivity({
       scenario,
       maximumActive: data.maximumActive,
+      requestedMiners: data.requestedMiners,
       events,
       captureEvents,
     });
+  }
+
+  const workload = minerWorkload(scenario);
+  let mining: ReturnType<typeof summarizeMinerWorkload> | undefined;
+
+  if (workload) {
+    assert(
+      captureTicks &&
+        Number.isSafeInteger(captureTicks.start) &&
+        Number.isSafeInteger(captureTicks.end) &&
+        captureTicks.end > captureTicks.start,
+      'Expected a positive miner capture in simulation ticks',
+    );
+    assert(
+      Array.isArray(data.minerActivity) &&
+        data.minerActivity.length > 0 &&
+        Array.isArray(data.catchupBatches),
+      'Expected authoritative miner activity and catchup batches',
+    );
+
+    mining = summarizeMinerWorkload({
+      activity: data.minerActivity,
+      catchupBatches: data.catchupBatches,
+      events,
+      captureEvents,
+      ...captureTicks,
+      simulationStep: data.simulationStep,
+    });
+
+    assert.equal(
+      mining.maximumRoster,
+      workload.active ? workload.count : 0,
+      'The measured window must reach the requested miner roster',
+    );
   }
 
   return {
@@ -348,6 +394,7 @@ export async function readNPCReport({
     ...data,
     events,
     captureEvents,
+    ...(mining && { mining }),
     fullTripSeconds:
       launch && dock ? secondsBetween(launch, dock, data.simulationStep) : null,
     collection: collectionProgress({
@@ -362,15 +409,34 @@ export async function readNPCReport({
 export function validateNPCActivity({
   scenario,
   maximumActive,
+  requestedMiners,
   events,
   captureEvents,
 }: {
   scenario: string;
   maximumActive: number;
+  requestedMiners?: number;
   events: { kind: string }[];
   captureEvents: { kind: string }[];
 }) {
-  if (scenario === 'miner-active') {
+  const workload = minerWorkload(scenario);
+
+  if (workload) {
+    assert.equal(
+      requestedMiners,
+      workload.count,
+      'The fixture must match the requested miner workload',
+    );
+    assert.equal(
+      maximumActive,
+      workload.active ? workload.count : 0,
+      'The miner roster must reach the requested size',
+    );
+
+    if (!workload.active) {
+      assert.equal(events.length, 0, 'The control must have no miner activity');
+    }
+  } else if (scenario === 'miner-active') {
     assert.equal(
       maximumActive,
       1,
@@ -406,6 +472,132 @@ export function validateNPCActivity({
       'An idle fixture must not collect its items',
     );
   }
+}
+
+type MinerActivity = {
+  tick: number;
+  roster: number;
+  airborne: number;
+  pirates: number;
+  collectors: number;
+};
+
+function summarizeMinerWorkload({
+  activity,
+  catchupBatches,
+  events,
+  captureEvents,
+  start,
+  end,
+  simulationStep,
+}: {
+  activity: MinerActivity[];
+  catchupBatches: { tick: number; ticks: number }[];
+  events: { tick?: number; kind: string; shipId: number }[];
+  captureEvents: { tick?: number; kind: string; shipId: number }[];
+  start: number;
+  end: number;
+  simulationStep?: number;
+}) {
+  assert(
+    Number.isFinite(simulationStep) && simulationStep > 0,
+    'Expected an authoritative simulation step',
+  );
+
+  let current: MinerActivity = {
+    tick: start,
+    roster: 0,
+    airborne: 0,
+    pirates: 0,
+    collectors: 0,
+  };
+
+  const occupiedTicks = { roster: 0, airborne: 0, pirates: 0, collectors: 0 };
+  let previousTick = start;
+  let maximumRoster = 0;
+
+  const accumulateThrough = (tick: number) => {
+    const elapsed = tick - previousTick;
+
+    if (elapsed > 0) maximumRoster = Math.max(maximumRoster, current.roster);
+    occupiedTicks.roster += elapsed * current.roster;
+    occupiedTicks.airborne += elapsed * current.airborne;
+    occupiedTicks.pirates += elapsed * current.pirates;
+    occupiedTicks.collectors += elapsed * current.collectors;
+    previousTick = tick;
+  };
+
+  for (const transition of activity) {
+    if (transition.tick > end) break;
+    const unchangedThrough = transition.tick - 1;
+
+    if (unchangedThrough > previousTick) {
+      accumulateThrough(unchangedThrough);
+    }
+
+    current = transition;
+  }
+
+  const ticks = end - start;
+
+  accumulateThrough(end);
+  const catchups = catchupBatches.filter(
+    ({ tick }) => tick > start && tick <= end,
+  );
+  const catchupTicks = catchups.reduce((sum, { ticks }) => sum + ticks - 1, 0);
+  const mean = (role: keyof typeof occupiedTicks) => occupiedTicks[role] / ticks;
+
+  const count = (kind: string) => {
+    const matching = captureEvents.filter((event) => event.kind === kind);
+
+    return {
+      events: matching.length,
+      miners: new Set(matching.map((event) => event.shipId)).size,
+    };
+  };
+
+  const launches = new Map<number, number>();
+  const firstPickupSeconds = new Map<number, number>();
+
+  for (const event of events) {
+    if (event.tick > end) break;
+
+    if (event.kind === 'launch') launches.set(event.shipId, event.tick);
+
+    if (event.kind === 'pickup' && !firstPickupSeconds.has(event.shipId)) {
+      const launched = launches.get(event.shipId);
+
+      if (launched !== undefined) {
+        firstPickupSeconds.set(
+          event.shipId,
+          (event.tick - launched) * simulationStep,
+        );
+      }
+    }
+  }
+
+  assert(
+    launches.size >= maximumRoster,
+    `Expected at least ${maximumRoster} distinct miner launches by capture end`,
+  );
+
+  return {
+    gameplaySeconds: ticks * simulationStep,
+    updateCalls: ticks - catchupTicks,
+    catchupBatches: catchups.length,
+    catchupTicks,
+    maximumRoster,
+    meanRoster: mean('roster'),
+    meanAirborne: mean('airborne'),
+    meanPirates: mean('pirates'),
+    meanCollectors: mean('collectors'),
+    split: count('split'),
+    mined: count('mine'),
+    pickedUp: count('pickup'),
+    docked: count('dock'),
+    destroyed: count('destroyed'),
+    firstPickupSeconds: collectionTimes([...firstPickupSeconds.values()]),
+  };
 }
 
 /*

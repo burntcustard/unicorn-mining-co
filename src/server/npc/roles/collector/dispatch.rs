@@ -97,19 +97,12 @@ impl CollectorDispatch {
                 let mut items = observe_items(station, rules, environment.items());
                 station.check_at = station_check(tick, step, rules, || environment.sample());
                 if items.len() >= rules.minimum_items {
-                    let mut assigned: HashSet<i64> = environment
+                    let assigned: HashSet<_> = environment
                         .assigned(station.home_id)
+                        .chain(station.queue.iter().flatten())
                         .filter(|item| !item.taken)
                         .map(|item| item.id)
                         .collect();
-                    assigned.extend(
-                        station
-                            .queue
-                            .iter()
-                            .flatten()
-                            .filter(|item| !item.taken)
-                            .map(|item| item.id),
-                    );
                     items.retain(|item| !assigned.contains(&item.id));
                     let home = station.home.position;
                     items.sort_unstable_by(|a, b| {
@@ -118,12 +111,10 @@ impl CollectorDispatch {
                             .then_with(|| a.id.cmp(&b.id))
                     });
                     let mut items = items.into_iter();
-                    loop {
-                        let trip: Vec<_> = items.by_ref().take(capacity).collect();
-                        if trip.is_empty() {
-                            break;
-                        }
-                        station.queue.push_back(trip);
+                    while !items.as_slice().is_empty() {
+                        station
+                            .queue
+                            .push_back(items.by_ref().take(capacity).collect());
                     }
                 }
             }
@@ -154,13 +145,12 @@ impl CollectorDispatch {
             return;
         }
         let size = catalog.simulation.region_size;
-        let mut pending = Vec::new();
-        for item in environment.items().filter(|item| dispatchable(item)) {
-            let region = cell_at(item.position, size);
-            if self.regions.insert(region) {
-                pending.push(region);
-            }
-        }
+        let pending: Vec<_> = environment
+            .items()
+            .filter(|item| dispatchable(item))
+            .map(|item| cell_at(item.position, size))
+            .filter(|&region| self.regions.insert(region))
+            .collect();
         let range = rules.operating_radius + SQRT_2 * size;
         for (x, y) in pending {
             for (id, home) in
@@ -233,7 +223,7 @@ fn observe_items<'a>(
         {
             continue;
         }
-        items.push(object.into());
+        items.push(object);
         if radius > 0.0 && station.seen.contains(&object.id) {
             groups
                 .entry(cell_at(object.position, radius))
@@ -241,7 +231,7 @@ fn observe_items<'a>(
                 .push(object.position);
         }
     }
-    items.retain(|item: &PickupItem| {
+    items.retain(|item| {
         if station.seen.contains(&item.id) {
             return true;
         }
@@ -263,7 +253,7 @@ fn observe_items<'a>(
         false
     });
     station.seen = seen;
-    items
+    items.into_iter().map(PickupItem::from).collect()
 }
 
 #[cfg(test)]

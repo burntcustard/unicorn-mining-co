@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::npc::sector::flight_context::flight_context;
-use crate::npc::shared::perception::ObstacleSnapshot;
+use crate::npc::sector::SectorNpcs;
 use crate::npc::shared::perception::{Obstacle, clear_segment};
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::shared::route_waypoint::{RouteOptions, RoutePlan};
@@ -65,10 +64,10 @@ fn miner_leaves_room_for_the_turn_at_a_pickup_detour() {
     ship.craft.object.spin = -1.27928;
     let movement = Movement::pickup(item_id, destination, Vector::ZERO);
     let mut pilot = Pilot::miner();
-    let mut snapshot = ObstacleSnapshot::default();
+    let mut npcs = SectorNpcs::new(0, &catalog);
     let mut highest_speed: f64 = 0.0;
     for index in 0..8 {
-        let context = flight_context(&fixture.running, &mut snapshot, id, &movement);
+        let context = npcs.access.flight_context(&fixture.running, id, &movement);
         let (thrust, turn) = pilot.steer(context, &movement);
         if index == 0 {
             let bend = pilot.route_waypoint.expect("rock requires a detour");

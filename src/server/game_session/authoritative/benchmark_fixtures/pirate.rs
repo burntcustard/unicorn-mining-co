@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::npc::sector::flight_context::{AttackContextOptions, attack_context};
 use crate::npc::shared::combat_flight::attack_weapon;
 use crate::npc::shared::combat_flight::{AttackOptions, AttackWeapon};
-use crate::npc::shared::perception::ObstacleSnapshot;
+use crate::npc::shared::perception::{ObstacleGeometryCache, ObstacleSnapshot};
 use crate::npc::shared::pilot::Pilot;
 use crate::objects::craft::{CargoObject, InstalledModule};
 use crate::objects::item::Item;
@@ -52,6 +52,7 @@ struct Encounter {
     ships: [i64; 4],
     pilots: [Pilot; 3],
     obstacles: [ObstacleSnapshot; 3],
+    obstacle_geometry: ObstacleGeometryCache,
     start: Option<(u64, u64)>,
     destroyed_ships: Vec<i64>,
     hits: Vec<Hit>,
@@ -259,6 +260,7 @@ impl AuthoritativeSession {
                 ships,
                 pilots: Default::default(),
                 obstacles: Default::default(),
+                obstacle_geometry: Default::default(),
                 start: None,
                 destroyed_ships: Vec::new(),
                 hits: Vec::new(),
@@ -324,6 +326,7 @@ impl AuthoritativeSession {
                 let context = attack_context(
                     running,
                     &mut encounter.obstacles[slot],
+                    &mut encounter.obstacle_geometry,
                     AttackContextOptions {
                         ship_id: id,
                         target_id: target.id,

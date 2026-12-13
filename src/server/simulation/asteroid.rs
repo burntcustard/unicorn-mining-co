@@ -251,8 +251,7 @@ impl Asteroid {
         self.segments.get().map(Vec::as_slice)
     }
 
-    /// Read geometry for diagnostics without replacing the deferred collider.
-    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+    /// Read prepared segments without replacing the deferred collider.
     pub(crate) fn cached_segments(&self) -> Option<&[AsteroidSegment]> {
         self.segments.get().map(Vec::as_slice)
     }

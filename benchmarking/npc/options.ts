@@ -16,7 +16,29 @@ const scenarios = [
   ...collectionScenarios,
 ] as const;
 
-const availableScenarios = [...scenarios, 'miner-empty', 'miner-active'];
+const minerCounts = [4, 16, 64] as const;
+const scaledMinerScenarios = minerCounts.flatMap((count) => [
+  `miner-empty-${count}`,
+  `miner-active-${count}`,
+]);
+const availableScenarios = [
+  ...scenarios,
+  'miner-empty',
+  'miner-active',
+  ...scaledMinerScenarios,
+];
+
+export function minerWorkload(scenario: string) {
+  const count = minerCounts.find(
+    (count) =>
+      scenario === `miner-active-${count}` ||
+      scenario === `miner-empty-${count}`,
+  );
+
+  return count === undefined
+    ? null
+    : { count, active: scenario === `miner-active-${count}` };
+}
 
 export function parseNPCOptions({ args }: { args: string[] }) {
   const { values } = parseArgs({
@@ -25,6 +47,7 @@ export function parseNPCOptions({ args }: { args: string[] }) {
       scenario: { type: 'string', default: 'all' },
       seconds: { type: 'string', default: '30' },
       warmup: { type: 'string', default: '15' },
+      'gameplay-time': { type: 'boolean', default: false },
       repetitions: { type: 'string', default: '3' },
       concurrency: { type: 'string', default: '1' },
       seed: { type: 'string', default: '1' },
@@ -53,6 +76,10 @@ export function parseNPCOptions({ args }: { args: string[] }) {
     )
   ) {
     throw new Error(`Choose scenarios: all, ${availableScenarios.join(', ')}`);
+  }
+
+  if (values['gameplay-time'] && !selected.every(minerWorkload)) {
+    throw new Error('Gameplay time requires scaled miner scenarios');
   }
 
   if (!Number.isFinite(seconds) || seconds < 5 || seconds > 120) {
@@ -111,6 +138,7 @@ export function parseNPCOptions({ args }: { args: string[] }) {
       : [...new Set(selected)],
     seconds,
     warmup,
+    gameplayTime: values['gameplay-time'],
     repetitions,
     concurrency,
     seed,

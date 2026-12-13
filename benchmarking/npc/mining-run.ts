@@ -189,7 +189,7 @@ async function showShift(
       const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
 
       view.setProgress(
-        `Time ${clock}   Trip ${Math.max(1, trip)}/5   Mined ${mined}   Collected ${collected}   Sold ${sold}\nNet unicredits/min ${netUnicreditsPerMinute.toFixed(1)} (target >${targetNetUnicreditsPerMinute})   Repairs ${repairCount} · Cost ${repairCost} UC`,
+        `Time ${clock}   Trip ${Math.max(1, trip)}/5   Mined ${mined}   Collected ${collected}   Sold ${sold}\nNet unicredits/min ${netUnicreditsPerMinute.toFixed(1)} (target >${targetNetUnicreditsPerMinute})   Repairs ${repairCount}   Cost ${repairCost} UC`,
       );
     } else {
       assert.equal(kind, 2, 'Unknown mining watch record');
