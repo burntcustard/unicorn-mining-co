@@ -28,11 +28,10 @@ class Element {
   clientWidth = 160;
   width = 0;
   height = 0;
-  tabIndex = 0;
-  focused = false;
+  ariaPressed = 'false';
   onchange?: () => void;
-  onclick?: () => void;
-  onkeydown?: (event: { key: string; preventDefault: () => void }) => void;
+  commandForElement?: Element;
+  oncommand?: () => void;
   private descendants = new Map<string, Element>();
 
   set innerHTML(html: string) {
@@ -60,9 +59,6 @@ class Element {
   setAttribute(name: string, value: string) {
     this.attributes[name] = value;
   }
-  focus() {
-    this.focused = true;
-  }
   getContext() {
     return context;
   }
@@ -75,19 +71,6 @@ class OptionElement extends Element {
     this.value = value;
   }
 }
-
-const pressKey = (element: Element, key: string) => {
-  let prevented = false;
-
-  element.onkeydown!({
-    key,
-    preventDefault: () => {
-      prevented = true;
-    },
-  });
-
-  assert(prevented);
-};
 
 class Path {
   moveTo() {}
@@ -114,10 +97,19 @@ const controls = new Map(
     '#power-plant-comparison',
   ].map((selector) => [selector, new Element()]),
 );
+
+const tabs = ['modules', 'comparison', 'power-plant-comparison'].map((id) => {
+  const tab = controls.get(`#${id}-tab`)!;
+
+  tab.commandForElement = controls.get(`#${id}-panel`);
+  return tab;
+});
+
 let observers = 0;
 
 Object.assign(globalThis, {
   document: {
+    querySelectorAll: () => tabs,
     querySelector: (selector: string) => controls.get(selector),
     createElement: () => new Element(),
   },
@@ -197,44 +189,37 @@ try {
       .map(({ id }) => id),
   );
 
-  comparisonTab.onclick!();
+  comparisonPanel.oncommand!();
   assert.equal(modulePanel.hidden, true);
   assert.equal(moduleControls.hidden, true);
   assert.equal(comparisonPanel.hidden, false);
   assert.equal(powerPlantPanel.hidden, true);
-  assert.equal(comparisonTab.attributes['aria-selected'], 'true');
-  assert.equal(moduleTab.tabIndex, -1);
+  assert.equal(comparisonTab.ariaPressed, 'true');
+  assert.equal(moduleTab.ariaPressed, 'false');
   assert(comparison.children.length > 0, 'comparison is rendered');
   const thrusterHeading = comparison.children[0];
 
-  pressKey(comparisonTab, 'ArrowRight');
+  powerPlantPanel.oncommand!();
   assert.equal(comparisonPanel.hidden, true);
   assert.equal(powerPlantPanel.hidden, false);
-  assert.equal(powerPlantTab.attributes['aria-selected'], 'true');
-  assert.equal(powerPlantTab.tabIndex, 0);
-  assert.equal(powerPlantTab.focused, true);
+  assert.equal(powerPlantTab.ariaPressed, 'true');
   assert(powerPlantComparison.children.length > 0);
   const powerPlantHeading = powerPlantComparison.children[0];
 
-  pressKey(powerPlantTab, 'Home');
+  modulePanel.oncommand!();
   assert.equal(modulePanel.hidden, false);
   assert.equal(moduleControls.hidden, false);
   assert.equal(comparisonPanel.hidden, true);
   assert.equal(powerPlantPanel.hidden, true);
-  assert.equal(moduleTab.attributes['aria-selected'], 'true');
-  assert.equal(moduleTab.focused, true);
+  assert.equal(moduleTab.ariaPressed, 'true');
   assert.equal(folder.value, 'thrusters', 'switching tabs preserves filters');
 
-  pressKey(moduleTab, 'End');
+  powerPlantPanel.oncommand!();
   assert.equal(powerPlantPanel.hidden, false);
   assert.equal(powerPlantComparison.children[0], powerPlantHeading);
-  pressKey(powerPlantTab, 'ArrowRight');
-  assert.equal(modulePanel.hidden, false, 'forward navigation wraps');
-  pressKey(moduleTab, 'ArrowLeft');
-  assert.equal(powerPlantPanel.hidden, false, 'backward navigation wraps');
-  comparisonTab.onclick!();
+  comparisonPanel.oncommand!();
   assert.equal(comparison.children[0], thrusterHeading);
-  moduleTab.onclick!();
+  modulePanel.oncommand!();
 
   models.checked = true;
   models.onchange!();

@@ -1,13 +1,13 @@
 import { ConfirmationDialog } from './confirmation-dialog';
 
-export const SavesPanel = () => (
-  <div class="ui-screen ui-surface ui-backdrop h-full grid">
+export const SavesPanel = (hasSave: boolean) => (
+  <div id="saves" class="ui-screen ui-surface ui-backdrop h-full grid">
     <div class="ui-panel ui-card grid gap-6">
       <header class="flex items-center justify-between gap-6 flex-wrap">
         <h2 class="uppercase text-xl" id="saves-heading">
           Saves
         </h2>
-        <button class="uppercase ui-button" data-back>
+        <button commandfor="ui" command="--back" class="uppercase ui-button">
           Back
         </button>
       </header>
@@ -28,15 +28,27 @@ export const SavesPanel = () => (
           />
         </label>
         <div class="gap-2 flex flex-wrap items-center" data-action-group>
-          <button class="uppercase ui-button" data-copy>
+          <button
+            commandfor="saves"
+            command="--copy"
+            disabled={!hasSave}
+            class="uppercase ui-button"
+          >
             Copy
           </button>
-          <button class="uppercase ui-button" data-clear>
+          <button
+            commandfor="clear-save"
+            command="show-modal"
+            disabled={!hasSave}
+            class="uppercase ui-button"
+          >
             Clear save
           </button>
           <button
+            commandfor="saves"
+            command="--reveal"
+            disabled={!hasSave}
             class="uppercase ui-button ui-button-toggle"
-            data-reveal
             aria-pressed="false"
           >
             <span>Reveal</span>
@@ -46,7 +58,10 @@ export const SavesPanel = () => (
             class="ui-status ml-auto text-right"
             role="status"
             data-save-status
-          />
+          >
+            {!hasSave &&
+              'Connecting to create a pilot, or import an existing private ID.'}
+          </p>
         </div>
         <p>
           Clear Save removes your access to a pilot and all game progress. Keep
@@ -67,7 +82,7 @@ export const SavesPanel = () => (
           />
         </label>
         <div class="gap-4 flex flex-wrap items-center" data-action-group>
-          <button class="uppercase ui-button" type="button" data-verify>
+          <button class="uppercase ui-button" type="submit">
             Verify ID
           </button>
           <p

@@ -111,7 +111,11 @@
     margin-top: 20px;
   }
 
-  .hud-stores > [data-store='power'] > button {
+  .hud-stores .ui-tooltip {
+    --ui-color: #fff;
+  }
+
+  .hud-stores > [data-store='power'] > .ui-tooltip {
     grid-column: 1 / -1;
   }
 
@@ -161,12 +165,12 @@
     margin-inline-end: 72px;
   }
 
-  .hud-fuel > button {
+  .hud-fuel > .ui-tooltip {
     grid-column: 2;
     justify-self: center;
   }
 
-  .hud-fuel > :not(button) {
+  .hud-fuel > :not(.ui-tooltip) {
     margin-block-end: 6px;
   }
 

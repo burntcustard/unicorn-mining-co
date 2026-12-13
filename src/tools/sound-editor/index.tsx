@@ -12,29 +12,24 @@ export default (
             <p class="text-muted text-xs">UNICORN MINING CO.</p>
             <h1 class="text-lg">Sound Editor</h1>
           </div>
-          <div
-            class="editor-navigation compact-controls grid flex-none gap-1"
-            role="tablist"
-            aria-orientation="vertical"
-          >
+          <div class="editor-navigation compact-controls grid flex-none gap-1">
             <button
               id="events-tab"
               class="text-xs"
-              type="button"
-              role="tab"
+              commandfor="events"
+              command="--tab"
               aria-controls="events"
-              aria-selected="true"
+              aria-pressed="true"
             >
               Sound events
             </button>
             <button
               id="continuous-tab"
               class="text-xs"
-              type="button"
-              role="tab"
+              commandfor="continuous"
+              command="--tab"
               aria-controls="continuous"
-              aria-selected="false"
-              tabindex="-1"
+              aria-pressed="false"
             >
               Continuous sounds
             </button>
@@ -82,7 +77,13 @@ export default (
             </p>
             <fieldset id="event" class="sound-list" disabled />
           </div>
-          <button id="new-event" class="flex-none mt-2" type="button" disabled>
+          <button
+            id="new-event"
+            class="flex-none mt-2"
+            commandfor="event-create"
+            command="--new"
+            disabled
+          >
             New sound event
           </button>
           <form
@@ -100,19 +101,14 @@ export default (
             <button id="event-create-submit" type="submit">
               Create
             </button>
-            <button id="event-create-cancel" type="button">
+            <button type="button" commandfor="event-create" command="--cancel">
               Cancel
             </button>
           </form>
         </div>
       </aside>
-      <main class="content">
-        <section
-          id="continuous"
-          role="tabpanel"
-          aria-labelledby="continuous-tab"
-          hidden
-        >
+      <main id="editor" class="content">
+        <section id="continuous" aria-labelledby="continuous-tab" hidden>
           <h2 id="continuous-heading" class="text-lg">
             Continuous sounds
           </h2>
@@ -120,7 +116,12 @@ export default (
             id="continuous-actions"
             class="sound-toolbar flex flex-wrap items-center gap-3 mt-4"
           >
-            <button id="continuous-play" type="button" disabled>
+            <button
+              id="continuous-play"
+              commandfor="continuous-parameters"
+              command="--play"
+              disabled
+            >
               Start continuous preview
             </button>
           </div>
@@ -140,27 +141,39 @@ export default (
             class="sound-parameters flex flex-col mt-4"
           />
         </section>
-        <section id="events" role="tabpanel" aria-labelledby="events-tab">
+        <section id="events" aria-labelledby="events-tab">
           <h2 id="events-heading" class="text-lg" />
           <div
             id="event-actions"
             class="sound-toolbar flex flex-wrap items-center gap-3 mt-4"
           >
-            <button id="event-play" type="button" title="Play event" disabled>
+            <button
+              id="event-play"
+              commandfor="sound-visualizer"
+              command="--play"
+              title="Play event"
+              disabled
+            >
               ▶︎
             </button>
-            <button id="add-layer" type="button" disabled>
+            <button id="add-layer" commandfor="layers" command="--add" disabled>
               Add layer
             </button>
-            <button id="load-layer" type="button" disabled>
+            <button
+              id="load-layer"
+              commandfor="layer-picker"
+              command="--load"
+              disabled
+            >
               Add saved layer
             </button>
-            <button id="save" type="button" disabled>
+            <button id="save" commandfor="editor" command="--save" disabled>
               Save
             </button>
             <button
               id="event-reset"
-              type="button"
+              commandfor="event"
+              command="--reset"
               title="Discard all unsaved changes to this sound event"
               disabled
             >
@@ -182,7 +195,7 @@ export default (
             <button id="layer-create-submit" type="submit">
               Save layer
             </button>
-            <button id="layer-create-cancel" type="button">
+            <button type="button" commandfor="layer-create" command="--cancel">
               Cancel
             </button>
           </form>

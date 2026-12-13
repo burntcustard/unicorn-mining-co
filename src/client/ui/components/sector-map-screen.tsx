@@ -15,7 +15,7 @@ export const SectorMapScreen = () => (
       <p role="status">Loading sector map…</p>
     </div>
     <footer class="sector-map-footer flex flex-wrap items-center justify-between gap-3 text-muted text-sm uppercase">
-      <button type="button" class="ui-control uppercase" data-close-sector-map>
+      <button commandfor="ui" command="--back" class="ui-control uppercase">
         <kbd />
         <span>Close</span>
       </button>

@@ -175,6 +175,7 @@ const telemetry = createTelemetry({
 const chat = createChat({
   element: hud.element,
   network,
+  input: playerInput,
   onCargoRelease: cargoRelease,
   onTyping: (typing) => setMenuInput(typing || Boolean(ui.current)),
 });
@@ -292,8 +293,6 @@ canvas.addEventListener('pointerleave', clearPointer);
 
 const regionalObjects = new Map<number, SimulationObject>();
 
-let stationMarkers: { position: Vec.Value; radius: number }[] = [];
-
 let shellSector = network.sectorName;
 
 const materialize = ({ entity }: { entity: SimulationObject }) => {
@@ -312,10 +311,6 @@ const refreshReplication = () => {
 
   const entities = [...network.world.entities.values()];
 
-  stationMarkers = [
-    ...entities.filter((entity) => entity instanceof Station),
-    ...network.stationMarkers.values(),
-  ];
   const wanted = new Set(entities.map(({ id }) => id));
 
   entities.forEach((entity) => {
@@ -859,6 +854,7 @@ const gameLoop = GameLoop({
         target: targeting.target,
         objects: game.sprites,
         stationMarkers: network.stationMarkers,
+        nextPortal: sectorMap?.nextPortal(network.mapMarkers),
         asteroidPositions: network.asteroidPositions,
         mapMarkers: network.mapMarkers,
         poses: remotePoses,
@@ -870,8 +866,7 @@ const gameLoop = GameLoop({
           game.uiVisible,
       });
 
-      renderUI(view, stationMarkers, {
-        nextPortal: sectorMap?.nextPortal(network.mapMarkers),
+      renderUI(view, {
         shipDestroyed: network.shipDestroyed && !observedShip,
         shipStranded: network.shipStranded,
       });

@@ -35,7 +35,7 @@ export default (
         </label>
         <select id="sector" />
         <p id="parameters" class="text-muted text-xs mt-4" />
-        <button id="fit" type="button" class="mt-4">
+        <button commandfor="canvas" command="--fit" class="mt-4">
           Fit view
         </button>
         <fieldset class="mt-6">

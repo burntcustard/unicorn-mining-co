@@ -1,9 +1,9 @@
 export const DockSidebar = () => (
   <div class="ui-scroll" data-sidebar role="complementary">
+    <p class="text-muted mt-4" data-ship-required hidden>
+      You do not own any ships.
+    </p>
     <div data-overview>
-      <p class="text-muted mt-4" data-ship-required hidden>
-        You do not own any ships.
-      </p>
       <dl class="dock-overview-stats gap-4 mb-8 grid">
         <dt class="uppercase">Hull</dt>
         <dd data-hull-total />
@@ -21,18 +21,23 @@ export const DockSidebar = () => (
         <dd data-power-storage />
       </dl>
       <nav class="grid gap-3 mt-6 uppercase">
-        <button class="ui-button flex items-center justify-between" data-refuel>
+        <button
+          commandfor="dock"
+          command="--refuel"
+          class="ui-button flex items-center justify-between"
+        >
           Refuel
           <span data-fuel-price />
         </button>
         <button
+          commandfor="dock"
+          command="--repair-all"
           class="ui-button flex items-center justify-between"
-          data-repair-all
         >
           Repair all
           <span data-repair-total />
         </button>
-        <button class="ui-button" data-hull-paint>
+        <button commandfor="dock" command="--hull-paint" class="ui-button">
           Hull paint
         </button>
       </nav>

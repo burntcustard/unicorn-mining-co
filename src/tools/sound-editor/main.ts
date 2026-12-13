@@ -892,12 +892,13 @@ const renderLayers = () => {
     if (effects.length > detailedLayerLimit) {
       const edit = document.createElement('button');
 
-      edit.type = 'button';
+      edit.command = '--edit';
+      edit.commandForElement = header;
       edit.textContent = 'Edit';
       edit.title = `Edit layer ${index + 1}`;
       edit.setAttribute('aria-expanded', 'false');
 
-      edit.addEventListener('click', () => {
+      header.oncommand = () => {
         if (!controls) {
           controls = createControls();
           card.append(controls);
@@ -907,77 +908,73 @@ const renderLayers = () => {
 
         edit.textContent = controls.hidden ? 'Edit' : 'Hide';
         edit.setAttribute('aria-expanded', String(!controls.hidden));
-      });
+      };
 
       header.append(edit);
     }
 
-    for (const [text, action] of [
-      ['Play layer', () => previewEffect({ layerIndex: index })],
-      [
-        'Save layer',
-        () => {
-          if (!card.querySelector('[aria-invalid="true"]')) {
-            beginLayerSave(effects[index]);
-          }
-        },
-      ],
-      [
-        'Reset',
-        () => {
-          if (state.saved === undefined) {
-            effects.splice(index, 1);
-            renderLayers();
-          } else {
-            const restored: SoundEffect = JSON.parse(state.saved);
-
-            layerStates.set(restored, state);
-            effects[index] = restored;
-
-            if (controls) {
-              const replacement = createControls();
-
-              replacement.hidden = controls.hidden;
-              controls.replaceWith(replacement);
-              controls = replacement;
-            }
-          }
-
-          changed();
-        },
-      ],
-      [
-        'Duplicate',
-        () => {
-          effects.splice(index + 1, 0, { ...effects[index] });
-          renderLayers();
-          changed();
-        },
-      ],
-      [
-        'Remove',
-        () => {
-          effects.splice(index, 1);
-          renderLayers();
-          changed();
-        },
-      ],
-    ] as const) {
+    for (const [command, text] of [
+      ['--play', '▶︎'],
+      ['--save', 'Save layer'],
+      ['--reset', 'Reset'],
+      ['--duplicate', 'Duplicate'],
+      ['--remove', 'Remove'],
+    ]) {
       const button = document.createElement('button');
 
-      button.type = 'button';
-      button.textContent = text === 'Play layer' ? '▶︎' : text;
-      button.disabled = text === 'Duplicate' && effects.length >= maxLayers;
+      button.commandForElement = card;
+      button.command = command;
+      button.textContent = text;
+      button.disabled =
+        command === '--duplicate' && effects.length >= maxLayers;
 
-      if (text === 'Play layer') button.title = `Play layer ${index + 1}`;
+      if (command === '--play') button.title = `Play layer ${index + 1}`;
 
-      if (text === 'Reset') {
+      if (command === '--reset') {
         button.title = 'Discard unsaved changes to this layer';
       }
 
-      button.addEventListener('click', action);
       header.append(button);
     }
+
+    card.oncommand = (event) => {
+      const { command } = event as CommandEvent;
+
+      if (command === '--play') return previewEffect({ layerIndex: index });
+
+      if (command === '--save') {
+        if (!card.querySelector('[aria-invalid="true"]')) {
+          beginLayerSave(effects[index]);
+        }
+
+        return;
+      }
+
+      if (command === '--reset' && state.saved !== undefined) {
+        const restored: SoundEffect = JSON.parse(state.saved);
+
+        layerStates.set(restored, state);
+        effects[index] = restored;
+
+        if (controls) {
+          const replacement = createControls();
+
+          replacement.hidden = controls.hidden;
+          controls.replaceWith(replacement);
+          controls = replacement;
+        }
+      } else {
+        if (command === '--duplicate') {
+          effects.splice(index + 1, 0, { ...effects[index] });
+        } else {
+          effects.splice(index, 1);
+        }
+
+        renderLayers();
+      }
+
+      changed();
+    };
 
     card.append(header);
 
@@ -1003,27 +1000,36 @@ const renderLibraryLayer = (name: string) => {
     'layer-header compact-controls flex flex-wrap items-center';
   title.className = 'text-sm mr-auto leading-tight';
   title.textContent = label;
-  save.type = play.type = add.type = reset.type = 'button';
-  save.textContent = 'Save';
-  play.textContent = '▶︎';
-  add.textContent = 'Add to event';
-  reset.textContent = 'Reset';
+
+  for (const [button, command, text] of [
+    [play, '--play', '▶︎'],
+    [save, '--save', 'Save'],
+    [reset, '--reset', 'Reset'],
+    [add, '--add', 'Add to event'],
+  ] as const) {
+    button.commandForElement = card;
+    button.command = command;
+    button.textContent = text;
+  }
+
   reset.title = 'Discard unsaved changes to this layer';
   play.title = `Play saved layer ${label}`;
-  play.addEventListener('click', () => previewEffect({ libraryLayer: name }));
-  save.addEventListener('click', () => saveLibraryLayer(name));
 
-  reset.addEventListener('click', () => {
-    documentData.unassigned[name] = JSON.parse(savedLayers.get(name)!);
-    card.replaceWith(renderLibraryLayer(name));
-    changed();
-  });
+  card.oncommand = (event) => {
+    const { command } = event as CommandEvent;
 
-  add.addEventListener('click', () => {
-    if (!card.querySelector('[aria-invalid="true"]')) {
+    if (command === '--play') return previewEffect({ libraryLayer: name });
+
+    if (command === '--save') return saveLibraryLayer(name);
+
+    if (command === '--reset') {
+      documentData.unassigned[name] = JSON.parse(savedLayers.get(name)!);
+      card.replaceWith(renderLibraryLayer(name));
+      changed();
+    } else if (!card.querySelector('[aria-invalid="true"]')) {
       openLayerPicker(documentData.unassigned[name]);
     }
-  });
+  };
 
   header.append(title, play, save, reset, add);
   libraryCards.set(name, { card, save });
@@ -1068,6 +1074,26 @@ const beginLayerSave = (effect: SoundEffect) => {
 
 let pickerLayer: SoundEffect | undefined;
 
+layerOptions.oncommand = (event) => {
+  const { source } = event as CommandEvent;
+  const name = (source as HTMLButtonElement).value;
+  const effect = pickerLayer || documentData.unassigned[name];
+  const target = pickerLayer ? name : selectedEvent;
+
+  if (
+    !effect ||
+    !documentData.effectData[target] ||
+    documentData.effectData[target].length >= maxLayers
+  ) {
+    return;
+  }
+
+  documentData.effectData[target].push({ ...effect });
+  eventSearch.value = '';
+  rebuildEventChoices();
+  selectEvent(target);
+};
+
 const renderLayerPicker = () => {
   layerOptions.replaceChildren();
   const query = layerSearch.value
@@ -1094,30 +1120,15 @@ const renderLayerPicker = () => {
     const label = labelFor(name);
 
     button.className = 'sound-option';
-    button.type = 'button';
     button.textContent = label;
     item.setAttribute('role', 'listitem');
     button.disabled =
       (pickerLayer ? documentData.effectData[name] : eventLayers()).length >=
       maxLayers;
 
-    button.addEventListener('click', () => {
-      const effect = pickerLayer || documentData.unassigned[name];
-      const target = pickerLayer ? name : selectedEvent;
-
-      if (
-        !effect ||
-        !documentData.effectData[target] ||
-        documentData.effectData[target].length >= maxLayers
-      ) {
-        return;
-      }
-
-      documentData.effectData[target].push({ ...effect });
-      eventSearch.value = '';
-      rebuildEventChoices();
-      selectEvent(target);
-    });
+    button.commandForElement = layerOptions;
+    button.command = '--select';
+    button.value = name;
 
     item.append(button);
     layerOptions.append(item);
@@ -1542,7 +1553,7 @@ const loadDocument = async () => {
   }
 };
 
-resetEvent.addEventListener('click', () => {
+event.oncommand = () => {
   if (
     !documentData ||
     librarySelected() ||
@@ -1562,9 +1573,9 @@ resetEvent.addEventListener('click', () => {
   rememberSound(selectedEvent);
   renderSelected();
   changed();
-});
+};
 
-save.addEventListener('click', async () => {
+select<HTMLElement>('#editor').oncommand = async () => {
   if (!documentData || librarySelected() || saving || invalid()) return;
   const name = currentName();
   const snapshot = fingerprint(name);
@@ -1614,23 +1625,20 @@ save.addEventListener('click', async () => {
 
     await flushSourceChanges();
   }
-});
+};
 
-newEvent.addEventListener('click', () => {
+eventCreate.oncommand = (event) => {
+  const { command } = event as CommandEvent;
+
   closeAuthoring();
+
+  if (command === '--cancel') return;
   eventName.value = '';
   eventCreate.hidden = false;
   eventName.focus();
-});
+};
 
-select('#event-create-cancel').addEventListener(
-  'click',
-  () => (eventCreate.hidden = true),
-);
-select('#layer-create-cancel').addEventListener(
-  'click',
-  () => (layerCreate.hidden = true),
-);
+layerCreate.oncommand = () => (layerCreate.hidden = true);
 
 eventCreate.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -1731,7 +1739,7 @@ layerCreate.addEventListener('submit', async (event) => {
   }
 });
 
-loadLayer.addEventListener('click', () => openLayerPicker());
+layerPicker.oncommand = () => openLayerPicker();
 layerSearch.addEventListener('input', renderLayerPicker);
 
 layerSearch.addEventListener('keydown', (event) => {
@@ -1742,9 +1750,9 @@ layerSearch.addEventListener('keydown', (event) => {
 });
 
 biting.addEventListener('change', () => updateContinuous());
-playEvent.addEventListener('click', () => previewEffect());
+waveform.oncommand = () => previewEffect();
 
-playContinuous.addEventListener('click', () => {
+continuousParameters.oncommand = () => {
   playing = !playing;
 
   if (playing) {
@@ -1758,9 +1766,9 @@ playContinuous.addEventListener('click', () => {
   }
 
   updatePlayButton();
-});
+};
 
-addLayer.addEventListener('click', () => {
+layers.oncommand = () => {
   const effect = { volume: 0.2, frequency: 440, attack: 10, decay: 200 };
 
   if (librarySelected()) return beginLayerSave(effect);
@@ -1769,61 +1777,38 @@ addLayer.addEventListener('click', () => {
   eventLayers().push(effect);
   renderLayers();
   changed();
-});
-
-const tabs = [
-  select<HTMLButtonElement>('#events-tab'),
-  select<HTMLButtonElement>('#continuous-tab'),
-];
-
-const selectTab = (index: number) => {
-  const nextTab = index === 0 ? 'events' : 'continuous';
-
-  if (nextTab === activeTab) return;
-  stopAll();
-  closeAuthoring();
-  activeTab = nextTab;
-  select(
-    nextTab === 'events' ? '#event-actions' : '#continuous-actions',
-  ).append(save, resetEvent);
-  eventPicker.hidden = nextTab !== 'events';
-  select('main').scrollTop = 0;
-
-  tabs.forEach((tab, tabIndex) => {
-    const selected = tabIndex === index;
-
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    select(tabIndex === 0 ? '#events' : '#continuous').hidden = !selected;
-    (tabIndex === 0 ? event : kind).hidden = !selected;
-  });
-
-  if (documentData) {
-    renderSelected();
-    changed();
-  }
 };
 
+const tabs = document.querySelectorAll<HTMLButtonElement>('[command="--tab"]');
+
 tabs.forEach((tab, index) => {
-  tab.addEventListener('click', () => selectTab(index));
+  const panel = tab.commandForElement as HTMLElement;
 
-  tab.addEventListener('keydown', (event) => {
-    const next =
-      event.key === 'ArrowDown' || event.key === 'ArrowRight'
-        ? (index + 1) % tabs.length
-        : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
-          ? (index + tabs.length - 1) % tabs.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? tabs.length - 1
-              : undefined;
+  panel.oncommand = () => {
+    const nextTab = index === 0 ? 'events' : 'continuous';
 
-    if (next === undefined) return;
-    event.preventDefault();
-    selectTab(next);
-    tabs[next].focus();
-  });
+    if (nextTab === activeTab) return;
+    stopAll();
+    closeAuthoring();
+    activeTab = nextTab;
+
+    tabs.forEach((button) => {
+      button.ariaPressed = String(button === tab);
+      (button.commandForElement as HTMLElement).hidden = button !== tab;
+    });
+
+    select(
+      nextTab === 'events' ? '#event-actions' : '#continuous-actions',
+    ).append(save, resetEvent);
+    eventPicker.hidden = event.hidden = nextTab !== 'events';
+    kind.hidden = nextTab === 'events';
+    select('main').scrollTop = 0;
+
+    if (documentData) {
+      renderSelected();
+      changed();
+    }
+  };
 });
 
 document.addEventListener('input', updateSave);

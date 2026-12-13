@@ -567,21 +567,22 @@ canvas.onwheel = (event) => {
   updateZoom();
 };
 
-document.querySelector<HTMLButtonElement>('#reset-rotation')!.onclick = () => {
-  state.rotation = 0;
-  persist();
-};
+canvas.oncommand = (event) => {
+  const { command } = event as CommandEvent;
 
-document.querySelector<HTMLButtonElement>('#replay-effect')!.onclick = () => {
+  if (command === '--reset-rotation') {
+    state.rotation = 0;
+    persist();
+    return;
+  }
+
   effects.length = 0;
-  addEffect({ position: Vec.create(), effect: plasmaExplosion });
-};
 
-document.querySelector<HTMLButtonElement>('#replay-autogun-effect')!.onclick =
-  () => {
-    effects.length = 0;
-    addEffect({ position: Vec.create(), effect: autogunExplosion });
-  };
+  addEffect({
+    position: Vec.create(),
+    effect: command === '--replay-effect' ? plasmaExplosion : autogunExplosion,
+  });
+};
 
 canvas.onpointermove = (event) => {
   pointer = Vec.create(event.offsetX, event.offsetY);

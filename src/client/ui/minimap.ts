@@ -1,3 +1,4 @@
+import { renderIndicator, renderTargetHexagon } from './indicators';
 import { renderLandmarkIcon } from './landmark-icon';
 import { replication } from '../../specs/replication';
 import { shipOutlines } from './ship-outline';
@@ -7,7 +8,7 @@ import { targetKinds } from './target-kinds';
 import { withAlpha } from '../utilities/color';
 import { type GameObject } from '../objects/game-object';
 import { type Pose } from '../types';
-import { type ReplicatedEntity } from '../protocol/network';
+import { type MapMarker, type ReplicatedEntity } from '../protocol/network';
 import * as Vec from '../utilities/vector';
 
 // Position-only asteroid contacts fill the radar beyond full entity loading.
@@ -25,6 +26,7 @@ export const renderMinimap = ({
   target,
   asteroidPositions,
   stationMarkers,
+  nextPortal,
   traversedWormholeIds,
   displayScale = 300 / (ctx.canvas?.clientWidth || 300),
 }: {
@@ -35,6 +37,7 @@ export const renderMinimap = ({
   target?: GameObject;
   asteroidPositions?: Vec.Value[];
   stationMarkers?: ReadonlyMap<number, ReplicatedEntity>;
+  nextPortal?: MapMarker;
   traversedWormholeIds?: ReadonlySet<number>;
   displayScale?: number;
 }) => {
@@ -94,12 +97,12 @@ export const renderMinimap = ({
     }
   });
 
-  const drawContact = (object: GameObject | ReplicatedEntity) => {
+  const drawContact = (object: GameObject | ReplicatedEntity | MapMarker) => {
     if (
       object.id === ship.id ||
       ('dead' in object && object.dead) ||
       ('buried' in object && object.buried) ||
-      object.dockedTo ||
+      ('dockedTo' in object && object.dockedTo) ||
       !targetKinds.has(object.kind!)
     ) {
       return;
@@ -108,9 +111,14 @@ export const renderMinimap = ({
     const pose = poses.get(object.id) || object;
     const offset = offsetAt(pose.position);
 
+    const waypoint = object === nextPortal;
+    const targeted = object.id === target?.id;
+
     let markerRadius: number;
 
-    if (object.id === target?.id) {
+    if (waypoint) {
+      markerRadius = 0;
+    } else if (targeted) {
       markerRadius = 14 * displayScale + iconStrokeWidth;
     } else if (object.kind === 'asteroid' || object.kind === 'item') {
       markerRadius = asteroidRadius + iconStrokeWidth;
@@ -118,13 +126,22 @@ export const renderMinimap = ({
       markerRadius = iconRadius + iconStrokeWidth * 1.5;
     }
 
-    if (Vec.lengthSquared(offset) > (148 + markerRadius) ** 2) return;
+    if (Vec.lengthSquared(offset) > (148 + markerRadius) ** 2) {
+      if (waypoint || object.kind === 'station') {
+        renderIndicator({
+          ctx,
+          offset,
+          radius: 148,
+          displayScale,
+          ship: center.position,
+          target: object,
+        });
+      }
 
-    if (
-      object.kind === 'asteroid' &&
-      asteroidPositions &&
-      object.id !== target?.id
-    ) {
+      return;
+    }
+
+    if (object.kind === 'asteroid' && asteroidPositions && !targeted) {
       return;
     }
 
@@ -133,25 +150,13 @@ export const renderMinimap = ({
     ctx.lineWidth = iconStrokeWidth;
     ctx.lineJoin = 'round';
 
-    if (object.id === target?.id) {
-      ctx.beginPath();
-
-      for (let i = 0; i < 6; i++) {
-        const angle = (i * Math.PI) / 3;
-
-        ctx.lineTo(
-          Math.cos(angle) * 13 * displayScale,
-          Math.sin(angle) * 13 * displayScale,
-        );
-      }
-
-      ctx.closePath();
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = iconStrokeWidth * 3;
-      ctx.stroke();
-      ctx.strokeStyle = '#e6f';
-      ctx.lineWidth = iconStrokeWidth;
-      ctx.stroke();
+    if (waypoint || targeted) {
+      renderTargetHexagon({
+        ctx,
+        displayScale,
+        outline,
+        color: waypoint ? colors.orange[2] : '#e6f',
+      });
     }
 
     ctx.strokeStyle = outline;
@@ -189,8 +194,14 @@ export const renderMinimap = ({
     ctx.restore();
   };
 
-  objects.forEach(drawContact);
+  objects.forEach((object) => {
+    if (object.id !== nextPortal?.id) drawContact(object);
+  });
+
   stationMarkers?.forEach(drawContact);
+
+  // The radar reaches farther than the full gate entity loads.
+  if (nextPortal) drawContact(nextPortal);
 
   if (ship.dockedTo) {
     ctx.restore();

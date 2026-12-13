@@ -2,7 +2,7 @@ import { ChatPanel } from '../components/hud/chat-panel';
 import { senderColor } from '../sender-color';
 import { playSound } from '../../audio/sound-loader';
 import './chat.css';
-import { createScreen, query } from './ui';
+import { elementFromHtml } from '../components/element';
 import { type NetworkClient } from '../../network/network';
 import { JumpGate } from '../../objects/jump-gate';
 import { type GameObject } from '../../objects/game-object';
@@ -24,6 +24,7 @@ export const createChat = ({
   element,
   network,
   onTyping,
+  input: controls = {},
   onCargoRelease = () => {},
 }: {
   element: HTMLElement;
@@ -38,57 +39,18 @@ export const createChat = ({
     | 'requestGateAccess'
   >;
   onTyping: (typing: boolean) => void;
+  input?: { cargoRelease?: boolean };
   onCargoRelease?: (active: boolean) => void;
 }) => {
-  const { element: panel } = createScreen(ChatPanel());
-  const log = query(panel, '.chat-log');
-  const cargoAction = query(panel, '[data-cargo-release]');
-  const release = query<HTMLButtonElement>(panel, '.cargo-release');
+  const panel = elementFromHtml(ChatPanel());
+  const log = panel.querySelector<HTMLElement>('.chat-log');
+  const cargoAction = panel.querySelector<HTMLElement>('[data-cargo-release]');
+  const release = panel.querySelector<HTMLButtonElement>('.cargo-release');
   const [releaseKey, releaseMode] =
     release.querySelectorAll<HTMLElement>('kbd > span');
 
-  let releaseHeld = false;
-
-  const setCargoRelease = (active: boolean) => {
-    if (
-      active === releaseHeld ||
-      (active && (release.disabled || panel.hidden))
-    ) {
-      return;
-    }
-
-    releaseHeld = active;
-    onCargoRelease(active);
-  };
-
-  release.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || release.disabled || panel.hidden) return;
-    release.setPointerCapture(event.pointerId);
-    setCargoRelease(true);
-  });
-
-  const stopCargoRelease = () => {
-    setCargoRelease(false);
-    release.blur();
-  };
-
-  ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'].forEach((type) =>
-    release.addEventListener(type, stopCargoRelease),
-  );
-
-  release.addEventListener('keydown', (event) => {
-    if (![' ', 'Enter'].includes(event.key)) return;
-    event.preventDefault();
-
-    if (!event.repeat) setCargoRelease(true);
-  });
-
-  release.addEventListener('keyup', (event) => {
-    if ([' ', 'Enter'].includes(event.key)) stopCargoRelease();
-  });
-
-  const template = query<HTMLTemplateElement>(panel, 'template');
-  const input = query<HTMLInputElement>(panel, 'input');
+  const template = panel.querySelector('template');
+  const input = panel.querySelector('input');
   const buttons =
     panel.querySelectorAll<HTMLButtonElement>('.chat-tabs button');
   const received = new WeakSet<object>();
@@ -111,19 +73,24 @@ export const createChat = ({
 
   const finishPending = (text: string) => {
     if (!pending) return;
-    query(pending.element, 'button > span').textContent = text;
+    pending.element.querySelector('button > span').textContent = text;
     pending = undefined;
   };
 
-  buttons.forEach((button, index) => {
-    button.addEventListener('click', () => {
-      channel = index;
-      buttons.forEach((tab, at) =>
-        tab.setAttribute('aria-pressed', String(at === channel)),
-      );
-      button.blur();
-    });
-  });
+  panel.oncommand = (event) => {
+    const { command, source } = event as CommandEvent;
+
+    if (command === '--release') {
+      if (!panel.hidden && !release.disabled) {
+        onCargoRelease(!controls.cargoRelease);
+      }
+    } else {
+      channel = command === '--global' ? 1 : 0;
+      buttons.forEach((tab, at) => (tab.ariaPressed = String(at === channel)));
+    }
+
+    (source as HTMLButtonElement).blur();
+  };
 
   element.append(panel);
   input.addEventListener('focus', () => onTyping(true));
@@ -193,7 +160,7 @@ export const createChat = ({
           !jumpGateDialog.closingInterrupted.includes(message.text)
         ) {
           if (jumpGateDialog.accessGranted.includes(message.text)) {
-            query(pending.element, 'button > span').textContent =
+            pending.element.querySelector('button > span').textContent =
               'Access granted';
           } else {
             finishPending('Access unavailable');
@@ -213,28 +180,27 @@ export const createChat = ({
 
       const pirate = network.world.entities.get(cargoDemand!);
 
-      const cargoHidden =
-        channel !== 0 ||
-        !pirate ||
-        pirate.dead ||
-        !ship ||
-        ship.dead ||
-        !!ship.dockedTo ||
-        !!ship.transitTime;
-
-      if (cargoAction.hidden !== cargoHidden) cargoAction.hidden = cargoHidden;
-      const releaseDisabled =
-        cargoHidden ||
-        !ship.cargoContents.some(
+      const flying = ship && !ship.dead && !ship.dockedTo && !ship.transitTime;
+      const cargoHidden = channel !== 0 || !pirate || pirate.dead || !flying;
+      const canRelease =
+        (controls.cargoRelease || !cargoHidden) &&
+        flying &&
+        ship.cargoContents.some(
           (object: GameObject) =>
             object.item &&
             (object.rounds === undefined ||
               object.rounds === object.item.rounds),
         );
 
-      if (release.disabled !== releaseDisabled) {
-        release.disabled = releaseDisabled;
-      }
+      if (controls.cargoRelease && !canRelease) onCargoRelease(false);
+
+      if (cargoAction.hidden !== cargoHidden) cargoAction.hidden = cargoHidden;
+      const disabled = cargoHidden || !canRelease;
+      const active = String(!!controls.cargoRelease);
+
+      if (release.disabled !== disabled) release.disabled = disabled;
+
+      if (release.ariaPressed !== active) release.ariaPressed = active;
 
       const cargoKeys = bindingLabel(defaultKeybindings.cargoRelease);
 
@@ -289,24 +255,24 @@ export const createChat = ({
 
       entries.forEach(({ message, element }) => {
         if (message instanceof JumpGate) {
-          const button = query<HTMLButtonElement>(element, 'button');
+          const button = element.querySelector('button');
 
           // Historical requests stay disabled, even when this gate is eligible again.
           if (!button.disabled) {
             button.disabled = message !== target || !canRequest;
 
             if (message.openingTarget === 1) {
-              query(button, 'span').textContent = 'Access granted';
+              button.querySelector('span').textContent = 'Access granted';
             }
           }
 
-          const key = query(button, 'kbd');
+          const key = button.querySelector('kbd');
 
           if (key.textContent !== accessKeys) key.textContent = accessKeys;
 
           if (message === target && !button.disabled) access = button;
         } else {
-          const sender = query(element, 'strong');
+          const sender = element.querySelector('strong');
           const color = senderColor(
             message.senderRole,
             message.sender === network.displayName,
@@ -328,11 +294,11 @@ export const createChat = ({
         const line = template.content.firstElementChild!.cloneNode(
           true,
         ) as HTMLElement;
-        const button = query<HTMLButtonElement>(line, 'button');
+        const button = line.querySelector('button');
         const entry = { message: gate, channel: 0, element: line };
 
         if (entries.some(({ message }) => message === gate)) {
-          line.removeChild(query(line, 'p'));
+          line.removeChild(line.querySelector('p'));
         } else {
           // Every client chooses the same greeting template for this gate.
           const greetings = jumpGateDialog.greeting;
@@ -342,13 +308,15 @@ export const createChat = ({
                 greetings.length
             ];
 
-          query(line, 'strong').textContent = `${gate.name}: `;
-          query(line, 'p > span').textContent = greeting
+          line.querySelector('strong').textContent = `${gate.name}: `;
+          line.querySelector('p > span').textContent = greeting
             .replace('{player}', () => network.displayName || 'pilot')
             .replace('{destination}', () => gate.destinationName);
         }
 
-        button.addEventListener('click', () => {
+        button.commandForElement = line;
+
+        line.oncommand = () => {
           if (
             !button.disabled &&
             !panel.hidden &&
@@ -358,14 +326,14 @@ export const createChat = ({
             finishPending('Access unavailable');
             pending = entry;
             button.disabled = true;
-            query(button, 'span').textContent = 'Access pending';
+            button.querySelector('span').textContent = 'Access pending';
             network.requestGateAccess(gate.id);
           }
 
           button.blur();
-        });
+        };
 
-        query(button, 'kbd').textContent = accessKeys;
+        button.querySelector('kbd').textContent = accessKeys;
         entries.push(entry);
         access = button;
         greetingAdded = true;

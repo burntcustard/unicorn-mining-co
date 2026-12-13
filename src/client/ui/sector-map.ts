@@ -1,3 +1,9 @@
+import {
+  mapLabelSize,
+  renderIndicator,
+  renderTargetHexagon,
+} from './indicators';
+import { colors } from '../../specs/colors';
 import { senderColor } from './sender-color';
 import { type Ship } from '../objects/ship';
 import { type Pose } from '../types';
@@ -19,6 +25,7 @@ export const renderSectorMap = ({
   poses,
   mapCenter,
   mapMarkers,
+  nextPortal,
   traversedWormholeIds,
   displayName,
   displayScale,
@@ -29,11 +36,13 @@ export const renderSectorMap = ({
   poses: Map<number, Pose>;
   mapCenter: Vec.Value;
   mapMarkers: MapMarker[];
+  nextPortal?: MapMarker;
   traversedWormholeIds?: ReadonlySet<number>;
   displayName: string;
   displayScale: number;
   range?: number;
 }) => {
+  const pose = poses.get(ship.id) || ship;
   const scale = 296 / range;
   const iconRadius = 7 * displayScale;
   const outline = withAlpha({ color: '#000', alpha: 0.8 });
@@ -70,7 +79,7 @@ export const renderSectorMap = ({
   ctx.lineJoin = 'round';
 
   const label = (name: string, y: number, color: string) => {
-    ctx.font = `bold ${14 * displayScale}px system-ui, sans-serif`;
+    ctx.font = `bold ${mapLabelSize * displayScale}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.lineWidth = 3 * displayScale;
@@ -108,8 +117,27 @@ export const renderSectorMap = ({
       return;
     }
 
-    const pose = marker.kind === 'ship' ? poses.get(marker.id) : undefined;
-    const position = offset(pose?.position || marker.position);
+    const contact = marker.kind === 'ship' ? poses.get(marker.id) : undefined;
+    const position = offset(contact?.position || marker.position);
+
+    const waypoint = marker.id === nextPortal?.id;
+
+    if (
+      (waypoint || marker.kind === 'station') &&
+      Vec.lengthSquared(position) >
+        (298 + (waypoint ? 0 : 10 * displayScale)) ** 2
+    ) {
+      renderIndicator({
+        ctx,
+        offset: position,
+        radius: 298,
+        displayScale,
+        ship: pose.position,
+        target: marker,
+      });
+
+      return;
+    }
 
     ctx.save();
     ctx.translate(position.x, position.y);
@@ -136,6 +164,15 @@ export const renderSectorMap = ({
       );
     } else {
       ctx.lineWidth = 2 * displayScale;
+
+      if (waypoint) {
+        renderTargetHexagon({
+          ctx,
+          displayScale,
+          outline,
+          color: colors.orange[2],
+        });
+      }
 
       renderLandmarkIcon({
         ctx,
@@ -171,7 +208,6 @@ export const renderSectorMap = ({
     return;
   }
 
-  const pose = poses.get(ship.id) || ship;
   const position = offset(pose.position);
 
   ctx.save();

@@ -5,7 +5,7 @@ export const CreditsScreen = () => (
         <h2 class="uppercase text-xl" id="credits-heading">
           Credits
         </h2>
-        <button class="uppercase ui-button" data-back>
+        <button commandfor="ui" command="--back" class="uppercase ui-button">
           Back
         </button>
       </header>

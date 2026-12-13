@@ -45,7 +45,11 @@ export default (
             <input id="spin" type="checkbox" />
             Spin
           </label>
-          <button class="text-xs mt-4" id="reset-rotation" type="button">
+          <button
+            class="text-xs mt-4"
+            commandfor="canvas"
+            command="--reset-rotation"
+          >
             Reset rotation
           </button>
           <label class="mt-4 mb-2" for="zoom">
@@ -64,10 +68,18 @@ export default (
         </fieldset>
         <fieldset class="my-4">
           <legend>Effects</legend>
-          <button class="text-xs mt-4" id="replay-effect" type="button">
+          <button
+            class="text-xs mt-4"
+            commandfor="canvas"
+            command="--replay-effect"
+          >
             Replay plasma explosion
           </button>
-          <button class="text-xs mt-4" id="replay-autogun-effect" type="button">
+          <button
+            class="text-xs mt-4"
+            commandfor="canvas"
+            command="--replay-autogun-effect"
+          >
             Replay autogun explosion
           </button>
           <label class="mt-4 mb-2">

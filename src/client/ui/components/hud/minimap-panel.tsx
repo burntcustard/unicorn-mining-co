@@ -2,17 +2,17 @@ export const MinimapPanel = () => (
   <div class="hud-map ui-card border-full" hidden>
     <div class="hud-map-toolbar">
       <div class="hud-map-zoom" inert>
-        <button class="ui-control" type="button" data-map-zoom-in>
+        <button commandfor="hud-panels" command="--zoom-in" class="ui-control">
           <kbd>+</kbd>
         </button>
-        <button class="ui-control" type="button" data-map-zoom-out>
+        <button commandfor="hud-panels" command="--zoom-out" class="ui-control">
           <kbd>-</kbd>
         </button>
       </div>
       <button
+        commandfor="hud-panels"
+        command="--toggle"
         class="ui-control"
-        type="button"
-        data-map-toggle
         aria-pressed="false"
       >
         <kbd data-map-key>Tab</kbd>

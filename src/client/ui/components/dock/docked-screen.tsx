@@ -1,9 +1,14 @@
+import { LaunchDialog } from '../dialogs/launch-dialog';
+import { RenameDialog } from '../dialogs/rename-dialog';
 import { DockInspector } from './dock-inspector';
 import { DockInstruments } from './dock-instruments';
 import { DockSidebar } from './dock-sidebar';
 
 export const DockedScreen = () => (
-  <div class="dock-screen pt-7 px-10 pb-4 ui-surface ui-backdrop h-full grid">
+  <div
+    id="dock"
+    class="dock-screen pt-7 px-10 pb-4 ui-surface ui-backdrop h-full grid"
+  >
     <header class="dock-header flex items-center justify-between gap-6">
       <div class="flex items-center gap-6">
         <span class="dock-station-icon" />
@@ -13,18 +18,18 @@ export const DockedScreen = () => (
         </div>
       </div>
       <nav class="ui-tabs h-full gap-6 uppercase flex">
-        <button class="ui-tab" data-tab="overview" aria-current="page">
-          Overview
-        </button>
-        <button class="ui-tab" data-tab="outfitting">
-          Outfitting
-        </button>
-        <button class="ui-tab" data-tab="trade">
-          Trade
-        </button>
-        <button class="ui-tab" data-tab="hangar">
-          Hangar
-        </button>
+        {['Overview', 'Outfitting', 'Trade', 'Hangar']
+          .map((label) => (
+            <button
+              commandfor="dock"
+              command="--tab"
+              class="ui-tab"
+              value={label.toLowerCase()}
+            >
+              {label}
+            </button>
+          ))
+          .join('')}
       </nav>
       <div class="ui-credits ui-heading-pair grid text-right text-outline">
         <span class="uppercase text-color text-sm">Available unicredits</span>
@@ -51,7 +56,7 @@ export const DockedScreen = () => (
       <DockInspector />
     </div>
     <footer class="dock-footer flex items-center justify-between text-muted text-sm">
-      <button class="ui-control uppercase" data-launch>
+      <button commandfor="dock" command="--launch" class="ui-control uppercase">
         <kbd>Esc</kbd>
         <span data-back-label>Launch</span>
         <canvas class="dock-launch-icon ui-icon" />
@@ -78,5 +83,8 @@ export const DockedScreen = () => (
         </span>
       </div>
     </footer>
+    <LaunchDialog />
+    <RenameDialog />
+    <dialog id="ship-sale-dialog" class="ui-card" />
   </div>
 );

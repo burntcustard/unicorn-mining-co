@@ -1,5 +1,5 @@
 /**
- * Update list markup while retaining rows with the same data-key, their focus,
+ * Update list markup while retaining rows with the same button value, their focus,
  * and canvas thumbnails. Existing nodes move without resetting browser state.
  */
 export const reconcileRows = (element: HTMLElement, html: string) => {
@@ -7,10 +7,9 @@ export const reconcileRows = (element: HTMLElement, html: string) => {
 
   template.innerHTML = html;
   const rows = new Map(
-    [...element.querySelectorAll('[data-key]')].map((row) => [
-      row.getAttribute('data-key'),
-      row,
-    ]),
+    [...element.querySelectorAll<HTMLButtonElement>('button[value]')].map(
+      (row) => [row.value, row],
+    ),
   );
 
   const patch = (target: Element, source: Element | DocumentFragment) => {
@@ -40,7 +39,7 @@ export const reconcileRows = (element: HTMLElement, html: string) => {
     let cursor = target.firstChild;
 
     for (const child of source.childNodes) {
-      const key = child instanceof Element && child.getAttribute('data-key');
+      const key = child instanceof HTMLButtonElement && child.value;
       let matching: ChildNode | undefined;
 
       if (key) {
@@ -50,7 +49,7 @@ export const reconcileRows = (element: HTMLElement, html: string) => {
         (!(child instanceof Element) ||
           (cursor instanceof Element &&
             cursor.localName === child.localName &&
-            !cursor.hasAttribute('data-key')))
+            !(cursor instanceof HTMLButtonElement && cursor.value)))
       ) {
         matching = cursor;
       }

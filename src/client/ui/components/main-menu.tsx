@@ -1,5 +1,10 @@
-export const MainMenu = () => (
-  <main class="ui-main h-full gap-6 grid px-10 pb-8">
+import pkg from '../../../../package.json' with { type: 'json' };
+
+export const MainMenu = (running = false) => (
+  <main
+    id="main-menu"
+    class={`ui-main h-full gap-6 grid px-10 pb-8${running ? ' ui-backdrop' : ''}`}
+  >
     <h1 class="uppercase ui-logo text-xl">
       Unicorn-
       <br />
@@ -13,25 +18,30 @@ export const MainMenu = () => (
       </div>
     </div>
     <nav class="ui-menu grid gap-2 leading-tight uppercase">
-      <button class="ui-choice text-xl" data-action="play">
-        <span>Play</span>
-      </button>
-      <button class="ui-choice text-xl" data-action="saves">
-        <span>Saves</span>
-      </button>
-      <button class="ui-choice text-xl" data-action="settings">
-        <span>Settings</span>
-      </button>
-      <button class="ui-choice text-xl" data-action="credits">
-        <span>Credits</span>
-      </button>
-      <button class="ui-choice text-xl" data-action="disconnect" hidden>
-        <span>Disconnect</span>
-      </button>
+      {[
+        ['play', running ? 'Resume' : 'Play'],
+        ['saves', 'Saves'],
+        ['settings', 'Settings'],
+        ['credits', 'Credits'],
+        ['disconnect', 'Disconnect'],
+      ]
+        .map(([destination, label]) => (
+          <button
+            commandfor="main-menu"
+            command={`--${destination}`}
+            class="ui-choice text-xl"
+            hidden={
+              running ? destination === 'saves' : destination === 'disconnect'
+            }
+          >
+            <span>{label}</span>
+          </button>
+        ))
+        .join('')}
     </nav>
     <canvas class="ui-preview" hidden />
     <footer class="ui-footer flex items-center gap-8 text-sm">
-      <span class="ui-version" />
+      <span class="ui-version">v{pkg.version}</span>
       <div class="gap-8 uppercase flex">
         <span class="ui-control">
           <span class="gap-1 flex items-center">
@@ -44,7 +54,7 @@ export const MainMenu = () => (
           <kbd>Enter</kbd>
           Select
         </span>
-        <span class="ui-control" data-resume-hint hidden>
+        <span class="ui-control" data-resume-hint hidden={!running}>
           <kbd>Esc</kbd>
           Resume
         </span>

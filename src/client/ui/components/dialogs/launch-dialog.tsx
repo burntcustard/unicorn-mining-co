@@ -1,12 +1,21 @@
 export const LaunchDialog = () => (
-  <dialog class="ui-card" data-launch-unavailable-dialog>
+  <dialog id="launch-dialog" class="ui-card">
     <div class="grid gap-4">
       <p>Launch unavailable. Visit the hangar to purchase a new ship.</p>
       <div class="gap-4 mt-4 flex flex-wrap" data-action-group>
-        <button class="ui-button uppercase" data-dialog-cancel>
+        <button
+          commandfor="launch-dialog"
+          command="close"
+          class="ui-button uppercase"
+        >
           Cancel
         </button>
-        <button class="ui-button uppercase" data-visit-hangar>
+        <button
+          commandfor="dock"
+          command="--tab"
+          value="hangar"
+          class="ui-button uppercase"
+        >
           Hangar
         </button>
       </div>

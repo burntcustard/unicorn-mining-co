@@ -5,8 +5,10 @@ import { itemKey, money } from './format';
 
 export const CandidateRow = ({ entry }: { entry: Module | typeof Module }) => (
   <button
+    commandfor="dock"
+    command="--select"
     class="ui-button dock-row flex items-center gap-2"
-    data-key={itemKey(entry)}
+    value={itemKey(entry)}
     style={`--ui-color:${moduleCategories.get(entry.category).color}`}
   >
     <span>{icons.get(entry.icon)}</span>

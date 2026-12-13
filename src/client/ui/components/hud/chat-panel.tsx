@@ -1,10 +1,24 @@
 export const ChatPanel = () => (
-  <div class="chat-panel ui-surface ui-card text-sm grid gap-3" hidden>
+  <div
+    id="chat"
+    class="chat-panel ui-surface ui-card text-sm grid gap-3"
+    hidden
+  >
     <div class="chat-tabs ui-tabs gap-2 text-xs uppercase flex">
-      <button class="ui-tab" aria-pressed="true">
+      <button
+        commandfor="chat"
+        command="--sector"
+        class="ui-tab"
+        aria-pressed="true"
+      >
         Sector
       </button>
-      <button class="ui-tab" aria-pressed="false">
+      <button
+        commandfor="chat"
+        command="--global"
+        class="ui-tab"
+        aria-pressed="false"
+      >
         Global
       </button>
     </div>
@@ -16,7 +30,7 @@ export const ChatPanel = () => (
           <span />
         </p>
         <div class="uppercase text-outline text-secondary">
-          <button class="ui-control" type="button">
+          <button command="--request" class="ui-control">
             <kbd />
             <span>Request access</span>
           </button>
@@ -28,7 +42,12 @@ export const ChatPanel = () => (
       class="uppercase text-outline text-secondary"
       hidden
     >
-      <button class="ui-control cargo-release" type="button">
+      <button
+        commandfor="chat"
+        command="--release"
+        class="ui-control cargo-release"
+        aria-pressed="false"
+      >
         <kbd>
           <span />
           <span />

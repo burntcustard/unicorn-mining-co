@@ -12,6 +12,8 @@ export const ProfileScreen = () => (
         id="profile-name"
         name="player-name"
         required
+        pattern="[\s\S]{1,16}"
+        title="Use at most 16 characters."
         autocomplete="nickname"
         spellcheck="false"
       />
@@ -21,10 +23,15 @@ export const ProfileScreen = () => (
         targetted by another player. It cannot be changed later.
       </p>
       <div class="gap-4 mt-4 flex flex-wrap items-center" data-action-group>
-        <button class="ui-button uppercase" type="button" data-play>
+        <button class="ui-button uppercase" type="submit">
           Play
         </button>
-        <button class="ui-button uppercase" type="button" data-back>
+        <button
+          commandfor="ui"
+          command="--back"
+          class="ui-button uppercase"
+          type="button"
+        >
           Back
         </button>
         <p class="ui-status ml-auto text-right" role="status" />

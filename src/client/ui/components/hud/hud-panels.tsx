@@ -5,7 +5,7 @@ import { TargetPanel } from './target-panel';
 import { MinimapPanel } from './minimap-panel';
 
 export const HudPanels = () => (
-  <div class="hud-panels">
+  <div id="hud-panels" class="hud-panels">
     <div
       class="hud-modules grid gap-2 uppercase text-outline text-secondary"
       hidden

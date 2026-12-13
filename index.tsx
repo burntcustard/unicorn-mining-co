@@ -24,6 +24,7 @@ export default (
       >
         CONNECTING TO GAME...
       </div>
+      <div id="ui" class="hud ui-surface" />
       <script type="module" src="src/client/background/background-boot.ts" />
       <script type="module" src="src/client/main.ts" />
     </body>

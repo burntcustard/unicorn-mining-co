@@ -654,8 +654,8 @@ disabledInput.addEventListener(
   listen,
 );
 
-document.querySelector('#fit')!.addEventListener(
-  'click',
+canvas.addEventListener(
+  'command',
   () => {
     fit();
     changed();

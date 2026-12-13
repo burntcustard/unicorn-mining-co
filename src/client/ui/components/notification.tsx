@@ -64,18 +64,26 @@ export const Notification = ({
       </div>
       <div class="hud-notification-icon">{symbol}</div>
       {dismissible && (
-        <button class="hud-notification-dismiss" type="button">
+        <button command="--dismiss" class="hud-notification-dismiss">
           <span>×</span>
         </button>
       )}
       {countdown && <div class="hud-notification-countdown" />}
       {!centered && (
-        <button type="button" class="hud-notification-expand" tabindex="-1">
+        <button
+          command="--expand"
+          class="hud-notification-expand"
+          tabindex="-1"
+        >
           ⌃
         </button>
       )}
     </div>,
   );
+
+  panel.querySelectorAll('button').forEach((button) => {
+    button.commandForElement = panel;
+  });
 
   // The HUD keeps a live text node for changing ammunition counts.
   panel.querySelector('h3').append(heading);

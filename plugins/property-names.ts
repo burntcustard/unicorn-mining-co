@@ -265,7 +265,6 @@ export const propertyNames = [
   'collections',
   'color',
   'colors',
-  'command',
   'compute',
   'contains',
   'count',

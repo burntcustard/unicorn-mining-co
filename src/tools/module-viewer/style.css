@@ -14,7 +14,7 @@
   text-align: left;
 }
 
-.module-viewer-tabs [aria-selected='true'] {
+.module-viewer-tabs [aria-pressed='true'] {
   border-color: #d6d;
   background: #435;
 }

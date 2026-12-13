@@ -19,8 +19,10 @@ export const HullGroup = ({
 }: HullGroupProps) => (
   <div class="dock-group mb-2">
     <button
+      commandfor="dock"
+      command="--select"
       class="ui-button dock-row flex items-center gap-2"
-      data-key={`hull:${index}`}
+      value={`hull:${index}`}
     >
       <canvas data-hull={index} />
       <span class="dock-row-text">Hull {hullNumber(index)}</span>

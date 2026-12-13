@@ -24,9 +24,11 @@ export const TradeRow = ({
 
   return (
     <button
+      commandfor="dock"
+      command="--trade"
       class="ui-button dock-row dock-trade-row"
       disabled={!player.ships.length}
-      data-key={`${kind}:${tradeKey(entry)}`}
+      value={`${kind}:${tradeKey(entry)}`}
       style={`--ui-color:${color}`}
       aria-disabled={
         !player.ships.length ||

@@ -13,6 +13,18 @@ const arcs: number[][] = [];
 const clips: number[][] = [];
 const translations: number[][] = [];
 let depth = 0;
+let sides = 0;
+const orangeShapes: number[] = [];
+
+class MarkerPath {
+  corners = 0;
+  moveTo() {
+    this.corners++;
+  }
+  lineTo() {}
+}
+
+Object.assign(globalThis, { Path2D: MarkerPath });
 
 const ctx = {
   clearRect() {},
@@ -22,20 +34,35 @@ const ctx = {
   restore() {
     depth--;
   },
-  beginPath() {},
+  beginPath() {
+    sides = 0;
+  },
   clip() {
     clips.push(arcs.at(-1)!);
   },
-  stroke() {},
+  stroke(path?: MarkerPath) {
+    if (ctx.strokeStyle !== colors.orange[2]) return;
+
+    if (path) {
+      orangeShapes.push(path.corners);
+    } else if (sides) {
+      orangeShapes.push(sides);
+    }
+  },
   fill() {},
   closePath() {},
-  moveTo() {},
-  lineTo() {},
+  moveTo() {
+    sides++;
+  },
+  lineTo() {
+    sides++;
+  },
   rotate() {},
   scale() {},
   strokeText() {},
   measureText() {
     return {
+      width: 52,
       actualBoundingBoxLeft: -1,
       actualBoundingBoxRight: 5,
       actualBoundingBoxAscent: 5,
@@ -203,4 +230,61 @@ for (const range of [mapRange, mapRange * 2]) {
 
   assert(lines.includes(0));
   assert(lines.includes((10000 * 296) / range));
+}
+
+// Panning changes the bearing on the map, but distances stay relative to the ship.
+const nextPortal = {
+  ...markers[4],
+  position: Vec.create(41000, 2000),
+  radius: 100,
+};
+
+for (const x of [1000, 7000, 41000]) {
+  labels.length = labelColors.length = orangeShapes.length = 0;
+
+  renderSectorMap({
+    ...options,
+    mapCenter: Vec.create(x, 2000),
+    mapMarkers: [nextPortal],
+    nextPortal,
+  });
+
+  const waypoint = labelColors.indexOf(colors.orange[2]);
+
+  if (x === 41000) {
+    assert.deepEqual(orangeShapes, [6]);
+    assert.equal(waypoint, -1);
+  } else {
+    assert.deepEqual(orangeShapes, [3]);
+    assert.equal(labels[waypoint], '40km');
+  }
+
+  assert.equal(depth, 0);
+}
+
+// Panning away can put even a nearby waypoint outside the viewport.
+for (const [distance, label] of [
+  [999, '999m'],
+  [1000, '1km'],
+  [1499, '1km'],
+  [1500, '2km'],
+] as const) {
+  const portal = {
+    ...nextPortal,
+    position: Vec.create(
+      ship.position.x + distance + nextPortal.radius,
+      ship.position.y,
+    ),
+  };
+
+  labels.length = labelColors.length = 0;
+
+  renderSectorMap({
+    ...options,
+    mapCenter: Vec.create(-40000, 0),
+    mapMarkers: [portal],
+    nextPortal: portal,
+  });
+
+  assert.equal(labels[labelColors.indexOf(colors.orange[2])], label);
 }

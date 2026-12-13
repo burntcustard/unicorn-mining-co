@@ -1,10 +1,10 @@
 export const PowerMeter = () => (
   <div class="grid items-center" data-store="power">
-    <button class="ui-tooltip gap-1">
+    <div tabindex="0" class="ui-tooltip gap-1">
       <span class="text-xs text-color">🗲</span>
       <output class="text-xs" data-power-label />
       <span class="ui-tooltip-content ui-card text-xs" id="hud-power-tooltip" />
-    </button>
+    </div>
     <div class="grid gap-1">
       <div class="ui-power-track ui-power-track-sm" data-power-storage>
         <span class="ui-power-part" />

@@ -5,12 +5,12 @@ export const CargoIndicator = () => (
       <span class="text-xs text-secondary">/&#8201;</span>
       <span class="text-xs text-secondary" data-cargo-capacity />
     </output>
-    <button class="ui-tooltip text-xs uppercase">
+    <div tabindex="0" class="ui-tooltip text-xs uppercase">
       Cargo
       <span data-cargo-full hidden>
         &nbsp;Full
       </span>
       <span class="ui-tooltip-content ui-card" id="hud-cargo-tooltip" />
-    </button>
+    </div>
   </div>
 );

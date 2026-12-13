@@ -141,14 +141,15 @@ export const checkChat = () => {
   network.world.entities.set(ship.id, ship);
 
   let releases = 0;
-  let releasing = false;
+  const controls = { cargoRelease: false };
 
   const chat = createChat({
     element: dockHud.element,
     network,
     onTyping: (value) => typing.push(value),
+    input: controls,
     onCargoRelease: (active) => {
-      releasing = active;
+      controls.cargoRelease = active;
 
       if (active) releases++;
     },
@@ -209,7 +210,7 @@ export const checkChat = () => {
 
   ship.cargoContents.push(new Item(diamond));
   chat.update(undefined, true);
-  release.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  release.click();
   const releaseRequiresDemand =
     release.disabled && releases === 0 && !release.getClientRects().length;
 
@@ -242,7 +243,7 @@ export const checkChat = () => {
   });
 
   chat.update(undefined, true);
-  release.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  release.click();
   const releaseLabel = release.querySelector('kbd')!;
   const [releaseKey, releaseMode] = releaseLabel.children;
   const divider = getComputedStyle(releaseMode);
@@ -259,19 +260,28 @@ export const checkChat = () => {
       getComputedStyle(releaseLabel).borderLeftColor &&
     release.querySelector(':scope > span')!.textContent === 'Release Cargo';
 
-  release.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter' }));
-  const releaseStopsOnKeyup = !releasing;
+  chat.update(undefined, true);
+  const releaseStaysActive =
+    controls.cargoRelease && release.ariaPressed === 'true';
+
+  release.click();
+  const secondClickStops = !controls.cargoRelease;
+
+  release.click();
 
   ship.cargoContents = [
     new SearchLight(),
     new Item(autogunAmmo, { rounds: 117 }),
   ];
   chat.update(undefined, true);
-  const releaseKeepsModulesAndOpenedAmmo = release.disabled;
+  const releaseKeepsModulesAndOpenedAmmo =
+    release.disabled &&
+    !controls.cargoRelease &&
+    release.ariaPressed === 'false';
 
   ship.cargoContents.push(new Item(autogunAmmo));
   chat.update(undefined, true);
-  const releaseAllowsUnopenedAmmo = !release.disabled;
+  const releaseAllowsUnopenedAmmo = !release.disabled && !controls.cargoRelease;
 
   const originalReleaseKeys = defaultKeybindings.cargoRelease.keys;
 
@@ -301,6 +311,10 @@ export const checkChat = () => {
   });
 
   chat.update(undefined, true);
+  controls.cargoRelease = true;
+  ship.cargoContents = [];
+  chat.update(undefined, true);
+  const releaseStopsWithoutDemand = !controls.cargoRelease;
   const releaseEndsWithDemand =
     !release.getClientRects().length && !log.querySelectorAll('p:empty').length;
 
@@ -740,12 +754,14 @@ export const checkChat = () => {
     ['releaseRequiresDemand', releaseRequiresDemand],
     ['publicDemandIsNotPersonal', publicDemandIsNotPersonal],
     ['releaseEndsWithDemand', releaseEndsWithDemand],
+    ['releaseStopsWithoutDemand', releaseStopsWithoutDemand],
     ['releaseAction', releaseAction],
     ['releaseKeepsModulesAndOpenedAmmo', releaseKeepsModulesAndOpenedAmmo],
     ['releaseAllowsUnopenedAmmo', releaseAllowsUnopenedAmmo],
     ['reboundReleaseKey', reboundReleaseKey],
     ['onlyHoldModeVisible', onlyHoldModeVisible],
-    ['releaseStopsOnKeyup', releaseStopsOnKeyup],
+    ['releaseStaysActive', releaseStaysActive],
+    ['secondClickStops', secondClickStops],
     ['gateName', gateName],
     ['distantGateSilent', distantGateSilent],
     ['greetingPersonalized', greetingPersonalized],
@@ -1241,12 +1257,9 @@ export const showroomActivation = async () => {
   };
 
   try {
-    document.querySelector('[data-key="offer:arrow"]').dispatchEvent(
-      new CustomEvent('ui-press', {
-        bubbles: true,
-        detail: new KeyboardEvent('keydown', { key: 'Enter' }),
-      }),
-    );
+    document
+      .querySelector<HTMLButtonElement>('.dock-row[value="offer:arrow"]')
+      .click();
 
     return [
       states.some(([hull, light, active]) => !hull && !light && active === 1),
@@ -2401,9 +2414,9 @@ export const checkHud = () => {
   );
 
   const storeTooltips =
-    element.querySelector('[data-store="power"] button > span')?.textContent ===
-      '🗲' &&
-    Array.from(element.querySelectorAll('.hud-stores button')).every(
+    element.querySelector('[data-store="power"] .ui-tooltip > span')
+      ?.textContent === '🗲' &&
+    Array.from(element.querySelectorAll('.hud-stores .ui-tooltip')).every(
       (button) => {
         const tooltip = button.querySelector('.ui-tooltip-content');
 
@@ -2946,7 +2959,7 @@ export const checkHud = () => {
   const zoomedMap = mapCanvas.toDataURL();
 
   mapHud.element
-    .querySelector<HTMLButtonElement>('[data-map-zoom-out]')!
+    .querySelector<HTMLButtonElement>('[command="--zoom-out"]')!
     .click();
   const mapZoomWorks =
     zoomedMap !== originalMap && mapCanvas.toDataURL() === originalMap;

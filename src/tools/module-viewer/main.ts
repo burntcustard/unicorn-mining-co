@@ -17,33 +17,6 @@ import { createModulePreview } from './model-preview';
 import { renderThrusterComparison } from './thruster-comparison';
 import { renderPowerPlantComparison } from './power-plant-comparison';
 
-const tabs = [
-  {
-    tab: document.querySelector<HTMLButtonElement>('#modules-tab')!,
-    panel: document.querySelector<HTMLElement>('#modules-panel')!,
-  },
-  {
-    tab: document.querySelector<HTMLButtonElement>('#comparison-tab')!,
-    panel: document.querySelector<HTMLElement>('#comparison-panel')!,
-    render: () =>
-      renderThrusterComparison(
-        document.querySelector<HTMLElement>('#thruster-comparison')!,
-      ),
-  },
-  {
-    tab: document.querySelector<HTMLButtonElement>(
-      '#power-plant-comparison-tab',
-    )!,
-    panel: document.querySelector<HTMLElement>(
-      '#power-plant-comparison-panel',
-    )!,
-    render: () =>
-      renderPowerPlantComparison(
-        document.querySelector<HTMLElement>('#power-plant-comparison')!,
-      ),
-  },
-];
-
 const moduleControls = document.querySelector<HTMLElement>('#module-controls')!;
 const category = document.querySelector<HTMLSelectElement>('#category')!;
 const folder = document.querySelector<HTMLSelectElement>('#folder')!;
@@ -51,43 +24,32 @@ const models = document.querySelector<HTMLInputElement>('#models')!;
 const grid = document.querySelector<HTMLDivElement>('#modules')!;
 let cleanups: (() => void)[] = [];
 
-const selectTab = (index: number) => {
-  tabs.forEach((entry, tabIndex) => {
-    const { tab, panel } = entry;
-    const selected = index === tabIndex;
+const comparisons = [
+  undefined,
+  () =>
+    renderThrusterComparison(
+      document.querySelector<HTMLElement>('#thruster-comparison')!,
+    ),
+  () =>
+    renderPowerPlantComparison(
+      document.querySelector<HTMLElement>('#power-plant-comparison')!,
+    ),
+];
 
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    panel.hidden = !selected;
+const tabs = document.querySelectorAll<HTMLButtonElement>('[command="--tab"]');
 
-    if (selected && entry.render) {
-      entry.render();
-      entry.render = undefined;
-    }
-  });
+tabs.forEach((tab, index) => {
+  const panel = tab.commandForElement as HTMLElement;
 
-  moduleControls.hidden = index !== 0;
-};
+  panel.oncommand = () => {
+    tabs.forEach((button) => {
+      button.ariaPressed = String(button === tab);
+      (button.commandForElement as HTMLElement).hidden = button !== tab;
+    });
 
-tabs.forEach(({ tab }, index) => {
-  tab.onclick = () => selectTab(index);
-
-  tab.onkeydown = (event) => {
-    const next =
-      event.key === 'ArrowDown' || event.key === 'ArrowRight'
-        ? (index + 1) % tabs.length
-        : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
-          ? (index + tabs.length - 1) % tabs.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? tabs.length - 1
-              : undefined;
-
-    if (next === undefined) return;
-    event.preventDefault();
-    selectTab(next);
-    tabs[next].tab.focus();
+    moduleControls.hidden = index !== 0;
+    comparisons[index]?.();
+    comparisons[index] = undefined;
   };
 });
 

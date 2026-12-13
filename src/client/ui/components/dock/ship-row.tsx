@@ -14,8 +14,10 @@ export const ShipRow = ({
   special,
 }: ShipRowProps) => (
   <button
+    commandfor="dock"
+    command="--select"
     class="ui-button dock-row flex items-center gap-2"
-    data-key={id}
+    value={id}
     aria-pressed={selected === id}
   >
     <canvas data-ship-thumbnail />

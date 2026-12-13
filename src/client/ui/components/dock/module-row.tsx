@@ -16,8 +16,10 @@ export const ModuleRow = ({
 
   return (
     <button
+      commandfor="dock"
+      command="--select"
       class={`ui-button dock-row flex items-center gap-2${module ? '' : ' dock-empty'}`}
-      data-key={`mount:${index}`}
+      value={`mount:${index}`}
       style={`--ui-color:${color}`}
     >
       <span>{icons.get(module ? module.icon : './empty.svg')}</span>

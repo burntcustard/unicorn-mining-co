@@ -36,7 +36,6 @@ button,
   width: auto;
 }
 
-.editor-navigation [aria-selected='true'],
 .sound-selector .sound-choice:has(:checked),
 button[aria-pressed='true'] {
   border-color: #d6d;

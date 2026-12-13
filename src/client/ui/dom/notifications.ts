@@ -202,9 +202,14 @@ export const showNotification = (options: NotificationOptions) => {
     cancelCountdown(panel);
   };
 
-  panel
-    .querySelector('.hud-notification-dismiss')
-    ?.addEventListener('click', dismiss);
+  panel.oncommand = (event) => {
+    const { command } = event as CommandEvent;
+
+    if (command === '--dismiss') return dismiss();
+    touchExpanded = !touchExpanded;
+    syncToastNotifications();
+  };
+
   const bar = panel.querySelector('.hud-notification-countdown');
 
   if (bar) {
@@ -228,13 +233,6 @@ export const showNotification = (options: NotificationOptions) => {
     if (previous) cancelCountdown(previous);
     centerNotifications.replaceChildren(panel);
   } else {
-    const expand = panel.querySelector('.hud-notification-expand');
-
-    expand.addEventListener('click', () => {
-      touchExpanded = !touchExpanded;
-      syncToastNotifications();
-    });
-
     panel.classList.add(preparingClass);
     toastNotifications.append(panel);
     toastObserver.observe(panel);

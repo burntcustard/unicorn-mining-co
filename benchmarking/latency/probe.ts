@@ -152,17 +152,12 @@ export function installLatencyClient({
       return true;
     },
     launch() {
-      const button = document.querySelector<HTMLButtonElement>('[data-launch]');
+      const button = document.querySelector<HTMLButtonElement>(
+        '[command="--launch"]',
+      );
 
       if (button && !button.disabled && button.getClientRects().length) {
-        button.dispatchEvent(
-          new PointerEvent('pointerdown', {
-            bubbles: true,
-            isPrimary: true,
-            button: 0,
-          }),
-        );
-
+        button.click();
         return true;
       }
 

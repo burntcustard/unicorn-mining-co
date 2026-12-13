@@ -340,7 +340,8 @@
     }
   }
 
-  .dock-screen:has([data-tab='trade'][aria-current='page']) .dock-workspace {
+  .dock-screen:has([command='--tab'][value='trade'][aria-current='page'])
+    .dock-workspace {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(
         400px,
         var(--dock-inspector-wide-max-width)
@@ -348,7 +349,8 @@
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .dock-screen:has([data-tab='trade'][aria-current='page']) .dock-inspector {
+  .dock-screen:has([command='--tab'][value='trade'][aria-current='page'])
+    .dock-inspector {
     grid-row: 1;
   }
 

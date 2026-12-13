@@ -1,14 +1,8 @@
-import { BindingRow } from '../components/settings/binding-row';
-import { elementFromHtml } from '../components/element';
 import { SettingsPanel } from '../components/settings/settings-panel';
-
-import { createScreen, query, ui } from './ui';
+import { createScreen } from './ui';
 import {
   bindingEntries,
-  defaultKeybindings,
-  bindingModes,
   hasBindingMode,
-  type KeyBinding,
   bindingLabel,
   saveBindings,
   resetBindings,
@@ -16,285 +10,167 @@ import {
 import {
   graphics,
   saveGraphics,
-  rendererPreference,
   saveRenderer,
-  nativeHud,
   saveNativeHud,
-  hideUi,
   saveHideUi,
-  backdropBlur,
   saveBackdropBlur,
 } from './graphics';
 
 export const createSettings = () => {
   const screen = createScreen(SettingsPanel());
-  const status = query(screen.element, '.ui-status');
-  const dialog = query<HTMLDialogElement>(
-    screen.element,
-    '[data-binding-dialog]',
-  );
-  const prompt = query(dialog, '#binding-prompt');
-  const feedback = query(dialog, '.ui-status');
+  const status = screen.element.querySelector<HTMLElement>('.ui-status');
+  const dialog =
+    screen.element.querySelector<HTMLDialogElement>('#change-binding');
+  const prompt = dialog.querySelector<HTMLElement>('#binding-prompt');
+  const feedback = dialog.querySelector<HTMLElement>('.ui-status');
   let capture = -1;
-  const bindings = query(screen.element, '[data-bindings]');
-  const moduleBindings = query(screen.element, '[data-module-bindings]');
-
-  const modeButtons: {
-    button: HTMLButtonElement;
-    binding: KeyBinding;
-    mode: KeyBinding['mode'];
-  }[] = [];
-
-  const buttons = bindingEntries.map(([label, binding], i) => {
-    const hasModes = hasBindingMode(binding);
-    const row = elementFromHtml(BindingRow({ label, hasModes }));
-    const button = query<HTMLButtonElement>(row, '[data-binding]');
-
-    button.addEventListener(
-      'ui-press',
-      () => {
-        capture = i;
-        prompt.textContent = `Press a new key for ${label}.`;
-        feedback.textContent = '';
-        dialog.returnValue = '';
-        dialog.showModal();
-      },
-      { signal: screen.signal },
-    );
-
-    if (hasModes) {
-      const choices = row.querySelectorAll<HTMLButtonElement>(
-        '.ui-binding-modes button',
-      );
-
-      bindingModes.forEach((mode, at) => {
-        const choice = choices[at];
-
-        choice.addEventListener(
-          'ui-press',
-          () => {
-            binding.mode = mode;
-            saveBindings();
-            update();
-          },
-          { signal: screen.signal },
-        );
-
-        modeButtons.push({ button: choice, binding, mode });
-      });
-    }
-
-    (hasModes || binding === defaultKeybindings.thrustBoost
-      ? moduleBindings
-      : bindings
-    ).append(row);
-    return button;
-  });
+  const bindingButtons = screen.element.querySelectorAll<HTMLButtonElement>(
+    '#controls-panel button[value]',
+  );
 
   const update = () => {
-    modeButtons.forEach(({ button, binding, mode }) =>
-      button.setAttribute('aria-pressed', String(binding.mode === mode)),
-    );
+    bindingButtons.forEach((button) => {
+      const binding = bindingEntries[Number(button.value)][1];
 
-    buttons.forEach((button, i) => {
-      button.textContent = bindingLabel(bindingEntries[i][1]);
+      if (button.command === 'show-modal') {
+        button.textContent = bindingLabel(binding);
+      } else {
+        button.ariaPressed = String(button.command === `--${binding.mode}`);
+      }
     });
   };
 
-  dialog.addEventListener(
-    'keydown',
-    (event) => {
-      if (capture < 0 || event.key === 'Enter') return;
+  dialog.onkeydown = (event) => {
+    if (capture < 0 || event.key === 'Enter') return;
 
-      if (
-        event.key === 'Control' ||
-        event.key === 'Meta' ||
-        ((event.ctrlKey || event.metaKey) &&
-          ['-', '+', '=', '0'].includes(event.key))
-      ) {
-        return;
-      }
+    if (
+      event.key === 'Control' ||
+      event.key === 'Meta' ||
+      ((event.ctrlKey || event.metaKey) &&
+        ['-', '+', '=', '0'].includes(event.key))
+    ) {
+      return;
+    }
 
-      event.stopPropagation();
+    event.stopPropagation();
 
-      if (event.repeat) {
-        event.preventDefault();
-        return;
-      }
-
-      if (['Tab', 'Escape'].includes(event.key)) return;
+    if (event.repeat) {
       event.preventDefault();
-      const key = event.key.toLowerCase();
+      return;
+    }
 
-      if (
-        ['control', 'alt', 'meta'].includes(key) ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey
-      ) {
-        feedback.textContent =
-          'That key is reserved for browser and menu navigation.';
-        return;
-      }
+    if (['Tab', 'Escape'].includes(event.key)) return;
+    event.preventDefault();
+    const key = event.key.toLowerCase();
 
-      const conflict = bindingEntries.findIndex(
-        ([, binding], i) =>
-          i !== capture &&
-          (!hasBindingMode(binding) ||
-            !hasBindingMode(bindingEntries[capture][1]) ||
-            binding.mode === bindingEntries[capture][1].mode) &&
-          binding.keys.some((bound) => bound.toLowerCase() === key),
-      );
+    if (
+      ['control', 'alt', 'meta'].includes(key) ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      feedback.textContent =
+        'That key is reserved for browser and menu navigation.';
+      return;
+    }
 
-      if (conflict >= 0) {
-        feedback.textContent = `Already assigned to ${bindingEntries[conflict][0]}. Choose another key.`;
-        return;
-      }
+    const conflict = bindingEntries.findIndex(
+      ([, binding], i) =>
+        i !== capture &&
+        (!hasBindingMode(binding) ||
+          !hasBindingMode(bindingEntries[capture][1]) ||
+          binding.mode === bindingEntries[capture][1].mode) &&
+        binding.keys.some((bound) => bound.toLowerCase() === key),
+    );
 
-      bindingEntries[capture][1].keys = [event.key];
-      capture = -1;
-      saveBindings();
-      update();
-      dialog.close('saved');
-    },
-    { signal: screen.signal },
-  );
+    if (conflict >= 0) {
+      feedback.textContent = `Already assigned to ${bindingEntries[conflict][0]}. Choose another key.`;
+      return;
+    }
 
-  query(dialog, 'button').addEventListener('ui-press', () => dialog.close(), {
-    signal: screen.signal,
+    bindingEntries[capture][1].keys = [event.key];
+    capture = -1;
+    saveBindings();
+    update();
+    dialog.close('saved');
+  };
+
+  dialog.oncommand = (event) => {
+    const { command, source } = event as CommandEvent;
+
+    if (command !== 'show-modal') return;
+    capture = Number((source as HTMLButtonElement).value);
+    prompt.textContent = `Press a new key for ${bindingEntries[capture][0]}.`;
+    feedback.textContent = '';
+    dialog.returnValue = '';
+  };
+
+  dialog.onclose = () => {
+    capture = -1;
+    status.textContent =
+      dialog.returnValue === 'saved' ? 'Binding saved.' : 'Binding unchanged.';
+  };
+
+  const tabs =
+    screen.element.querySelectorAll<HTMLButtonElement>('[command="--tab"]');
+
+  tabs.forEach((tab) => {
+    const panel = tab.commandForElement as HTMLElement;
+
+    panel.oncommand = () => {
+      status.textContent = '';
+
+      tabs.forEach((button) => {
+        button.ariaCurrent = button === tab ? 'page' : null;
+        (button.commandForElement as HTMLElement).hidden = button !== tab;
+      });
+    };
   });
 
-  dialog.addEventListener(
-    'close',
-    () => {
-      capture = -1;
-      status.textContent =
-        dialog.returnValue === 'saved'
-          ? 'Binding saved.'
-          : 'Binding unchanged.';
-    },
-    { signal: screen.signal },
-  );
+  screen.element.oncommand = (event) => {
+    const { command, source } = event as CommandEvent;
 
-  query(screen.element, '[data-back]').addEventListener('ui-press', ui.back, {
-    signal: screen.signal,
-  });
-
-  query(screen.element, '[data-reset]').addEventListener(
-    'ui-press',
-    () => {
+    if (command === '--reset') {
       capture = -1;
       resetBindings();
       update();
       status.textContent = 'Default controls restored.';
-    },
-    { signal: screen.signal },
-  );
+      return;
+    }
 
-  const tabs = [
-    {
-      button: query(screen.element, '[data-controls]'),
-      panel: query(screen.element, '[data-controls-panel]'),
-    },
-    {
-      button: query(screen.element, '[data-graphics]'),
-      panel: query(screen.element, '[data-graphics-panel]'),
-    },
-  ];
+    const binding =
+      bindingEntries[Number((source as HTMLButtonElement).value)][1];
 
-  tabs.forEach(({ button }, index) => {
-    button.addEventListener(
-      'ui-press',
-      () => {
-        status.textContent = '';
+    binding.mode = command === '--hold' ? 'hold' : 'toggle';
+    saveBindings();
+    update();
+  };
 
-        tabs.forEach(({ button, panel }, at) => {
-          panel.hidden = at !== index;
+  screen.element.onchange = (event) => {
+    const control = event.composedPath()[0] as
+      | HTMLInputElement
+      | HTMLSelectElement;
+    const name = control.getAttribute('name');
 
-          if (at === index) {
-            button.setAttribute('aria-current', 'page');
-          } else {
-            button.removeAttribute('aria-current');
-          }
-        });
-      },
-      { signal: screen.signal },
-    );
-  });
+    if (control instanceof HTMLInputElement) {
+      if (name === 'hide-ui') saveHideUi(control.checked);
 
-  screen.element
-    .querySelectorAll<HTMLInputElement>('[data-graphic]')
-    .forEach((input) => {
-      const i = Number(input.getAttribute('data-graphic'));
+      if (name === 'backdrop-blur') saveBackdropBlur(control.checked);
 
-      input.checked = Boolean(graphics[i]);
-
-      input.addEventListener(
-        'change',
-        () => {
-          graphics[i] = input.checked;
-          saveGraphics();
-        },
-        { signal: screen.signal },
-      );
-    });
-
-  const hide = query<HTMLInputElement>(screen.element, '[data-hide-ui]');
-
-  hide.checked = hideUi;
-
-  hide.addEventListener('change', () => saveHideUi(hide.checked), {
-    signal: screen.signal,
-  });
-
-  const blur = query<HTMLInputElement>(screen.element, '[data-backdrop-blur]');
-
-  blur.checked = backdropBlur;
-
-  blur.addEventListener('change', () => saveBackdropBlur(blur.checked), {
-    signal: screen.signal,
-  });
-
-  const resolution = query<HTMLSelectElement>(
-    screen.element,
-    '[data-resolution]',
-  );
-
-  resolution.value = String(graphics[3]);
-
-  resolution.addEventListener(
-    'change',
-    () => {
-      graphics[3] = Number(resolution.value);
+      if (name === 'graphic') {
+        graphics[Number(control.value)] = control.checked;
+        saveGraphics();
+      }
+    } else if (name === 'resolution') {
+      graphics[3] = Number(control.value);
       saveGraphics();
-    },
-    { signal: screen.signal },
-  );
-
-  const hudResolution = query<HTMLSelectElement>(
-    screen.element,
-    '[data-hud-resolution]',
-  );
-
-  hudResolution.value = nativeHud ? 'native' : 'world';
-  hudResolution.addEventListener(
-    'change',
-    () => saveNativeHud(hudResolution.value === 'native'),
-    { signal: screen.signal },
-  );
-
-  const renderer = query<HTMLSelectElement>(screen.element, '[data-renderer]');
-
-  renderer.value = rendererPreference;
-
-  renderer.addEventListener(
-    'change',
-    () => {
-      saveRenderer(renderer.value);
+    } else if (name === 'hud-resolution') {
+      saveNativeHud(control.value === 'native');
+    } else if (name === 'renderer') {
+      saveRenderer(control.value);
       status.textContent = 'Renderer saved. Reload the page to apply it.';
-    },
-    { signal: screen.signal },
-  );
+    }
+  };
 
   screen.update = update;
   return screen;

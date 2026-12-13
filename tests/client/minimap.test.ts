@@ -4,6 +4,18 @@ import assert from 'node:assert/strict';
 import { minimapRange, renderMinimap } from '../../src/client/ui/minimap';
 import { type GameObject } from '../../src/client/objects/game-object';
 
+class MarkerPath {
+  corners: number[][][] = [];
+  moveTo(x: number, y: number) {
+    this.corners.push([[x, y]]);
+  }
+  lineTo(x: number, y: number) {
+    this.corners.at(-1)!.push([x, y]);
+  }
+}
+
+Object.assign(globalThis, { Path2D: MarkerPath });
+
 const contacts: number[][] = [];
 const rotations: number[] = [];
 const scales: number[][] = [];
@@ -60,8 +72,10 @@ const ctx = {
     fills.push([...points]);
     fillColors.push(this.fillStyle as string);
   },
+  strokeText() {},
   measureText() {
     return {
+      width: 44,
       actualBoundingBoxLeft: -1,
       actualBoundingBoxRight: 5,
       actualBoundingBoxAscent: 5,
@@ -71,11 +85,19 @@ const ctx = {
   fillText(this: CanvasRenderingContext2D, text: string) {
     labels.push({ text, color: this.fillStyle as string });
   },
-  stroke(this: CanvasRenderingContext2D) {
+  stroke(this: CanvasRenderingContext2D, path?: MarkerPath) {
+    if (path) {
+      assert.deepEqual(
+        path.corners.map((corner) => corner.length),
+        [3, 3, 3, 3, 3, 3],
+        'six separate two-line corners',
+      );
+    }
+
     draws.push('stroke');
 
     strokes.push({
-      points: [...points],
+      points: path?.corners.flat() ?? [...points],
       width: this.lineWidth,
       color: this.strokeStyle as string,
     });
@@ -403,15 +425,16 @@ for (const kind of [
     `${kind}: contacts include a 2px dark border`,
   );
   const highlight = targeted.strokes.filter(
-    ({ points, color }) => points.length === 6 && color === '#e6f',
+    ({ points, color }) => points.length === 18 && color === '#e6f',
   );
 
-  assert.equal(highlight.length, 1, `${kind}: target highlight is a hexagon`);
+  assert.equal(
+    highlight.length,
+    1,
+    `${kind}: target highlight has six open corners`,
+  );
   assert.deepEqual(
-    targeted.strokes.filter(
-      ({ points }) =>
-        points.length !== 6 || Math.hypot(points[0][0], points[0][1]) !== 13,
-    ),
+    targeted.strokes.filter(({ points }) => points.length !== 18),
     normal.strokes,
     `${kind}: targeting preserves the icon outline and color`,
   );
@@ -487,7 +510,7 @@ for (const clientWidth of [300, 150]) {
             ((148 + markerRadius + overlap) * minimapRange) / 148,
         );
 
-        contacts.length = 0;
+        contacts.length = labels.length = 0;
 
         renderMinimap({
           ctx,
@@ -498,10 +521,27 @@ for (const clientWidth of [300, 150]) {
         });
 
         assert.equal(
-          contacts.length,
-          overlap < 0 ? 2 : 1,
+          contacts[1]?.[0] > 148,
+          overlap < 0,
           `${clientWidth}px ${kind}${targeted ? ' target' : ''}: only fully outside markers are culled`,
         );
+
+        if (kind === 'station' && overlap > 0) {
+          assert.equal(labels.length, 1);
+          assert.equal(labels[0].color, colors.green[2]);
+          assert.match(labels[0].text, /^[34]km$/);
+          assert.deepEqual(contacts[1], [148 / displayScale - 8, 0]);
+          const arrow = strokes.findLast(
+            ({ color }) => color === colors.green[2],
+          )!;
+
+          assert.equal(arrow.width, 2);
+          assert.deepEqual(arrow.points, [
+            [5, 0],
+            [0, -5],
+            [0, 5],
+          ]);
+        }
       }
     }
   }
@@ -575,4 +615,49 @@ for (const dockedTo of [station.id, undefined]) {
     'a docked ship also loses its target highlight',
   );
   assert.equal(depth, 0, 'docking preserves balanced canvas transforms');
+}
+
+// The selected gate can enter radar range before its full entity loads.
+const nextPortal = {
+  id: 303,
+  kind: 'jumpGate' as const,
+  position: { x: ship.position.x + 2700, y: 0 },
+  radius: 100,
+  definitionId: '',
+  name: '',
+  color: '',
+};
+
+for (const kind of ['jumpGate', 'wormhole'] as const) {
+  const portal = object(nextPortal.id, kind, nextPortal.position.x);
+
+  for (const target of [undefined, portal]) {
+    strokes.length = 0;
+
+    renderMinimap({
+      ctx,
+      ship,
+      objects: target ? [portal] : [],
+      target,
+      poses: new Map(),
+      nextPortal: { ...nextPortal, kind },
+    });
+
+    assert.equal(
+      strokes.filter(({ color }) => color === colors.red[2]).length,
+      1,
+      'the portal ring is drawn once',
+    );
+    assert.deepEqual(
+      strokes
+        .filter(
+          ({ points, color }) =>
+            points.length === 18 &&
+            (color === colors.orange[2] || color === '#e6f'),
+        )
+        .map(({ color }) => color),
+      [colors.orange[2]],
+      'the waypoint hexagon takes priority over normal targeting',
+    );
+  }
 }

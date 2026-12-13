@@ -1,3 +1,4 @@
+import { paintColors } from '../../../../specs/colors';
 import { HangarActions } from './hangar-actions';
 
 export const DockInspector = () => (
@@ -28,7 +29,13 @@ export const DockInspector = () => (
       <p class="mt-4" data-market-disabled hidden>
         Market disabled as you have no ship to store items in.
       </p>
-      <button class="ui-button mt-4 uppercase" data-purchase-ship hidden>
+      <button
+        commandfor="dock"
+        command="--tab"
+        value="hangar"
+        class="ui-button mt-4 uppercase"
+        hidden
+      >
         Purchase ship
       </button>
       <p class="ui-status mt-4" role="status" data-hangar-status hidden />
@@ -75,35 +82,53 @@ export const DockInspector = () => (
       </div>
       <div class="grid gap-2 text-color mt-6 uppercase" data-actions>
         <button
+          commandfor="dock"
+          command="--item"
+          value="FIX"
           class="ui-button flex items-center justify-between"
-          data-command="FIX"
         >
           Repair
           <span data-repair />
         </button>
-        <button class="ui-button" data-command="REMOVE">
+        <button
+          commandfor="dock"
+          command="--item"
+          value="REMOVE"
+          class="ui-button"
+        >
           Remove
         </button>
-        <button class="ui-button" data-command="EQUIP">
+        <button
+          commandfor="dock"
+          command="--item"
+          value="EQUIP"
+          class="ui-button"
+        >
           Equip
         </button>
         <button
+          commandfor="dock"
+          command="--item"
+          value="SELL"
           class="ui-button flex items-center justify-between"
-          data-command="SELL"
         >
           Sell
           <span data-sale />
         </button>
         <button
+          commandfor="dock"
+          command="--item"
+          value="BUY"
           class="ui-button flex items-center justify-between"
-          data-command="BUY"
         >
           <span data-buy-label>Buy</span>
           <span data-price />
         </button>
         <button
+          commandfor="dock"
+          command="--item"
+          value="BUY_AMMO"
           class="ui-button flex items-center justify-between"
-          data-command="BUY_AMMO"
         >
           <span data-buy-ammo-label>Buy ammo</span>
           <span data-ammo-price />
@@ -120,7 +145,21 @@ export const DockInspector = () => (
           class="gap-4 dock-paints mt-4 flex flex-wrap"
           data-action-group
           data-paints
-        />
+        >
+          {paintColors
+            .map((shades, index) => (
+              <button
+                commandfor="dock"
+                command="--paint"
+                class="ui-button"
+                style={`--paint:${shades[2]}`}
+                value={index}
+              >
+                <span />
+              </button>
+            ))
+            .join('')}
+        </div>
       </div>
     </div>
   </div>

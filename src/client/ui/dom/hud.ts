@@ -4,7 +4,7 @@ import { elementFromHtml } from '../components/element';
 import { targetKinds } from '../target-kinds';
 import './hud.css';
 
-import { query, ui } from './ui';
+import { ui } from './ui';
 import { Ship } from '../../objects/ship';
 import { type GameObject } from '../../objects/game-object';
 import { type Module } from '../../objects/modules/module';
@@ -40,29 +40,31 @@ export const createHud = ({
   const panels = Array.from(element.children) as HTMLElement[];
 
   ui.element.prepend(element);
-  const modulesPanel = query(element, '.hud-modules');
-  const power = query(element, '[data-power-usage-bar]');
-  const storage = query(element, '[data-power-storage]');
-  const powerStore = query(element, '[data-store="power"]');
-  const fuel = query(element, '[data-store="fuel"] .ui-power-track');
+  const modulesPanel = element.querySelector<HTMLElement>('.hud-modules');
+  const power = element.querySelector<HTMLElement>('[data-power-usage-bar]');
+  const storage = element.querySelector<HTMLElement>('[data-power-storage]');
+  const powerStore = element.querySelector<HTMLElement>('[data-store="power"]');
+  const fuel = element.querySelector<HTMLElement>(
+    '[data-store="fuel"] .ui-power-track',
+  );
   const fuelSegments = Array.from(fuel.children);
 
   fuel.style.setProperty('--ui-color', colors.cyan[2]);
   storage.style.setProperty('--ui-color', colors.yellow[2]);
-  query(element, '[data-power-generation]').style.setProperty(
-    '--ui-color',
-    colors.green[2],
-  );
-  query(element, '[data-power-usage]').style.setProperty(
-    '--ui-color',
-    colors.red[2],
-  );
-  const mapCanvas = query<HTMLCanvasElement>(element, '.hud-map canvas');
+  element
+    .querySelector<HTMLElement>('[data-power-generation]')
+    .style.setProperty('--ui-color', colors.green[2]);
+  element
+    .querySelector<HTMLElement>('[data-power-usage]')
+    .style.setProperty('--ui-color', colors.red[2]);
+  const mapCanvas = element.querySelector<HTMLCanvasElement>('.hud-map canvas');
   const map = mapCanvas.getContext('2d', { willReadFrequently: true })!;
   const mapPanel = mapCanvas.parentElement!;
-  const mapButton = query<HTMLButtonElement>(mapPanel, '[data-map-toggle]');
-  const mapKey = query(mapButton, '[data-map-key]');
-  const mapZoom = query(mapPanel, '.hud-map-zoom');
+  const mapButton = mapPanel.querySelector<HTMLButtonElement>(
+    '[command="--toggle"]',
+  );
+  const mapKey = mapButton.querySelector<HTMLElement>('[data-map-key]');
+  const mapZoom = mapPanel.querySelector<HTMLElement>('.hud-map-zoom');
   const controller = new AbortController();
   const { signal } = controller;
   let expanded = false;
@@ -133,7 +135,7 @@ export const createHud = ({
     mapRequestedAt = -Infinity;
     mapPanel.classList.toggle('hud-map-expanded', expanded);
     mapZoom.inert = !expanded;
-    mapButton.setAttribute('aria-pressed', String(expanded));
+    mapButton.ariaPressed = String(expanded);
     clearTimeout(mapCollapse);
 
     const updateMap = () => {
@@ -157,31 +159,6 @@ export const createHud = ({
     );
     drawMap();
   };
-
-  for (const [selector, direction] of [
-    ['[data-map-zoom-in]', 1],
-    ['[data-map-zoom-out]', -1],
-  ] as const) {
-    const button = query<HTMLButtonElement>(mapPanel, selector);
-
-    button.addEventListener(
-      'click',
-      () => {
-        zoomMap(direction);
-        button.blur();
-      },
-      { signal },
-    );
-  }
-
-  mapButton.addEventListener(
-    'click',
-    () => {
-      toggleMap();
-      mapButton.blur();
-    },
-    { signal },
-  );
 
   mapCanvas.addEventListener(
     'pointerdown',
@@ -258,14 +235,7 @@ export const createHud = ({
 
   mapResize.observe(mapCanvas);
 
-  const targetPanel = query(element, '.hud-target');
-
-  element
-    .querySelectorAll<HTMLButtonElement>('.hud-stores button')
-    .forEach((button) => {
-      button.style.setProperty('--ui-color', colors.white[2]);
-      button.addEventListener('click', () => button.blur(), { signal });
-    });
+  const targetPanel = element.querySelector<HTMLElement>('.hud-target');
 
   let moduleKey = '';
   let powerKey = '';
@@ -273,13 +243,35 @@ export const createHud = ({
 
   let rows: { Type: typeof Module; element: HTMLElement }[] = [];
 
+  element.oncommand = (event) => {
+    const { command, source } = event as CommandEvent;
+    const button = source as HTMLButtonElement;
+
+    switch (command) {
+      case '--toggle':
+        toggleMap();
+        break;
+      case '--zoom-in':
+
+      case '--zoom-out':
+        zoomMap(command === '--zoom-in' ? 1 : -1);
+        break;
+
+      case '--module':
+        onToggle(rows[Number(button.value)].Type);
+        break;
+    }
+
+    button.blur();
+  };
+
   const nodes = new Map<string, HTMLElement>();
 
   const node = (selector: string) => {
     let found = nodes.get(selector);
 
     if (!found) {
-      found = query(element, selector);
+      found = element.querySelector<HTMLElement>(selector);
       nodes.set(selector, found);
     }
 
@@ -380,6 +372,7 @@ export const createHud = ({
       target,
       objects,
       asteroidPositions,
+      nextPortal,
       stationMarkers,
       poses,
       shown,
@@ -396,6 +389,7 @@ export const createHud = ({
       target?: GameObject;
       objects: GameObject[];
       asteroidPositions?: Vec.Value[];
+      nextPortal?: MapMarker;
       stationMarkers?: Parameters<typeof renderMinimap>[0]['stationMarkers'];
       poses: Map<number, Pose>;
       shown: boolean;
@@ -443,6 +437,7 @@ export const createHud = ({
         poses,
         target,
         asteroidPositions,
+        nextPortal,
         stationMarkers,
         traversedWormholeIds,
         displayScale,
@@ -544,11 +539,7 @@ export const createHud = ({
               }),
             );
 
-            row.addEventListener('click', () => {
-              onToggle(Type);
-              row.blur();
-            });
-
+            row.value = String(index);
             modulesPanel.append(row);
             return { Type, element: row };
           });
@@ -599,7 +590,7 @@ export const createHud = ({
           `${Math.round(ship.storedPower)}/${Math.round(capacity)}`,
         );
         style(
-          query(storage, '.ui-power-part'),
+          storage.querySelector<HTMLElement>('.ui-power-part'),
           'width',
           `${capacity > 0 ? Math.max(0, Math.min(1, ship.storedPower / capacity)) * 100 : 0}%`,
         );
@@ -659,7 +650,7 @@ export const createHud = ({
           const canvas = document.createElement('canvas');
 
           renderTargetPreview(canvas, target);
-          query(element, '.hud-target-icon').replaceChildren(canvas);
+          element.querySelector('.hud-target-icon').replaceChildren(canvas);
         }
       }
 

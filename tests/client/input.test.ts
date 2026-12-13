@@ -789,6 +789,12 @@ try {
     true,
     'a completed hold releases cargo',
   );
+  input.cargoRelease(false);
+  assert.equal(
+    input.playerInput.cargoRelease,
+    true,
+    'automatic stop respects a held key',
+  );
   key('keyup', 'h');
   assert.equal(
     input.playerInput.cargoRelease,
@@ -988,7 +994,27 @@ const stopClickKeys = input.initKeys({
 
 input.cargoRelease(true);
 assert.equal(input.playerInput.cargoRelease, true);
+key('keydown', 'ArrowUp');
+key('keyup', 'ArrowUp');
+assert.equal(
+  input.playerInput.cargoRelease,
+  true,
+  'movement does not cancel a click',
+);
 input.cargoRelease(false);
 assert.equal(input.playerInput.cargoRelease, false);
-assert.deepEqual(sent, [true, false], 'chat can start and stop cargo release');
+assert.deepEqual(
+  sent,
+  [true, true, true, false],
+  'movement updates preserve cargo release until stopped',
+);
+input.defaultKeybindings.cargoRelease.keys = ['j'];
+input.defaultKeybindings.cargoRelease.mode = 'toggle';
+key('keydown', 'j');
+key('keyup', 'j');
+assert.equal(input.playerInput.cargoRelease, true);
+input.cargoRelease(false);
+assert.equal(input.playerInput.cargoRelease, false);
+input.defaultKeybindings.cargoRelease.keys = ['h'];
+input.defaultKeybindings.cargoRelease.mode = 'hold';
 stopClickKeys();

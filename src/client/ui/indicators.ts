@@ -1,79 +1,100 @@
+import { cornerHexagonPath } from './path-outline';
+import { colors } from '../../specs/colors';
+import { replication } from '../../specs/replication';
 import * as Vec from '../utilities/vector';
-import { camera } from '../camera';
-import { pathOutline } from './path-outline';
-import { renderText } from './text';
 
-interface IndicatorTarget {
-  position: Vec.Value;
-  radius: number;
-}
+export const mapLabelSize = 14;
 
-export const renderIndicators = (
-  game: GameState,
-  targets: IndicatorTarget[],
-  color: string,
-  range: number,
-) => {
-  const { ctx, uiScale, uiWidth, uiHeight } = game;
+let targetCorners: Path2D;
 
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.lineJoin = 'bevel';
-
-  targets.forEach((target) => {
-    const offset = Vec.create(
-      target.position.x - camera.x - game.width / 2,
-      target.position.y - camera.y - game.height / 2,
-    );
-
-    const dist =
-      Math.max(
-        Math.abs(offset.x) - game.width / 2,
-        Math.abs(offset.y) - game.height / 2,
-      ) - target.radius;
-
-    if (dist > range || dist < 0) return;
-
-    const indicatorsize = 10 - (9 * dist) / range;
-
-    const edge = Vec.scale(
-      offset,
-      Math.min(
-        (uiWidth / 2 - 20) / Math.abs(offset.x),
-        (uiHeight / 2 - 20) / Math.abs(offset.y),
-      ),
-    );
-
-    ctx.save();
-    ctx.scale(uiScale, uiScale);
-    ctx.translate(uiWidth / 2 + edge.x, uiHeight / 2 + edge.y);
-    ctx.rotate(Math.atan2(offset.y, offset.x));
-    const path = new Path2D();
-
-    path.moveTo(indicatorsize, 0);
-    path.lineTo(0, -indicatorsize);
-    path.lineTo(0, indicatorsize);
-    path.closePath();
-    pathOutline({ ctx, path });
-    ctx.stroke(path);
-    ctx.restore();
-
-    renderText({
-      game,
-      text: `${Math.round(dist)}m`,
-      x: uiWidth / 2 + edge.x,
-      y:
-        uiHeight / 2 +
-        edge.y -
-        (indicatorsize + 10) * Math.sign(offset.y || -1),
-      size: 0.6,
-      align: 0,
-      color,
-    });
+export const renderTargetHexagon = ({
+  ctx,
+  displayScale,
+  outline,
+  color,
+}: {
+  ctx: CanvasRenderingContext2D;
+  displayScale: number;
+  outline: string;
+  color: string;
+}) => {
+  targetCorners ??= cornerHexagonPath({
+    center: Vec.create(),
+    reach: 13,
+    cornerLength: Math.sqrt(7),
   });
 
+  ctx.save();
+  ctx.scale(displayScale, displayScale);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 6;
+  ctx.stroke(targetCorners);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke(targetCorners);
   ctx.restore();
 };
 
-import { type GameState } from '../game';
+const formatIndicatorDistance = (meters: number) =>
+  meters >= 1000 ? `${Math.round(meters / 1000)}km` : `${Math.round(meters)}m`;
+
+export const renderIndicator = ({
+  ctx,
+  offset,
+  radius,
+  displayScale,
+  ship,
+  target,
+}: {
+  ctx: CanvasRenderingContext2D;
+  offset: Vec.Value;
+  radius: number;
+  displayScale: number;
+  ship: Vec.Value;
+  target: { position: Vec.Value; radius: number; kind?: string };
+}) => {
+  const station = target.kind === 'station';
+  const distance = Vec.distance(ship, target.position) - target.radius;
+
+  if (station && distance > replication.markerUnload) return;
+
+  const color = station ? colors.green[2] : colors.orange[2];
+  const direction = Vec.normalize(offset);
+  const edge = radius / displayScale - 8;
+
+  ctx.save();
+  ctx.scale(displayScale, displayScale);
+
+  const text = formatIndicatorDistance(distance);
+
+  ctx.font = `${mapLabelSize}px Gemetric`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const inset =
+    (Math.abs(direction.x) * ctx.measureText(text).width) / 2 +
+    (Math.abs(direction.y) * mapLabelSize) / 2 +
+    5;
+  const label = Vec.scale(direction, edge - inset);
+
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 3;
+  ctx.strokeText(text, label.x, label.y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, label.x, label.y);
+  ctx.translate(direction.x * edge, direction.y * edge);
+  ctx.rotate(Math.atan2(offset.y, offset.x));
+
+  ctx.beginPath();
+  ctx.moveTo(5, 0);
+  ctx.lineTo(0, -5);
+  ctx.lineTo(0, 5);
+  ctx.closePath();
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+};

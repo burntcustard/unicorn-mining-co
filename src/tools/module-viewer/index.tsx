@@ -11,38 +11,31 @@ export default (
           <p class="text-muted text-xs">UNICORN MINING CO.</p>
           <h1 class="text-lg my-4">Module Viewer</h1>
         </header>
-        <nav
-          class="module-viewer-tabs"
-          role="tablist"
-          aria-label="Module viewer"
-          aria-orientation="vertical"
-        >
+        <nav class="module-viewer-tabs" aria-label="Module viewer">
           <button
             id="modules-tab"
-            role="tab"
-            aria-selected="true"
+            aria-pressed="true"
             aria-controls="modules-panel"
-            type="button"
+            commandfor="modules-panel"
+            command="--tab"
           >
             Modules
           </button>
           <button
             id="comparison-tab"
-            role="tab"
-            aria-selected="false"
+            aria-pressed="false"
             aria-controls="comparison-panel"
-            tabindex="-1"
-            type="button"
+            commandfor="comparison-panel"
+            command="--tab"
           >
             Thruster comparison
           </button>
           <button
             id="power-plant-comparison-tab"
-            role="tab"
-            aria-selected="false"
+            aria-pressed="false"
             aria-controls="power-plant-comparison-panel"
-            tabindex="-1"
-            type="button"
+            commandfor="power-plant-comparison-panel"
+            command="--tab"
           >
             Power plant comparison
           </button>
@@ -66,24 +59,14 @@ export default (
         </div>
       </div>
       <main class="module-viewer-main ui-surface">
-        <section
-          id="modules-panel"
-          role="tabpanel"
-          aria-labelledby="modules-tab"
-        >
+        <section id="modules-panel" aria-labelledby="modules-tab">
           <div id="modules" class="module-viewer-grid" />
         </section>
-        <section
-          id="comparison-panel"
-          role="tabpanel"
-          aria-labelledby="comparison-tab"
-          hidden
-        >
+        <section id="comparison-panel" aria-labelledby="comparison-tab" hidden>
           <div id="thruster-comparison" />
         </section>
         <section
           id="power-plant-comparison-panel"
-          role="tabpanel"
           aria-labelledby="power-plant-comparison-tab"
           hidden
         >

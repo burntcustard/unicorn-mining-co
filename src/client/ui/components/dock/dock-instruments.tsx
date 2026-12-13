@@ -1,3 +1,5 @@
+import { PowerLegend } from './power-legend';
+
 export const DockInstruments = () => (
   <div class="dock-energy ui-card text-sm">
     <div class="dock-power">
@@ -14,7 +16,9 @@ export const DockInstruments = () => (
         </span>
       </div>
       <div data-power-bars />
-      <div class="dock-energy-legend flex items-center justify-between mt-4 uppercase" />
+      <div class="dock-energy-legend flex items-center justify-between mt-4 uppercase">
+        <PowerLegend />
+      </div>
     </div>
     <div class="dock-handling">
       <h2 class="uppercase">Handling</h2>

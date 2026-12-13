@@ -322,12 +322,10 @@ try {
 
     await waitFor(
       page,
-      `location.search === ${JSON.stringify(query)} && document.querySelector('[data-action="play"]')`,
+      `location.search === ${JSON.stringify(query)} && document.querySelector('[command="--play"]')`,
       'Waiting for the game menu',
     );
-    await page.evaluate(
-      `document.querySelector('[data-action="play"]').dispatchEvent(new Event('ui-press', { bubbles: true }))`,
-    );
+    await page.evaluate(`document.querySelector('[command="--play"]').click()`);
     await waitFor(
       page,
       'globalThis.network && document.querySelector("#profile-name")',
