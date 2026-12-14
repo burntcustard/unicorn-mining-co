@@ -5,9 +5,37 @@ import { type ModuleState } from '../objects/craft';
 import { type WreckageSegment } from '../objects/wreckage-segment';
 import { type WorldSound } from './sounds';
 import { type ShipOffer } from '../../specs/stations/types';
+import type { missionKinds } from '../../specs/protocol';
 
 export type NetworkVector = Vec.Value;
 export type ReplicatedModule = ModuleState;
+
+export type MissionAction = {
+  command: 'LIST' | 'ACCEPT' | 'ABANDON' | 'COMPLETE' | 'TRACK';
+  missionId: string;
+};
+
+export type MissionOffer = {
+  id: string;
+  kind: (typeof missionKinds)[number];
+  title: string;
+  faction: string;
+  shortDescription: string;
+  description: string;
+  sector: string;
+  jumps: number;
+  item: string;
+  difficulty: string;
+  progress: string;
+  canComplete: boolean;
+  reward: number;
+  waypoint?: Vec.Value;
+  // Active deliveries identify their cargo. Surveys and clearances mark asteroids.
+  targets?: number[];
+  cargoSlots?: number;
+  // Full allowance on offers, rounded up to whole minutes once accepted.
+  minutesLeft?: number;
+};
 
 export type HangarAction = {
   command:
@@ -140,6 +168,7 @@ export type GalacticMap = {
 export type ClientMessage =
   | { type: 'sectorMap'; position: Vec.Value }
   | { type: 'galacticMap' }
+  | ({ type: 'missions' } & MissionAction)
   | ({ type: 'hangar' } & HangarAction)
   | { type: 'gateAccess'; gateId: number }
   | { type: 'chat'; channel: number; text: string }
@@ -157,6 +186,13 @@ export type ServerMessage =
   | { type: 'leave' }
   | { type: 'sectorMap'; mapMarkers: MapMarker[] }
   | ({ type: 'galacticMap' } & GalacticMap)
+  | {
+      type: 'missions';
+      offers: MissionOffer[];
+      active: MissionOffer[];
+      error: string;
+      notice?: string;
+    }
   | {
       type: 'hangar';
       shipId: number;

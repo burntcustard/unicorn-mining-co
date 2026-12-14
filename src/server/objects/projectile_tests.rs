@@ -105,6 +105,7 @@ impl WeaponWorld for World {
             events.push(SimulationEvent::AsteroidDestroyed {
                 asteroid_id: entity,
                 source_id: entity,
+                debris: false,
                 by,
                 contents: vec![1],
             });

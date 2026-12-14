@@ -1,10 +1,16 @@
 import * as Vec from '../utilities/vector';
 import { simulationStep } from '../../specs/simulation';
 import { packPlayerInput, unpackPlayerInput } from './input';
-import type { ClientMessage, ServerMessage } from './network';
-import { controlMessageIds, dockActionIds } from '../../specs/protocol';
+import type { ClientMessage, MissionOffer, ServerMessage } from './network';
+import {
+  controlMessageIds,
+  dockActionIds,
+  missionKinds,
+} from '../../specs/protocol';
 import { decodeBinarySnapshot } from './binary-snapshot';
 import { type ShipId } from '../../specs/ships';
+
+const missionDescriptionLimit = 2048;
 
 type ServerControl = Extract<
   ServerMessage,
@@ -18,6 +24,7 @@ type ServerControl = Extract<
       | 'sounds'
       | 'chat'
       | 'hangar'
+      | 'missions'
       | 'sectorMap'
       | 'galacticMap';
   }
@@ -40,6 +47,7 @@ const {
   gateAccess,
   chat,
   hangar,
+  missions,
   sectorMap,
   galacticMap,
 } = controlMessageIds;
@@ -118,10 +126,10 @@ class ControlWriter {
     }
   }
 
-  text(value: string) {
+  text(value: string, limit = 240) {
     const bytes = new TextEncoder().encode(value);
 
-    if (Array.from(value).length > 240) {
+    if (Array.from(value).length > limit) {
       throw new RangeError('Message is too long');
     }
 
@@ -266,10 +274,10 @@ class ControlReader {
     return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20)}`;
   }
 
-  text() {
+  text(limit = 240) {
     const length = this.unsigned();
 
-    if (length > 960 || length > this.remaining) {
+    if (length > limit * 4 || length > this.remaining) {
       throw new Error('Invalid message');
     }
 
@@ -279,7 +287,10 @@ class ControlReader {
 
     this.offset += length;
 
-    if (Array.from(value).length > 240) throw new Error('Message is too long');
+    if (Array.from(value).length > limit) {
+      throw new Error('Message is too long');
+    }
+
     return value;
   }
 
@@ -314,6 +325,14 @@ export function encodeClientMessage(
 
       writer.number(message.position.x);
       writer.number(message.position.y);
+      return writer.finish();
+    }
+
+    case 'missions': {
+      const writer = new ControlWriter(missions);
+
+      writer.string(message.command);
+      writer.text(message.missionId);
       return writer.finish();
     }
 
@@ -518,6 +537,23 @@ export function decodeClientMessage(
       };
 
       break;
+
+    case missions: {
+      const command = reader.string();
+
+      if (
+        command !== 'LIST' &&
+        command !== 'ACCEPT' &&
+        command !== 'ABANDON' &&
+        command !== 'COMPLETE' &&
+        command !== 'TRACK'
+      ) {
+        throw new Error('Invalid mission command');
+      }
+
+      message = { type: 'missions', command, missionId: reader.text() };
+      break;
+    }
 
     case hangar: {
       const command = reader.string();
@@ -772,6 +808,54 @@ export function encodeServerControl(
 ): Uint8Array<ArrayBuffer> {
   if (message.type === 'leave') return new ControlWriter(leave).finish();
 
+  if (message.type === 'missions') {
+    const writer = new ControlWriter(missions);
+
+    writer.text(message.error);
+    writer.text(message.notice ?? '');
+    writer.unsigned(message.offers.length);
+    writer.unsigned(message.active.length);
+
+    for (const offer of [...message.offers, ...message.active]) {
+      writer.byte(missionKinds.indexOf(offer.kind));
+      writer.text(offer.id);
+      writer.text(offer.title);
+      writer.text(offer.faction);
+      writer.text(offer.shortDescription);
+      writer.text(offer.description, missionDescriptionLimit);
+      writer.text(offer.sector);
+      writer.unsigned(offer.jumps);
+      writer.text(offer.item);
+      writer.text(offer.difficulty);
+      writer.text(offer.progress);
+      writer.unsigned(offer.reward);
+      writer.byte(
+        (offer.waypoint ? 1 : 0) |
+          (offer.canComplete ? 2 : 0) |
+          (offer.targets?.length ? 4 : 0) |
+          (offer.cargoSlots ? 8 : 0) |
+          (offer.minutesLeft ? 16 : 0),
+      );
+
+      if (offer.waypoint) {
+        writer.number(offer.waypoint.x);
+        writer.number(offer.waypoint.y);
+      }
+
+      if (offer.targets?.length) {
+        writer.unsigned(offer.targets.length);
+
+        for (const id of offer.targets) writer.signed(id);
+      }
+
+      if (offer.cargoSlots) writer.unsigned(offer.cargoSlots);
+
+      if (offer.minutesLeft) writer.unsigned(offer.minutesLeft);
+    }
+
+    return writer.finish();
+  }
+
   if (message.type === 'galacticMap') {
     const writer = new ControlWriter(galacticMap);
 
@@ -959,6 +1043,84 @@ export function decodeServerControl(
     case leave:
       message = { type: 'leave' };
       break;
+
+    case missions: {
+      const error = reader.text();
+      const notice = reader.text();
+      const count = reader.unsigned();
+      const activeCount = reader.unsigned();
+
+      // Nine text lengths, the kind, jumps, reward and flags take at least 13 bytes.
+      if (count + activeCount > reader.remaining / 13) {
+        throw new Error('Invalid mission board');
+      }
+
+      const readOffer = (): MissionOffer => {
+        const offer: MissionOffer = {
+          kind: missionKinds[reader.byte()],
+          id: reader.text(),
+          title: reader.text(),
+          faction: reader.text(),
+          shortDescription: reader.text(),
+          description: reader.text(missionDescriptionLimit),
+          sector: reader.text(),
+          jumps: reader.unsigned(),
+          item: reader.text(),
+          difficulty: reader.text(),
+          progress: reader.text(),
+          reward: reader.unsigned(),
+          canComplete: false,
+        };
+
+        const flags = reader.byte();
+
+        if (!offer.kind || flags > 31 || offer.reward > 0xffffffff) {
+          throw new Error('Invalid mission offer');
+        }
+
+        offer.canComplete = !!(flags & 2);
+
+        if (flags & 1) {
+          offer.waypoint = Vec.create(reader.number(), reader.number());
+        }
+
+        if (flags & 4) {
+          const length = reader.unsigned();
+
+          if (!length || length > reader.remaining) {
+            throw new Error('Invalid mission targets');
+          }
+
+          offer.targets = Array.from({ length }, () => reader.signed());
+        }
+
+        if (flags & 8) {
+          offer.cargoSlots = reader.unsigned();
+
+          if (!offer.cargoSlots) throw new Error('Invalid mission cargo');
+        }
+
+        if (flags & 16) {
+          offer.minutesLeft = reader.unsigned();
+
+          if (!offer.minutesLeft || offer.minutesLeft > 0xffffffff) {
+            throw new Error('Invalid mission duration');
+          }
+        }
+
+        return offer;
+      };
+
+      message = {
+        type: 'missions',
+        offers: Array.from({ length: count }, readOffer),
+        active: Array.from({ length: activeCount }, readOffer),
+        error,
+        ...(notice && { notice }),
+      };
+
+      break;
+    }
 
     case galacticMap: {
       const count = reader.unsigned();
@@ -1211,6 +1373,7 @@ export function decodeServerControl(
     message.type !== 'leave' &&
     message.type !== 'sectorMap' &&
     message.type !== 'galacticMap' &&
+    message.type !== 'missions' &&
     message.type !== 'chat' &&
     message.type !== 'respawn' &&
     message.type !== 'profile' &&

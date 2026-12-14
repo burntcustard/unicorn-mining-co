@@ -176,7 +176,6 @@ impl MinerEnvironment for WorldAccess<'_, '_> {
                 .object
                 .target_label
                 .clone_from(&object.target_label);
-            replacement.craft.suppress_drops = ship.craft.suppress_drops;
             replacement.npc_state = Activity::Docked.label();
 
             let mut player = *world.player(observer)?;

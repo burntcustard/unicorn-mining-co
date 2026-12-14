@@ -1,4 +1,5 @@
-import { TradeRow, type TradeEntry, type TradeKind } from './trade-row';
+import { TradeRow, type TradeKind } from './trade-row';
+import type { TradeEntry } from '../../docked-model';
 
 type TradeTableProps = { name: string; entries: TradeEntry[]; kind: TradeKind };
 

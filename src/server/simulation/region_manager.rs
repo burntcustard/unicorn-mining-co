@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use hashbrown::{HashMap, HashSet, hash_map::Entry};
 
 use crate::protocol::{
-    AsteroidDescription, MapMarker, StationDescription, WorldRanges, WreckDescription,
+    AsteroidDescription, FieldDescription, MapMarker, StationDescription, WorldRanges,
+    WreckDescription,
 };
 use crate::specs::Catalog;
 use crate::utilities::OrderedMap;
@@ -170,6 +171,69 @@ impl RegionManager {
     pub(crate) fn share_cold_budget(&mut self, budget: Arc<ColdRegionBudget>) {
         assert!(self.cold_descriptions.is_empty());
         self.cold_budget = Some(budget);
+    }
+
+    pub(crate) fn fields(&mut self, position: Vector, reach: f64) -> Vec<FieldDescription> {
+        let extent = Vector::new(reach, reach);
+        self.generator
+            .generate_fields(self.world_seed, position - extent, position + extent)
+    }
+
+    // Mission planning can inspect a remote region without streaming it.
+    fn inspect_region(&mut self, index: RegionIndex) -> &ManagedRegion {
+        if !self.descriptions.contains_key(&index) {
+            self.keep_cold(index);
+        }
+        self.description(index)
+    }
+
+    /// Include rocks in overlapping fields when checking a survey approach.
+    pub(crate) fn clear_approach(&mut self, point: Vector, radius: f64, catalog: &Catalog) -> bool {
+        if self.generator.near_connection(point, radius) {
+            return false;
+        }
+        let rules = &catalog.region_generation;
+        let bounds = RegionBounds::new(point, radius + rules.station_radius, self.region_size);
+        let blocks =
+            |center: Vector, size: f64| point.distance_squared(center) < (size + radius).powi(2);
+        bounds.indices().all(|index| {
+            let region = self.inspect_region(index);
+            !region
+                .asteroids
+                .iter()
+                .any(|rock| blocks(rock.position, rock.radius))
+                && !region
+                    .stations
+                    .iter()
+                    .any(|station| blocks(station.position, rules.station_radius))
+                && !region
+                    .wrecks
+                    .iter()
+                    .any(|wreck| blocks(wreck.position, rules.wreck_radius))
+        })
+    }
+
+    /// Read one field's surviving originals without changing the streamed area.
+    pub(crate) fn field_asteroids(
+        &mut self,
+        field: &FieldDescription,
+    ) -> Vec<Arc<AsteroidDescription>> {
+        let bounds = RegionBounds::new(field.position, field.radius, self.region_size);
+        let mut rocks = Vec::new();
+        for index in bounds.indices() {
+            rocks.extend(
+                self.inspect_region(index)
+                    .asteroids
+                    .iter()
+                    .filter(|rock| rock.field_id == field.id)
+                    .cloned(),
+            );
+        }
+        rocks
+    }
+
+    pub(crate) fn was_removed(&self, id: u32) -> bool {
+        self.removed.contains(&id)
     }
 
     /// Pick a prospecting waypoint inside a nearby field, even when its rocks

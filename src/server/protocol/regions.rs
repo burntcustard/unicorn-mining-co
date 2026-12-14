@@ -21,6 +21,9 @@ pub struct StationDescription {
 #[serde(rename_all = "camelCase")]
 pub struct AsteroidDescription {
     pub contents: Vec<i32>,
+    // Fields can overlap. Keep the generating field for server-side objectives.
+    #[serde(skip)]
+    pub(crate) field_id: u32,
     pub id: u32,
     #[serde(default, skip_serializing_if = "is_default")]
     pub point_count: i32,

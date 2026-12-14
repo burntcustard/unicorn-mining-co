@@ -24,7 +24,6 @@
   }
 
   .toast-notifications {
-    --toast-motion: 200ms ease-out;
     position: absolute;
     grid-area: -2 / 1 / -1 / -1;
     inset-block-end: 0;
@@ -34,7 +33,7 @@
     justify-self: center;
     height: calc(var(--toast-front-height) + 10px * var(--toast-older-count));
     pointer-events: auto;
-    transition: height var(--toast-motion);
+    transition: height 0.2s ease-out;
 
     & > .notification {
       --toast-depth: 2;
@@ -42,15 +41,15 @@
       --toast-shell-height: var(--toast-front-height);
       transform: translateY(calc(48px * var(--toast-entering)));
       transition:
-        --toast-entering var(--toast-motion),
-        --toast-inset var(--toast-motion),
-        --toast-shell-height var(--toast-motion),
-        translate var(--toast-motion),
-        opacity var(--toast-motion),
-        color 150ms;
+        --toast-entering 0.2s ease-out,
+        --toast-inset 0.2s ease-out,
+        --toast-shell-height 0.2s ease-out,
+        translate 0.2s ease-out,
+        opacity 0.2s ease-out,
+        color 0.15s;
 
       & > * {
-        transition: opacity 150ms;
+        transition: opacity 0.15s;
       }
 
       &[inert] {
@@ -68,11 +67,8 @@
       &:not(:last-child) {
         position: absolute;
         inset: auto 0 0;
-        translate: 0
-          calc(
-            var(--toast-height) - var(--toast-front-height) - 10px *
-              var(--toast-depth)
-          );
+        --stack-offset: calc(var(--toast-height) - var(--toast-front-height));
+        translate: 0 calc(var(--stack-offset) - 10px * var(--toast-depth));
       }
 
       &:last-child {
@@ -106,10 +102,11 @@
   }
 
   :is(.toast-notifications, .hud-notification-exits) > .notification {
-    min-height: 68px;
+    height: max-content;
+    min-height: 76px;
     padding-block: 12px;
     align-content: center;
-    border: var(--ui-border-width) solid transparent;
+    border: 2px solid transparent;
     pointer-events: none;
 
     /* Animate the shell dimensions to keep its border 2px. */
@@ -117,7 +114,7 @@
     &::after {
       inset: 0 var(--toast-visible-inset) auto;
       height: var(--toast-visible-height);
-      margin: calc(-1 * var(--ui-border-width));
+      margin: -2px;
     }
 
     &::before {
@@ -129,14 +126,13 @@
 
   :is(.toast-notifications, .center-notifications)
     > .notification:not(.hud-notification-preparing) {
-    animation: hud-notification-flash 1000ms ease-in-out;
+    animation: hud-notification-flash 1s ease-in-out;
 
     &.alert {
       animation-iteration-count: infinite;
     }
   }
 
-  /* 450ms in, 550ms out. Alerts repeat. */
   @keyframes hud-notification-flash {
     45% {
       --notification-flash: 1;
@@ -149,7 +145,7 @@
 
     & > .notification {
       position: fixed;
-      animation: hud-notification-disappear 150ms ease-in both;
+      animation: hud-notification-disappear 0.15s ease-in both;
     }
   }
 
@@ -181,6 +177,9 @@
     --toast-visible-height: calc(
       var(--toast-shell-height) * (1 - 0.1 * var(--toast-entering))
     );
+    --toast-height-delta: calc(
+      var(--toast-visible-height) - var(--toast-height)
+    );
     --ui-line: color-mix(
       in srgb,
       var(--notification-middle-color),
@@ -198,12 +197,12 @@
     &::after {
       position: absolute;
       z-index: -1;
-      border: var(--ui-border-width) solid transparent;
+      border: 2px solid transparent;
     }
 
     &::after {
       content: '';
-      inset: calc(-1 * var(--ui-border-width));
+      inset: -2px;
       box-shadow:
         0 0 8px rgb(from var(--ui-line) r g b / 0.3),
         inset 0 0 8px rgb(from var(--ui-line) r g b / 0.3);
@@ -213,19 +212,10 @@
   }
 
   .hud-notification-content {
-    color: var(--ui-color);
-    translate: 0
-      calc(
-        var(--notification-text-nudge, 1px) +
-          (var(--toast-visible-height) - var(--toast-height)) / 2
-      );
-
-    & > :is(h3, .hud-notification-surtitle) {
-      text-transform: uppercase;
-    }
+    translate: 0 calc(1px + var(--toast-height-delta) / 2);
 
     &:has(> .hud-notification-surtitle) {
-      --notification-text-nudge: 0px;
+      translate: 0 calc(var(--toast-height-delta) / 2);
       grid-template-rows: minmax(1lh, auto);
     }
 
@@ -250,10 +240,6 @@
 
   .hud-notification-surtitle {
     align-self: center;
-    color: #bbc;
-    font-size: 0.75rem;
-    font-weight: 400;
-    line-height: 1.2;
   }
 
   .hud-notification-credits {
@@ -265,9 +251,7 @@
   .hud-notification-icon {
     position: absolute;
     inset-inline-start: calc(22px + var(--toast-visible-inset));
-    top: calc(
-      50% + 1px + (var(--toast-visible-height) - var(--toast-height)) / 2
-    );
+    top: calc(50% + 1px + var(--toast-height-delta) / 2);
     translate: 0 -50%;
     color: var(--ui-line);
     font-size: 1.75rem;
@@ -277,21 +261,22 @@
 
   :is(.hud-notification-dismiss, .hud-notification-countdown) {
     position: absolute;
-    inset: auto var(--toast-visible-inset)
-      calc(var(--toast-height) - var(--toast-visible-height));
+    inset: auto var(--toast-visible-inset) calc(-1 * var(--toast-height-delta));
+  }
+
+  :where(.notification) > button {
+    color: #bbc;
+    font-family: system-ui, sans-serif;
+    line-height: 1;
+    pointer-events: auto;
   }
 
   .hud-notification-dismiss {
     top: 0;
-    margin: calc(-1 * var(--ui-border-width));
-    padding: calc(2px + var(--ui-border-width));
+    margin: -2px;
+    padding: 4px;
     display: grid;
     place-items: start end;
-    color: #bbc;
-    font:
-      1.5rem / 1 system-ui,
-      sans-serif;
-    pointer-events: auto;
 
     & > span {
       display: grid;
@@ -313,12 +298,7 @@
     place-items: center;
     width: 24px;
     height: 24px;
-    color: #bbc;
-    font:
-      1.25rem / 1 system-ui,
-      sans-serif;
-    pointer-events: auto;
-    touch-action: manipulation;
+    font-size: 1.25rem;
 
     .toast-notifications-expanded & {
       rotate: 180deg;

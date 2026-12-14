@@ -21,6 +21,9 @@ impl Ship {
             let CargoObject::Item(item) = object else {
                 return false;
             };
+            if item.object.message.is_some() || item.dispatch_owner.is_some() {
+                return false;
+            }
             let Some(rounds) = item.rounds else {
                 return true;
             };

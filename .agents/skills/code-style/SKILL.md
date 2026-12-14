@@ -41,6 +41,8 @@ description: Apply Unicorn Mining Co.'s local source-style conventions when writ
 
 ## CSS and UI
 
+- Never use bullet points or middle dots as separators in UI text. Use layout
+  spacing or separate lines instead.
 - Use the HTML `title` attribute only on `<abbr>` elements. Set it to the
   expanded form of the abbreviation, as in `<abbr title="Rate of Fire">ROF</abbr>`.
 - Leave blank lines between rules and at-rule blocks, including nested rules.

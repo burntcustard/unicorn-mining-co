@@ -1,0 +1,120 @@
+//! The first assignment in a pilot's saved list is tracked on the HUD.
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::specs::missions::{Difficulty, Shipment};
+use crate::utilities::vector::Vector;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct MissionLog {
+    #[serde(default, deserialize_with = "assignments")]
+    pub active: Vec<Mission>,
+    pub completed: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notice: String,
+}
+
+// Earlier accounts stored one assignment or null in the same field.
+fn assignments<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<Mission>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Assignments {
+        List(Vec<Mission>),
+        Single(Option<Box<Mission>>),
+    }
+    Ok(match Assignments::deserialize(reader)? {
+        Assignments::List(list) => list,
+        Assignments::Single(old) => old.into_iter().map(|entry| *entry).collect(),
+    })
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Mission {
+    pub id: String,
+    pub brief: Option<String>,
+    // Absolute simulation tick. Zero until accepted, or for an older save.
+    #[serde(default)]
+    pub expires_at: u64,
+    pub origin: i64,
+    #[serde(default)]
+    pub origin_name: String,
+    pub origin_sector: String,
+    pub origin_position: Vector,
+    pub destination: String,
+    pub waypoint: Option<Vector>,
+    pub jumps: usize,
+    #[serde(default)]
+    pub difficulty: Option<Difficulty>,
+    pub objective: Objective,
+    #[serde(default)]
+    pub reward: Option<u32>,
+}
+
+// Keep the contracted quantities even after a spec edit or a restart.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum Objective {
+    Fetch {
+        resource: i32,
+        mined: Vec<i64>,
+        #[serde(default = "legacy_quantity")]
+        required: usize,
+        #[serde(default)]
+        sold: usize,
+    },
+    Bounty {
+        pirate: String,
+        #[serde(default)]
+        loadout: usize,
+    },
+    Deliver {
+        station: i64,
+        name: String,
+        #[serde(alias = "item", deserialize_with = "consignment")]
+        items: Vec<i64>,
+        #[serde(default)]
+        shipment: Shipment,
+        #[serde(default)]
+        raid: bool,
+        #[serde(default)]
+        bonus_seconds: u64,
+        // Optional speed bonus cutoff, independent of mission expiry.
+        #[serde(default)]
+        deadline: u64,
+    },
+    #[serde(rename = "Survey")]
+    LegacySurvey,
+    #[serde(rename = "FieldSurvey")]
+    Survey {
+        required: usize,
+        scanned: usize,
+        arrived: bool,
+        targets: Vec<i64>,
+    },
+    Clear {
+        destroyed: usize,
+        #[serde(default)]
+        lane: String,
+        #[serde(default)]
+        targets: Vec<i64>,
+        #[serde(default)]
+        required: usize,
+    },
+}
+
+fn legacy_quantity() -> usize {
+    4
+}
+
+// Older dispatches held a single sealed message.
+fn consignment<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<i64>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Cargo {
+        One(i64),
+        Many(Vec<i64>),
+    }
+    Ok(match Cargo::deserialize(reader)? {
+        Cargo::One(id) => vec![id],
+        Cargo::Many(items) => items,
+    })
+}

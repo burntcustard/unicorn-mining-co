@@ -82,6 +82,7 @@ impl AuthoritativeSession {
                 self.sectors.load(index, now, state.tick)?;
                 let sector = &mut self.sectors[index];
                 WorldCheckpoint::restore_sector_state(&mut sector.running.world, state);
+                sector.claimed_missions.clone_from(&state.claimed_missions);
                 sector.pirate_cooldowns = state.pirate_cooldowns.clone();
                 sector
                     .pirate_cooldowns
@@ -225,6 +226,11 @@ impl AuthoritativeSession {
             .hangar
             .restore(&mut saved.ship, player_number, world)?;
         self.sectors.commit_ids(index);
+        if let Some(log) = saved.ship.missions {
+            account
+                .missions
+                .restore(*log, &self.sectors.map, &self.catalog);
+        }
         account.name = saved.display_name;
         account.role = saved.role;
         account.banned = saved.banned;
@@ -462,6 +468,7 @@ impl AuthoritativeSession {
             self.prepare_npc_players(index);
             let sector = &mut self.sectors[index];
             let mut state = WorldCheckpoint::sector_state(&sector.running.world);
+            state.claimed_missions.clone_from(&sector.claimed_missions);
             sector
                 .pirate_cooldowns
                 .retain(|_, cooldown| *cooldown > state.tick);
@@ -512,7 +519,14 @@ impl AuthoritativeSession {
                     unlocked_paints: account.unlocked_paints,
                     visited: account.visited.clone(),
                     traversed_wormholes: account.traversed_wormholes.clone(),
-                    ship: account.hangar.capture(ship, &self.catalog),
+                    ship: {
+                        let mut saved = account.hangar.capture(ship, &self.catalog);
+                        let log = &account.missions.log;
+                        if !log.active.is_empty() || log.completed > 0 || !log.notice.is_empty() {
+                            saved.missions = Some(Box::new(log.clone()));
+                        }
+                        saved
+                    },
                     sector_id: sector.sector.id.clone(),
                 })
             })

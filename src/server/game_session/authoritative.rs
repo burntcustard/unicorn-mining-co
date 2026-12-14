@@ -42,6 +42,9 @@ mod sector_tick;
 mod sectors;
 use sectors::{NpcPhase, SectorRuntime, Sectors, reset_location};
 mod hangar;
+mod missions;
+#[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
+pub use missions::benchmark::run_mission;
 #[cfg(feature = "test-fixtures")]
 pub mod trade_fixture;
 use accounts::{AccountStorage, unix_seconds};
@@ -89,6 +92,7 @@ struct Account {
     respawn_pending: bool,
     progress_pending: bool,
     hangar: Hangar,
+    missions: missions::MissionBoard,
     last_input_at: Instant,
     disconnected_at: Option<Instant>,
     inputs: InputQueue,
@@ -144,6 +148,7 @@ impl Account {
             respawn_pending: false,
             progress_pending: false,
             hangar: Hangar::default(),
+            missions: missions::MissionBoard::default(),
             last_input_at: now,
             disconnected_at: None,
             inputs: InputQueue::new(catalog.simulation.max_prediction_ticks as u32),
@@ -252,7 +257,7 @@ impl AuthoritativeSession {
             sector.begin_replication();
             send_snapshot(
                 account,
-                sector,
+                &mut self.sectors,
                 &self.catalog,
                 self.world_seed,
                 committed,
@@ -272,6 +277,7 @@ impl AuthoritativeSession {
         }
         let sector = account.sector;
         self.sectors.update_ids(sector);
+        let mut dispatches = Vec::new();
         let accepted = if sequence == 0 || sequence > account.dock_sequence {
             if sequence != 0 {
                 account.dock_sequence = sequence;
@@ -285,6 +291,15 @@ impl AuthoritativeSession {
                 _ => Vec::new(),
             };
             resolve_dock_aliases(&mut action, &account.dock_aliases);
+            if let DockAction::Sell { object_ids } = &action
+                && let Some(ship) = self.sectors[sector]
+                    .running
+                    .world
+                    .entity(account.ship_id)
+                    .and_then(hangar::ship_ref)
+            {
+                dispatches.extend(ship.dispatches().filter(|(id, _)| object_ids.contains(id)));
+            }
             apply_dock(
                 account,
                 &mut self.sectors[sector],
@@ -302,6 +317,7 @@ impl AuthoritativeSession {
         }
         account.progress_pending = true;
         if accepted {
+            self.sold_dispatches(dispatches);
             self.mark_dirty(id, false);
         }
         self.send_snapshot(id);
@@ -577,6 +593,10 @@ impl Session for AuthoritativeSession {
                 },
             ),
             Control::Dock { action, sequence } => self.dock(id, action, sequence),
+            Control::Missions {
+                command,
+                mission_id,
+            } => self.mission_action(id, &command, &mission_id),
             Control::Hangar {
                 command,
                 ship_id,
@@ -621,6 +641,7 @@ impl Session for AuthoritativeSession {
             self.tick_sector(index, tick, ticks, step);
         }
         let end_tick = tick + ticks;
+        self.refresh_station_offers(end_tick);
         self.sectors.tick = end_tick;
         for sector in self.sectors.active_mut() {
             sector.running.world.tick = end_tick;
@@ -945,6 +966,14 @@ fn apply_dock(
     original_ids: &[i64],
     sequence: u64,
 ) -> bool {
+    if let DockAction::Sell { object_ids } = action
+        && account
+            .missions
+            .deliveries()
+            .any(|id| object_ids.contains(&id))
+    {
+        return false;
+    }
     if let DockAction::Paint { paint, .. } = action {
         let paint = *paint;
         if paint < 0
@@ -975,7 +1004,11 @@ fn apply_dock(
             });
         let mut sold_modules = SmallVec::<[(i64, i64); 16]>::new();
         let mut sold_diamond = false;
+        let mut requisition = Vec::new();
         if let DockAction::Sell { object_ids } = action {
+            if station.is_some() && ship.craft.launching == 0.0 && !ship.craft.object.dead {
+                requisition = account.requisition_sale(station_id, ship, object_ids);
+            }
             for (&original, &id) in original_ids.iter().zip(object_ids) {
                 let mounted = ship
                     .craft
@@ -1006,6 +1039,9 @@ fn apply_dock(
             });
         if accepted {
             changed_station = Some(station_id);
+            for (index, count) in requisition.into_iter().rev() {
+                account.credit_sale(index, count, catalog);
+            }
             for ((original, id), replacement) in
                 sold_modules.into_iter().zip(first_id..ids.next_entity)
             {

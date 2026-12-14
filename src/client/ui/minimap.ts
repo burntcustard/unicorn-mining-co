@@ -1,7 +1,5 @@
-import { renderIndicator, renderTargetHexagon } from './indicators';
-import { renderLandmarkIcon } from './landmark-icon';
+import { createMapIndicators } from './indicators';
 import { replication } from '../../specs/replication';
-import { shipOutlines } from './ship-outline';
 import { type Ship } from '../objects/ship';
 import { colors } from '../../specs/colors';
 import { targetKinds } from './target-kinds';
@@ -27,6 +25,8 @@ export const renderMinimap = ({
   asteroidPositions,
   stationMarkers,
   nextPortal,
+  waypoint: missionWaypoint,
+  targets,
   traversedWormholeIds,
   displayScale = 300 / (ctx.canvas?.clientWidth || 300),
 }: {
@@ -38,6 +38,8 @@ export const renderMinimap = ({
   asteroidPositions?: Vec.Value[];
   stationMarkers?: ReadonlyMap<number, ReplicatedEntity>;
   nextPortal?: MapMarker;
+  waypoint?: Vec.Value;
+  targets?: number[];
   traversedWormholeIds?: ReadonlySet<number>;
   displayScale?: number;
 }) => {
@@ -53,9 +55,16 @@ export const renderMinimap = ({
   ctx.clip();
   ctx.strokeStyle = withAlpha({ color: '#eef', alpha: 0.12 });
   const asteroidRadius = 4 * displayScale;
-  const iconRadius = 7 * displayScale;
   const iconStrokeWidth = 2 * displayScale;
-  const outline = withAlpha({ color: colors.black[0], alpha: 0.8 });
+
+  const markers = createMapIndicators({
+    ctx,
+    ship,
+    pose: center,
+    radius: 148,
+    displayScale,
+    traversedWormholeIds,
+  });
 
   ctx.lineWidth = iconStrokeWidth;
   ctx.beginPath();
@@ -72,18 +81,11 @@ export const renderMinimap = ({
   ctx.stroke();
   ctx.lineJoin = 'round';
 
-  const fillMarker = () => {
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = iconStrokeWidth * 2;
-    ctx.stroke();
-    ctx.fill();
-  };
-
-  const drawAsteroid = (offset: Vec.Value) => {
-    ctx.fillStyle = '#fff';
+  const dot = (color: string, offset = Vec.create()) => {
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(offset.x, offset.y, asteroidRadius, 0, Math.PI * 2);
-    fillMarker();
+    markers.fillMarker();
   };
 
   asteroidPositions?.forEach((position) => {
@@ -93,7 +95,7 @@ export const renderMinimap = ({
       Vec.lengthSquared(offset) <=
       (148 + asteroidRadius + iconStrokeWidth) ** 2
     ) {
-      drawAsteroid(offset);
+      dot('#fff', offset);
     }
   });
 
@@ -113,6 +115,8 @@ export const renderMinimap = ({
 
     const waypoint = object === nextPortal;
     const targeted = object.id === target?.id;
+    const item = object.kind === 'item';
+    const rock = object.kind === 'asteroid';
 
     let markerRadius: number;
 
@@ -120,75 +124,39 @@ export const renderMinimap = ({
       markerRadius = 0;
     } else if (targeted) {
       markerRadius = 14 * displayScale + iconStrokeWidth;
-    } else if (object.kind === 'asteroid' || object.kind === 'item') {
+    } else if (rock || item) {
       markerRadius = asteroidRadius + iconStrokeWidth;
     } else {
-      markerRadius = iconRadius + iconStrokeWidth * 1.5;
+      markerRadius = markers.iconRadius + iconStrokeWidth * 1.5;
     }
 
     if (Vec.lengthSquared(offset) > (148 + markerRadius) ** 2) {
       if (waypoint || object.kind === 'station') {
-        renderIndicator({
-          ctx,
-          offset,
-          radius: 148,
-          displayScale,
-          ship: center.position,
-          target: object,
-        });
+        markers.direction(offset, object);
       }
 
       return;
     }
 
-    if (object.kind === 'asteroid' && asteroidPositions && !targeted) {
-      return;
-    }
+    const marked = rock && targets?.includes(object.id);
+
+    if (rock && asteroidPositions && !targeted && !marked) return;
 
     ctx.save();
     ctx.translate(offset.x, offset.y);
-    ctx.lineWidth = iconStrokeWidth;
-    ctx.lineJoin = 'round';
 
     if (waypoint || targeted) {
-      renderTargetHexagon({
-        ctx,
-        displayScale,
-        outline,
-        color: waypoint ? colors.orange[2] : '#e6f',
-      });
+      markers.highlight(waypoint ? colors.orange[2] : colors.violet[2]);
     }
 
-    ctx.strokeStyle = outline;
+    ctx.strokeStyle = markers.outline;
 
-    if (object.kind === 'item') {
-      ctx.fillStyle = colors.cyan[2];
-      ctx.beginPath();
-      ctx.arc(0, 0, asteroidRadius, 0, Math.PI * 2);
-      fillMarker();
-    } else if (object.kind === 'asteroid') {
-      if (!asteroidPositions) drawAsteroid(Vec.create());
-    } else if (
-      !renderLandmarkIcon({
-        ctx,
-        object,
-        radius: iconRadius,
-        outline: { color: outline, width: iconStrokeWidth * 3 },
-        showUnknownWormhole:
-          object.kind === 'wormhole' && !traversedWormholeIds?.has(object.id),
-      })
-    ) {
-      ctx.fillStyle = (object as Ship).shades[2];
-      ctx.beginPath();
-
-      for (let i = 0; i < 3; i++) {
-        const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
-
-        ctx.lineTo(Math.cos(angle) * iconRadius, Math.sin(angle) * iconRadius);
-      }
-
-      ctx.closePath();
-      fillMarker();
+    if (item) {
+      dot(colors.cyan[2]);
+    } else if (rock) {
+      if (!asteroidPositions || marked) dot(marked ? colors.orange[2] : '#fff');
+    } else if (!markers.landmark(object)) {
+      markers.contact((object as Ship).shades[2]);
     }
 
     ctx.restore();
@@ -203,38 +171,9 @@ export const renderMinimap = ({
   // The radar reaches farther than the full gate entity loads.
   if (nextPortal) drawContact(nextPortal);
 
-  if (ship.dockedTo) {
-    ctx.restore();
-    return;
-  }
+  if (!ship.dockedTo) markers.pilot();
 
-  ctx.rotate(center.rotation);
-  ctx.fillStyle = ship.shades[2];
-  ctx.strokeStyle = outline;
-  ctx.lineJoin = 'round';
-  const outlines = shipOutlines({ ship, hullOnly: true });
-  const radius = Math.max(
-    1,
-    ...outlines.flat().map(([x, y]) => Math.hypot(x, y)),
-  );
-
-  const scale = (iconRadius * 2) / radius;
-
-  ctx.scale(scale, scale);
-  // The fill covers the inner half; keep the visible outer edge 2px.
-  ctx.lineWidth = (iconStrokeWidth * 2) / scale;
-
-  ctx.beginPath();
-
-  outlines.forEach((points) => {
-    points.forEach(([x, y], index) =>
-      index ? ctx.lineTo(x, y) : ctx.moveTo(x, y),
-    );
-    ctx.closePath();
-  });
-
-  ctx.stroke();
-  ctx.fill();
+  if (missionWaypoint) markers.mission(offsetAt(missionWaypoint));
 
   ctx.restore();
 };

@@ -590,11 +590,16 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
 
 const shipThumbnails = new WeakMap<HTMLCanvasElement, string>();
 
-const shipThumbnail = (target: HTMLCanvasElement, source: Ship) => {
+const shipThumbnail = (
+  target: HTMLCanvasElement,
+  source: Ship,
+  { zoom = 1 } = {},
+) => {
   const size = Math.round(target.clientWidth * Math.min(devicePixelRatio, 2));
   const states = source.moduleStates.filter((state) => state.mount >= 0);
   const key = JSON.stringify([
     size,
+    zoom,
     source.definitionId,
     source.hullHealth,
     source.shades,
@@ -617,7 +622,14 @@ const shipThumbnail = (target: HTMLCanvasElement, source: Ship) => {
   });
 
   target.width = target.height = size;
-  renderShip({ target, ship, scale: size / (ship.radius * 2.6), glow: false });
+
+  renderShip({
+    target,
+    ship,
+    scale: (size * zoom) / (ship.radius * 2.6),
+    glow: false,
+  });
+
   shipThumbnails.set(target, key);
 };
 

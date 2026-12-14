@@ -726,7 +726,12 @@ impl SteppedWorld for RunningWorld {
 }
 
 impl RunningWorld {
-    fn collect(&mut self, ship_id: i64, item_id: i64, events: &mut Vec<SimulationEvent>) {
+    pub(crate) fn collect(
+        &mut self,
+        ship_id: i64,
+        item_id: i64,
+        events: &mut Vec<SimulationEvent>,
+    ) {
         let Some(Entity {
             model: EntityKind::Ship(ship),
             ..
@@ -986,6 +991,7 @@ impl Effects {
                 events.push(SimulationEvent::AsteroidDestroyed {
                     asteroid_id: id,
                     source_id: asteroid.source_id,
+                    debris: asteroid.object.decay != 0.0,
                     by,
                     contents: asteroid.contents.clone(),
                 });

@@ -36,6 +36,52 @@ Ships rebuild defaults from specs and resume stationary. World entity records
 retain movement. Player and world records share a transaction with the ID
 counters, so a cargo transfer and removal of its source commit together.
 
+The top-level ship JSON also holds the account's completed mission count and
+current missions, with the tracked job first. Each assignment stores its
+destination, chosen briefing template, reward, expiry tick and progress.
+Progress includes mined drop IDs, units sold, delivery item IDs, bonus
+deadlines, pending interceptions, bounty patrols and loadouts, survey
+stages and remaining asteroid targets. A courier diamond also stores its
+issuing pilot’s account reference on the server until sale. This allows
+a sale to fail the correct delivery even if the pilot is offline. The
+mission log retains an undelivered notice for the pilot’s next login.
+
+The server restores older single-message dispatches, assigns fields to old
+point surveys and reselects clearance targets from actual routes. It also
+accepts older saves with a single assignment or no mission log. An undated
+assignment gets its full time limit when the pilot returns. Previously
+sealed diamonds stay sealed so existing contracts can still be handed in.
+
+Station boards share a ten-minute cycle on the world clock. Each station
+generates up to five offers per cycle. The sector saves claimed offer IDs
+so restarting the server or canceling a job cannot reopen a slot. Each
+cycle clears those IDs and replaces all unclaimed offers. Active assignments
+stay with their pilots.
+
+Edit the [mission specs](../src/specs/missions) to change future offers.
+Each station draws from the job's `difficulties` array within its own
+difficulty range. Write alternatives in `longDescription`, using the same
+placeholders as the existing templates. Each rendered description supports
+up to 2,048 characters including paragraph breaks. The station, current
+cycle and offer slot determine which variant appears. The chosen
+briefing stays with an accepted mission across reloads.
+
+`timeLimitMinutes` starts at acceptance and runs on the shared simulation
+clock. Time passes in every sector while the world runs, including while
+a pilot is away. A stopped world pauses all timers. Delivery speed bonuses
+have their own earlier cutoff. On expiry, the server removes only the
+issued cargo still in the courier’s hold, with no credit or completion.
+
+The station and cycle vary quantities, cargo and routes.
+Requisition `itemCount` and delivery `slots` ranges include both endpoints.
+Accepted jobs save the exact quantity and reward. An easy mineral marked
+`adjacent` requires one jump. Shipping lanes are local on easy contracts,
+one jump away on medium and two jumps away on hard.
+The original route determines `perJump` pay. Deliveries also pay for flight
+distance, cargo space and any advertised risk. A shipment’s `bonus` is
+optional speed pay. A `riskPremium` always triggers a single interception
+on medium and hard jobs. Easy jobs skip both the risk and the premium.
+
 ## Changes to content and saves
 
 A missing or empty database gets the current tables and indexes.

@@ -25,7 +25,9 @@ import { sparks } from '${process.cwd()}/src/client/effects/shrapnel.ts';
 import { colors, paintColors } from '${process.cwd()}/src/specs/colors.ts';
 import { mustang } from '${process.cwd()}/src/specs/ships/mustang.ts';
 import { flight } from '${process.cwd()}/src/specs/control-ship.ts';
-import { fitsOf, cargoMenuEntriesOf } from '${process.cwd()}/src/client/ui/docked-model.ts';
+import { fitsOf, cargoMenuEntriesOf, readyDelivery, tradeName, isMissionCargo } from '${process.cwd()}/src/client/ui/docked-model.ts';
+import { tradeKey, missionTime } from '${process.cwd()}/src/client/ui/components/dock/format.ts';
+import { missionState } from '${process.cwd()}/src/client/network/mission-actions.ts';
 import { applyCraftAction } from '${process.cwd()}/src/client/network/craft-actions.ts';
 
 // Reward lookup must not depend on the palette object's enumeration order.
@@ -252,6 +254,35 @@ assert.deepEqual(cargoMenuEntriesOf(ship),[[gem,1],[bought,1],[ore,2]],
   'cargo groups resources alphabetically while keeping individual module instances');
 ship.cargoContents.reverse();
 assert.deepEqual(cargoMenuEntriesOf(ship),[[gem,1],[bought,1],[ore,2]], 'inventory reordering does not move trade rows');
+const away = {kind:'delivery',id:'away',title:'Parts',canComplete:false,cargoSlots:2,targets:[81,82]};
+const local = {...away,id:'local',canComplete:true,targets:[83,84]};
+missionState.active = [{kind:'fetch',canComplete:true}, away, local];
+const sealed = [81,83,82,84,85].map(id=>new Item(messageSpec,{id}));
+const entries = cargoMenuEntriesOf({cargoContents:sealed});
+const awayEntry = entries.find(entry => entry[2]===away);
+const localEntry = entries.find(entry => entry[2]===local);
+assert.equal(entries.length, 3, 'unmatched cargo and each delivery have their own row');
+assert.equal(awayEntry[1], 2);
+assert.notEqual(tradeKey(awayEntry),tradeKey(localEntry), 'identical titles have distinct trade keys');
+assert.equal(readyDelivery(entries.find(entry => !entry[2])), undefined, 'unmatched cargo stays locked');
+assert.equal(readyDelivery(awayEntry), undefined, 'other destinations stay locked');
+assert.equal(readyDelivery(localEntry), local, 'a full consignment can be delivered in one transaction');
+const partial = cargoMenuEntriesOf({cargoContents:sealed.slice(0,3)}).find(entry=>entry[2]===local);
+assert.equal(readyDelivery(partial), undefined, 'even a stale ready flag cannot submit a partial delivery');
+const courier = {...local,item:'diamond',title:'Courier diamond',cargoSlots:1,targets:[91]};
+missionState.active = [courier,{kind:'survey',targets:[92]}];
+const carrier = new Ship();
+carrier.cargoContents = [91,92,93].map(id=>new Item(diamondSpec,{id}));
+const diamonds = cargoMenuEntriesOf(carrier);
+assert.deepEqual(diamonds.map(row=>[tradeName(row),row[1],isMissionCargo(row)]),
+  [['Courier diamond',1,true],['Diamond',2,false]], 'only the assigned diamond belongs to the contract');
+assert.equal(readyDelivery(diamonds[0]), courier);
+assert(!applyCraftAction(carrier,{action:'sell',objectIds:[92,91]}), 'mixed sales cannot consume a courier diamond');
+assert(applyCraftAction(carrier,{action:'sell',objectIds:[92]}), 'unassigned diamonds sell normally');
+assert.deepEqual(carrier.cargoContents.map(item=>item.id), [91,93]);
+assert.deepEqual([1,60,105].map(missionTime), ['1 min','1h','1h 45min']);
+missionState.active = [];
+assert.deepEqual(cargoMenuEntriesOf(carrier),[[diamondSpec,2]], 'a recovered diamond from another pilot is ordinary cargo');
 const beforeSale=player.credits;
 applyCraftAction(ship,{action:'sell',objectIds:[bought.id]});
 assert(ship.modules.length===1 && ship.modules[0]===first, 'cargo sale preserves equipped module');

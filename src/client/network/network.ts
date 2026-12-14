@@ -22,7 +22,10 @@ import { type SimulationEvent } from '../protocol/events';
 import { type WorldSound } from '../protocol/sounds';
 import {
   type ClientMessage,
+  type CraftAction,
   type GalacticMap,
+  type HangarAction,
+  type MissionAction,
   type ReplicatedEntity,
   type ServerMessage,
   type StationStockEntry,
@@ -52,9 +55,12 @@ import {
   type CraftActionOptions,
   setCraftActionDispatcher,
 } from './craft-actions';
-import { type CraftAction } from '../protocol/network';
 import { hangarState, setHangarActionDispatcher } from './hangar-actions';
-import { type HangarAction } from '../protocol/network';
+import {
+  missionState,
+  resetMissions,
+  setMissionActionDispatcher,
+} from './mission-actions';
 import { shipSpecsById } from '../../specs/ships';
 import { MovementChannel } from './movement-channel';
 import { playerIdStorageKey } from '../ui/dom/identity';
@@ -65,6 +71,8 @@ const stationRecords = new WeakMap<Station, ReplicatedEntity>();
 const stationPoseTicks = new WeakMap<ReplicatedEntity, number>();
 const stockItems = new WeakMap<StationStockEntry, GameObject>();
 const connectionStatusDelay = 1000;
+
+type StationRequest = Extract<ClientMessage, { type: 'hangar' | 'missions' }>;
 
 type ShipServiceState = Pick<
   ReplicatedEntity,
@@ -441,7 +449,7 @@ export class NetworkClient {
     action: CraftAction;
     repairAll?: boolean;
   }[] = [];
-  private hangarListPending = false;
+  private pendingLists = new Map<StationRequest['type'], StationRequest>();
   connected = false;
   private entityRecords = new Map<number, ReplicatedEntity>();
   private stockStationId = 0;
@@ -641,7 +649,12 @@ export class NetworkClient {
       }
 
       if (this.welcomed) {
-        if (!this.connected && this.playing) this.send({ type: 'galacticMap' });
+        if (!this.connected && this.playing) {
+          // The mission board can stay open while the socket reconnects.
+          if (this.player === player) missionState.listed = false;
+          this.send({ type: 'galacticMap' });
+        }
+
         this.connected = true;
         this.retryDelay = 500;
         this.showConnectionStatus();
@@ -777,6 +790,8 @@ export class NetworkClient {
       this.pendingDockActions.length = 0;
       this.player.credits = this.authoritativeCredits;
 
+      if (this.player === player) resetMissions();
+
       this.prediction.reconcile({
         entities: [...this.authoritativeEntities.values()],
         tick: this.serverTick,
@@ -879,6 +894,8 @@ export class NetworkClient {
     this.dockSequence = this.acknowledgedDockSequence = 0;
     this.leaving = this.welcomed && this.socket.readyState === WebSocket.OPEN;
 
+    if (this.player === player) resetMissions();
+
     if (this.leaving) this.send({ type: 'leave' });
   }
 
@@ -954,6 +971,38 @@ export class NetworkClient {
 
     // Wait for the server to finish leaving before accepting another world.
     if (this.leaving && message.type !== 'profile') return;
+
+    if (message.type === 'missions') {
+      if (this.player === player) {
+        missionState.busy = this.pendingLists.has('missions');
+        missionState.error = message.error;
+        missionState.offers = message.offers;
+        const previous = missionState.active;
+
+        missionState.active = message.active;
+
+        if (message.notice) {
+          const payout = /^Mission complete \+(\d+)\$$/.exec(message.notice);
+
+          if (payout) {
+            const completed = previous.find(
+              (mission) => !message.active.some(({ id }) => id === mission.id),
+            );
+
+            showNotification({
+              heading: completed?.title || 'Reward received',
+              surtitle: 'Mission complete',
+              type: 'success',
+              creditChange: Number(payout[1]),
+            });
+          } else {
+            showNotification({ heading: message.notice, type: 'info' });
+          }
+        }
+      }
+
+      return;
+    }
 
     if (message.type === 'hangar') {
       if (
@@ -1084,10 +1133,11 @@ export class NetworkClient {
       if (firstWelcome) this.dockSequence = this.acknowledgedDockSequence = 0;
       this.dockIds.clear();
       this.pendingDockActions.length = 0;
-      this.hangarListPending = false;
+      this.pendingLists.clear();
       this.ownedShips = undefined;
 
       if (this.player === player) {
+        resetMissions();
         hangarState.busy = false;
         hangarState.error = '';
         hangarState.shipsForSale = undefined;
@@ -1328,8 +1378,9 @@ export class NetworkClient {
       this.stockStationId = stationId;
     }
 
-    if (this.hangarListPending) {
-      this.sendHangarAction({ command: 'LIST', shipId: 0, value: '' });
+    if (this.pendingLists.size && !this.awaitingDock) {
+      this.pendingLists.forEach((request) => this.send(request));
+      this.pendingLists.clear();
     }
 
     // Receipt acknowledges decoded deltas, independent of render cadence.
@@ -1386,22 +1437,36 @@ export class NetworkClient {
     if (this.shipDestroyed || this.shipStranded) this.send({ type: 'respawn' });
   }
 
+  // The predicted docking screen may open before a snapshot confirms docking.
+  private get awaitingDock() {
+    const ship = this.entityRecords.get(this.shipId!);
+
+    return !ship?.dockedTo || Boolean(ship.launching);
+  }
+
+  sendMissionAction(action: MissionAction) {
+    this.sendStationRequest({ type: 'missions', ...action });
+  }
+
   sendHangarAction(action: HangarAction) {
+    this.sendStationRequest({ type: 'hangar', ...action });
+  }
+
+  private sendStationRequest(request: StationRequest) {
     if (!this.connected || this.socket.readyState !== WebSocket.OPEN) {
-      hangarState.busy = false;
-      hangarState.error = 'Not connected to the server.';
+      const state = request.type === 'missions' ? missionState : hangarState;
+
+      state.busy = false;
+      state.error = 'Not connected to the server.';
       return;
     }
 
-    if (action.command === 'LIST') {
-      const ship = this.entityRecords.get(this.shipId!);
-
-      this.hangarListPending = !ship?.dockedTo || Boolean(ship.launching);
-
-      if (this.hangarListPending) return;
+    if (request.command === 'LIST' && this.awaitingDock) {
+      this.pendingLists.set(request.type, request);
+      return;
     }
 
-    this.send({ type: 'hangar', ...action });
+    this.send(request);
   }
 
   private send(message: ClientMessage) {
@@ -1679,6 +1744,7 @@ export const network = new NetworkClient({
 });
 
 setHangarActionDispatcher((action) => network.sendHangarAction(action));
+setMissionActionDispatcher((action) => network.sendMissionAction(action));
 setCraftActionDispatcher((ship, action, options) =>
   network.applyCraftAction(ship, action, options),
 );

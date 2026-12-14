@@ -364,6 +364,7 @@ export const propertyNames = [
   'sync',
   'target',
   'targetNext',
+  'targets',
   'text',
   'toggle',
   'token',

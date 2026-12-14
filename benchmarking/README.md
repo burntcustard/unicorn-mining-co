@@ -1,7 +1,7 @@
 # Benchmarks
 
 Run one suite at a time. The NPC collection command builds and starts its own
-services. NPC mining runs an in-memory Rust session. Other suites require
+services. Missions and NPC mining use in-memory Rust sessions. Other suites require
 `npm run build` first. For networked local benchmarks, run `npm run dev` on port
 3000 and `npm run start:server` on port 3001. If a suite calls for
 `SERVER_BENCHMARK_FIXTURES=1 npm run dev:server`, use that release watcher
@@ -11,6 +11,7 @@ instead. Captures, including partial results, are saved in `benchmarking/_local/
 | -------------------- | --------------------------------------------- |
 | Rendering            | `npm run benchmark -- --browser chrome`       |
 | Mustang movement     | `npm run benchmark:movement`                  |
+| Missions             | `npm run benchmark:missions`                  |
 | NPC collection       | `npm run benchmark:npc:collection -- --watch` |
 | NPC mining           | `npm run benchmark:npc:mining`                |
 | NPC                  | `npm run benchmark:npc -- --scenario all`     |
@@ -19,8 +20,35 @@ instead. Captures, including partial results, are saved in `benchmarking/_local/
 | Input latency, local | `npm run benchmark:latency:local`             |
 | Input latency, live  | `npm run benchmark:latency:live`              |
 
-All suites accept `--output PATH`. Finish builds, tests and profiles before
-measuring performance.
+Performance suites accept `--output PATH`. Finish builds, tests and profiles
+before measuring performance.
+
+## Missions
+
+Run `npm run benchmark:missions` for all five mission types. The benchmark runs each distinct medium bounty
+loadout once, so repeated entries in the [pirate spec](../src/specs/npcs/pirate.ts)
+only affect the odds in the game. Use `npm run benchmark:missions -- bounty`
+for the six bounty cases. Use `npm run benchmark:missions -- clear` to fly
+local, one-jump and two-jump clearance jobs.
+
+Each case starts a fresh seed-25 session at the nearest station. The fixture
+uses the normal offer generator with the case’s difficulty and cargo variant
+so it can also exercise hard jobs at the starting station. It equips a Mustang
+with a 2A power plant and laser turret. On deliveries the pilot uses the
+turret to defend the ship while flying the route. For bounties it swaps
+the cargo hatches for two fixed lasers and follows the field marker until
+the named pirate comes into sight. The pilot reads the simulation state,
+accepts a real offer and uses the game’s NPC steering and player controls.
+It requests gate access, mines gold, clears marked obstructions, fights and
+docks as needed. Survey cases use the search light on the marked asteroids
+and return to the issuer. The benchmark
+uses the server’s normal simulation step and reports elapsed game time.
+
+A pass requires the expected route, one completed contract and the exact
+reward, including any ore sale or speed bonus. The pilot checks the named
+pirate’s hull and verifies an interception on each high-risk delivery.
+The command prints each result and exits with a failure if any case fails or
+reaches its configured mission deadline.
 
 ## Rendering
 

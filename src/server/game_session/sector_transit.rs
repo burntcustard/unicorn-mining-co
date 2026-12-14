@@ -682,6 +682,14 @@ pub struct SectorPortals {
     pub gate_sites: Vec<SectorConnectionSite>,
 }
 
+pub(super) fn sector_offset(index: usize, sector_id: &str, catalog: &Catalog) -> i64 {
+    if sector_id == catalog.starting_sector_id {
+        0
+    } else {
+        ((index as i64) + 1) << 40
+    }
+}
+
 pub fn build_sector_portals(
     map: &SectorMap,
     sector_id: &str,
@@ -690,11 +698,7 @@ pub fn build_sector_portals(
     let index = map.sector_index(sector_id)?;
     let sector = &map.sectors[index];
     // Generated entity IDs depend on catalog order and portal insertion order.
-    let id_offset = if sector_id == catalog.starting_sector_id {
-        0
-    } else {
-        ((index as i64) + 1) << 40
-    };
+    let id_offset = sector_offset(index, sector_id, catalog);
     let mut portals = Vec::new();
     let mut gate_sites = Vec::new();
     for (wormhole, links) in [(false, &map.links), (true, &map.wormhole_links)] {

@@ -59,7 +59,7 @@ impl Hangar {
         saved
     }
 
-    fn owned<'a>(&'a self, current: &'a Entity) -> impl Iterator<Item = &'a Entity> {
+    pub(super) fn owned<'a>(&'a self, current: &'a Entity) -> impl Iterator<Item = &'a Entity> {
         (!self.no_ship)
             .then_some(current)
             .into_iter()
@@ -91,6 +91,19 @@ impl AuthoritativeSession {
         let sector = account.sector;
         self.sectors.update_ids(sector);
         let previous = account.ship_id;
+        let mut dispatches = Vec::new();
+        if matches!(command, "SELL" | "SPECIAL")
+            && let Some(current) = self.sectors[sector].running.world.entity(previous)
+        {
+            dispatches.extend(
+                account
+                    .hangar
+                    .owned(current)
+                    .filter(|entity| command == "SPECIAL" || entity.model.object().id == ship_id)
+                    .filter_map(ship_ref)
+                    .flat_map(Ship::dispatches),
+            );
+        }
         let outcome = apply(
             account,
             &mut self.sectors[sector].running.world,
@@ -105,6 +118,7 @@ impl AuthoritativeSession {
                 self.inputs.remove(&id);
             }
             account.delivery.require_load();
+            self.sold_dispatches(dispatches);
             self.mark_dirty(id, false);
         }
         self.send_snapshot(id);
@@ -145,6 +159,16 @@ pub(super) fn apply(
         .ok_or("Station unavailable.")?;
     if command == "LIST" {
         return Ok(());
+    }
+    if account.missions.deliveries().any(|id| {
+        ship.craft
+            .cargo_contents
+            .iter()
+            .any(|cargo| cargo.id() == id)
+    }) && (matches!(command, "BUY" | "SPECIAL" | "PILOT")
+        || command == "SELL" && ship_id == account.ship_id)
+    {
+        return Err("Deliver the cargo or cancel the mission before switching ships.");
     }
     if matches!(command, "BUY" | "SPECIAL") {
         let special = command == "SPECIAL";
@@ -350,21 +374,21 @@ pub(super) fn send(
     Ok(())
 }
 
-fn ship_ref(entity: &Entity) -> Option<&Ship> {
+pub(super) fn ship_ref(entity: &Entity) -> Option<&Ship> {
     match &entity.model {
         EntityKind::Ship(ship) => Some(ship),
         _ => None,
     }
 }
 
-fn ship_mut(entity: &mut Entity) -> Option<&mut Ship> {
+pub(super) fn ship_mut(entity: &mut Entity) -> Option<&mut Ship> {
     match &mut entity.model {
         EntityKind::Ship(ship) => Some(ship),
         _ => None,
     }
 }
 
-fn station_ref(entity: &Entity) -> Option<&Station> {
+pub(super) fn station_ref(entity: &Entity) -> Option<&Station> {
     match &entity.model {
         EntityKind::Station(station) => Some(station),
         _ => None,

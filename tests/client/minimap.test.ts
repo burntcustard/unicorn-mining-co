@@ -1,3 +1,4 @@
+import * as Vec from '../../src/client/utilities/vector';
 import { colors } from '../../src/specs/colors';
 import { type Ship } from '../../src/client/objects/ship';
 import assert from 'node:assert/strict';
@@ -488,6 +489,23 @@ assert.equal(
   'full asteroid entities do not duplicate position-only contacts',
 );
 
+arcs.length = 0;
+
+renderMinimap({
+  ctx,
+  ship,
+  objects: [visible, object(80, 'asteroid', 300)],
+  poses: new Map(),
+  asteroidPositions: [visible.position],
+  targets: [visible.id],
+});
+
+assert.equal(
+  arcs.filter(({ fill }) => fill === colors.orange[2]).length,
+  1,
+  'the mission asteroid stands out over position-only contacts',
+);
+
 for (const clientWidth of [300, 150]) {
   Object.defineProperty(ctx, 'canvas', {
     value: { clientWidth },
@@ -660,4 +678,48 @@ for (const kind of ['jumpGate', 'wormhole'] as const) {
       'the waypoint hexagon takes priority over normal targeting',
     );
   }
+}
+
+for (const distance of [minimapRange / 2, minimapRange * 10]) {
+  contacts.length = strokes.length = 0;
+
+  renderMinimap({
+    ctx,
+    ship,
+    objects: [],
+    poses: new Map(),
+    waypoint: Vec.add(ship.position, Vec.create(0, distance)),
+  });
+
+  const [x, y] = contacts[1];
+
+  assert.equal(x, 0);
+  assert(distance > minimapRange ? y > 120 && y < 148 : y === 74);
+  assert(strokes.some(({ points }) => points.length === 4));
+  assert.equal(depth, 0);
+}
+
+for (const dockedTo of [station.id, undefined]) {
+  ship.dockedTo = dockedTo;
+  contacts.length = strokes.length = draws.length = 0;
+  const position = Vec.create(150, 0);
+
+  renderMinimap({
+    ctx,
+    ship,
+    objects: [],
+    poses: new Map([[ship.id, { position, rotation: 1.5 }]]),
+    waypoint: Vec.add(position, Vec.create(100, 0)),
+  });
+
+  assert.deepEqual(contacts.at(-1), [100 * (148 / minimapRange), 0]);
+  assert.equal(draws.includes('fill'), !dockedTo);
+  assert.deepEqual(
+    draws.slice(-2),
+    ['stroke', 'stroke'],
+    'the outlined survey marker remains visible over the approaching ship',
+  );
+  assert.equal(strokes.at(-1)!.color, colors.green[2]);
+  assert.equal(strokes.at(-1)!.points.length, 4);
+  assert.equal(depth, 0);
 }

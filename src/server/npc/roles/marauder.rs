@@ -33,7 +33,7 @@ pub struct MarauderSpawn<'a> {
 }
 
 /// The host supplies one sector's live ships, player observers, and held input queue.
-/// Spawning initializes a hostile ship with suppressed drops and active flight mode.
+/// Spawning initializes a hostile ship with flight mode active.
 pub trait MarauderEnvironment {
     fn tick(&self) -> u64;
     fn players(&self) -> impl Iterator<Item = PlayerView<'_>>;

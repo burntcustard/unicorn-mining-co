@@ -686,6 +686,10 @@ fn collider_material(friction: f64, bounciness: f64, speed: f64) -> ColliderMate
 
 impl Craft {
     pub fn damage_part(&mut self, part: ColliderPart, amount: f64) -> f64 {
+        self.damage_part_by(part, amount, 0)
+    }
+
+    pub(crate) fn damage_part_by(&mut self, part: ColliderPart, amount: f64, by: i64) -> f64 {
         if self.is_wreckage() {
             // Wreckage keeps its collision geometry for its entire lifetime.
             let applied = damage_health(&mut self.object.health, amount);
@@ -695,7 +699,7 @@ impl Craft {
 
         self.invalidate_collision_geometry();
         match part {
-            ColliderPart::Hull(hull) => self.damage_hull(hull, amount),
+            ColliderPart::Hull(hull) => self.damage_hull(hull, amount, by),
             ColliderPart::Module { mount, model_part }
             | ColliderPart::DrillTip { mount, model_part } => {
                 let Some(record) = self.mounts.get(mount) else {
@@ -706,7 +710,7 @@ impl Craft {
                     .as_ref()
                     .is_some_and(|module| module.spec.forward_thrust > 0.0)
                 {
-                    return self.damage_hull(record.hull, amount);
+                    return self.damage_hull(record.hull, amount, by);
                 }
                 let mount = &mut self.mounts[mount];
                 let Some(module) = &mut mount.module else {
@@ -744,7 +748,7 @@ impl Craft {
         }
     }
 
-    fn damage_hull(&mut self, index: usize, amount: f64) -> f64 {
+    fn damage_hull(&mut self, index: usize, amount: f64, by: i64) -> f64 {
         let Some(hull) = self.hulls.get_mut(index) else {
             return 0.0;
         };
@@ -760,6 +764,14 @@ impl Craft {
             }) {
                 mount.health -= amount;
             }
+        }
+        if applied > 0.0
+            && hull.health < 1.0
+            && (hull.plan.core || hull.plan.essential)
+            && self.destroyed_by.is_none()
+            && self.hull_lost()
+        {
+            self.destroyed_by = Some(by);
         }
         applied
     }
@@ -846,8 +858,8 @@ macro_rules! craft_collision_entity {
                 self$(.$field)?.with_hitboxes(use_colliders);
             }
 
-            fn damage(&mut self, target: ObjectCollider, amount: f64, _by: i64, _events: &mut Vec<SimulationEvent>) -> f64 {
-                self$(.$field)?.damage_part(target.part, amount)
+            fn damage(&mut self, target: ObjectCollider, amount: f64, by: i64, _events: &mut Vec<SimulationEvent>) -> f64 {
+                self$(.$field)?.damage_part_by(target.part, amount, by)
             }
 
             fn shield_contact(&self, collider: ObjectCollider) -> bool {

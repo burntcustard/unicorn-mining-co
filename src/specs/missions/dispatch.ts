@@ -1,0 +1,54 @@
+import type { MissionSpec } from './types';
+
+export const dispatch = {
+  kind: 'delivery',
+  faction: 'Unicorn Mining Co.',
+  difficulties: ['easy', 'medium', 'hard'],
+  timeLimitMinutes: 60,
+  shipments: [
+    {
+      item: 'message',
+      title: 'Priority dispatch',
+      purpose: 'The navigation crew needs fresh charts.',
+      slots: { min: 1, max: 2 },
+      bonus: 30,
+    },
+    {
+      item: 'message',
+      title: 'Replacement parts',
+      purpose: 'A freighter needs drive components.',
+      slots: { min: 3, max: 5 },
+    },
+    {
+      item: 'message',
+      title: 'Mining supplies',
+      purpose: 'Restock the mining crew’s drill heads.',
+      slots: { min: 6, max: 8 },
+    },
+    {
+      item: 'diamond',
+      title: 'Courier diamond',
+      purpose: 'The assay office needs this exact diamond.',
+      slots: { min: 1, max: 1 },
+      riskPremium: 55,
+    },
+    {
+      item: 'message',
+      title: 'Void opals',
+      purpose: 'Carry {itemCount} void opals to the gem lab for grading.',
+      slots: { min: 2, max: 3 },
+      riskPremium: 55,
+    },
+  ],
+  title: '{shipment}',
+  shortDescription: 'Deliver to {station}. {slots}.{risk}',
+  longDescription: [
+    '{purpose} Deliver to {station} in {sector} ({position}) via Missions or Trade. Requires {slots}.{risk}{bonus}',
+    '{purpose} I’ve arranged for the receiving crew at {station} in {sector} ({position}) to meet you at the dock. Set aside {slots} and hand the shipment over through Missions or Trade.{risk}{bonus}',
+  ],
+  reward: {
+    type: 'unicredits',
+    amount: 45,
+    perJump: 40,
+  },
+} satisfies MissionSpec;

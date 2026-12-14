@@ -195,34 +195,36 @@ export class Targeting {
     return this.hovered?.object;
   }
 
-  render(game: GameState) {
-    if (this.hovered && this.hovered.object.id !== this.targetId) {
-      this.renderIndicator({ game, view: this.hovered, targeted: false });
+  render(game: GameState, targets?: number[]) {
+    if (targets) {
+      for (const view of this.candidates) {
+        if (
+          view.object.kind === 'asteroid' &&
+          targets.includes(view.object.id)
+        ) {
+          this.renderIndicator(game, view, true);
+        }
+      }
     }
 
-    if (this.targetView) {
-      this.renderIndicator({ game, view: this.targetView, targeted: true });
+    if (this.hovered && this.hovered.object.id !== this.targetId) {
+      this.renderIndicator(game, this.hovered);
     }
+
+    if (this.targetView) this.renderIndicator(game, this.targetView);
   }
 
-  private renderIndicator({
-    game,
-    view,
-    targeted,
-  }: {
-    game: GameState;
-    view: TargetView;
-    targeted: boolean;
-  }) {
-    const { object, bounds } = view;
+  private renderIndicator(game: GameState, view: TargetView, mission = false) {
+    const { object, position } = view;
+    const targeted = !mission && view === this.targetView;
     const ratio = game.scale / game.uiScale;
     const center = Vec.create(
-      ((bounds.left + bounds.right) / 2 - camera.x) * ratio,
-      ((bounds.top + bounds.bottom) / 2 - camera.y) * ratio,
+      (position.x - camera.x) * ratio,
+      (position.y - camera.y) * ratio,
     );
     const radius = object.radius * ratio;
-    // The hexagon's sides clear the object's radius, including UI padding.
-    const reach = ((radius + 5) * 2) / Math.sqrt(3);
+    // Leave the purple target corners visible inside the orange mission marker.
+    const reach = ((radius + (mission ? 12 : 5)) * 2) / Math.sqrt(3);
 
     const path = cornerHexagonPath({
       center,
@@ -231,11 +233,12 @@ export class Targeting {
     });
 
     const { ctx } = game;
+    const targetAlpha = targeted ? 0.9 : 0.5;
 
     ctx.save();
-    ctx.globalAlpha *= targeted ? 0.9 : 0.5;
+    ctx.globalAlpha *= mission ? 0.75 : targetAlpha;
     ctx.scale(game.uiScale, game.uiScale);
-    ctx.strokeStyle = colors.violet[2];
+    ctx.strokeStyle = mission ? colors.orange[2] : colors.violet[2];
     ctx.lineWidth = 2;
     ctx.lineJoin = 'bevel';
     pathOutline({ ctx, path });

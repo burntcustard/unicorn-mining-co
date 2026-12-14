@@ -2,6 +2,11 @@ import { DockedScreen } from '../components/dock/docked-screen';
 import { ShipSaleConfirmation } from '../components/dialogs/ship-sale-dialog';
 import { PowerBar } from '../components/dock/power-bar';
 import { TradeList } from '../components/dock/trade-list';
+import { simulationStep } from '../../../specs/simulation';
+import { MissionList, difficultyColors } from '../components/dock/mission-list';
+import { MissionPanel } from '../components/dock/mission-panel';
+import { MissionIcon } from '../components/dock/mission-icon';
+import { drawMissionAsteroids } from './mission-asteroids';
 import { ShipStats } from '../components/dock/ship-stats';
 import { ShipRow } from '../components/dock/ship-row';
 import { OwnedShips } from '../components/dock/owned-ships';
@@ -13,6 +18,7 @@ import {
   formatHealth,
   hullNumber,
   itemKey,
+  missionKey,
   tradeKey,
 } from '../components/dock/format';
 import {
@@ -34,7 +40,14 @@ import { paintColors } from '../../../specs/colors';
 import { type Craft } from '../../objects/craft';
 import { Module, moduleMaximumHealth } from '../../objects/modules/module';
 import { moduleTypes, SearchLight } from '../../objects/modules';
-import { fitsOf, cargoMenuEntriesOf } from '../docked-model';
+import {
+  fitsOf,
+  cargoMenuEntriesOf,
+  isMissionCargo,
+  readyDelivery,
+  tradeName,
+  type TradeEntry,
+} from '../docked-model';
 import {
   applyCraftAction,
   refuelShip,
@@ -48,10 +61,17 @@ import {
   type ModuleCategory,
 } from '../../../specs/modules/categories';
 import type { ItemSpec } from '../../../specs/items/types';
+import { itemIds, itemTypes } from '../../../specs/items';
 import { type Shades } from '../../types';
 import { reconcileRows } from '../../utilities/reconcile-rows';
 import { playNavigationSound } from '../../audio/sound-loader';
 import { applyHangarAction, hangarState } from '../../network/hangar-actions';
+import {
+  applyMissionAction,
+  deliveryFor,
+  missionState,
+} from '../../network/mission-actions';
+import type { MissionAction, MissionOffer } from '../../protocol/network';
 import { Ship } from '../../objects/ship';
 import { Item } from '../../objects/item';
 import { shipSpecsById, type ShipId } from '../../../specs/ships';
@@ -77,7 +97,7 @@ const tabContent = new Map([
     {
       title: 'Trade',
       description:
-        'Sell cargo or buy station stock. Click a row to trade one item.',
+        'Click a row to buy or sell one item. Mission cargo is delivered one shipment at a time.',
     },
   ],
   [
@@ -105,9 +125,11 @@ const totalRepairCost = (ship: Ship) =>
 const createDocked = () => {
   const screen = createScreen(DockedScreen());
   const root = screen.element;
+  const query = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    root.querySelector<T>(selector);
 
   const preview = shipPreview.createShipPreview(
-    root.querySelector<HTMLCanvasElement>('.dock-preview'),
+    query<HTMLCanvasElement>('.dock-preview'),
   );
 
   const selection = {
@@ -123,6 +145,7 @@ const createDocked = () => {
   let previousView = '';
   let structure = '';
   let currentItem: Module | typeof Module | ItemSpec;
+  let delivery: MissionOffer | undefined;
   let currentKey = '';
   let hangarPaint = false;
 
@@ -139,9 +162,9 @@ const createDocked = () => {
         | undefined)
     | undefined;
 
-  const saleDialog = root.querySelector<HTMLDialogElement>('#ship-sale-dialog');
-  const renameDialog = root.querySelector<HTMLDialogElement>('#rename-dialog');
-  const renameInput = root.querySelector<HTMLInputElement>('#ship-name');
+  const saleDialog = query<HTMLDialogElement>('#ship-sale-dialog');
+  const renameDialog = query<HTMLDialogElement>('#rename-dialog');
+  const renameInput = query<HTMLInputElement>('#ship-name');
   const showroom = new Map<ShipId, Ship>();
 
   const showroomShip = (id: ShipId) => {
@@ -162,6 +185,11 @@ const createDocked = () => {
 
   const selectedHangarShip = () =>
     player.ships.find((ship) => selection.key === `owned:${ship.id}`);
+
+  const selectedMission = () =>
+    [...missionState.active, ...missionState.offers].find(
+      (mission) => selection.key === missionKey(mission),
+    );
 
   const saleQuote = (ship: Ship) => {
     const values: [string, number][] = [
@@ -196,7 +224,7 @@ const createDocked = () => {
   };
 
   const text = (selector: string, value: string) => {
-    root.querySelector(selector).textContent = value;
+    query(selector).textContent = value;
   };
 
   const markup = new WeakMap<HTMLElement, string>();
@@ -215,33 +243,27 @@ const createDocked = () => {
     reconcileRows(element, value);
   };
 
-  const detail = root.querySelector<HTMLElement>('.dock-detail');
-  const inspector = root.querySelector<HTMLElement>('.dock-inspector');
-  const candidateList = root.querySelector<HTMLElement>('[data-candidates]');
-  const energy = root.querySelector<HTMLElement>('.dock-energy');
-  const loadout = root.querySelector<HTMLElement>('[data-loadout]');
-  const detailPreview = root.querySelector<HTMLCanvasElement>(
-    '[data-detail-preview]',
-  );
-  const launchButton = root.querySelector<HTMLButtonElement>(
-    '[command="--launch"]',
-  );
-  const hullPaint = root.querySelector<HTMLButtonElement>(
-    '[command="--hull-paint"]',
-  );
-  const launchIcon = root.querySelector<HTMLCanvasElement>('.dock-launch-icon');
+  const detail = query('.dock-detail');
+  const inspector = query('.dock-inspector');
+  const missionList = query('[data-missions]');
+  const missionPanel = query('[data-mission-panel]');
+  const missionPreview = query('[data-mission-preview]');
+  const candidateList = query('[data-candidates]');
+  const energy = query('.dock-energy');
+  const loadout = query('[data-loadout]');
+  const detailPreview = query<HTMLCanvasElement>('[data-detail-preview]');
+  const launchButton = query<HTMLButtonElement>('[command="--launch"]');
+  const hullPaint = query<HTMLButtonElement>('[command="--hull-paint"]');
+  const launchIcon = query<HTMLCanvasElement>('.dock-launch-icon');
   const buttons = (element: ParentNode = root) =>
     [
       ...element.querySelectorAll<HTMLButtonElement>(
         'button:not(:disabled, [aria-disabled="true"])',
       ),
     ].filter((button) => button.getClientRects().length);
-  const firstButton = (selector: string) =>
-    buttons(root.querySelector<HTMLElement>(selector))[0];
+  const firstButton = (selector: string) => buttons(query(selector))[0];
   const activeTab = () =>
-    root.querySelector<HTMLButtonElement>(
-      '[command="--tab"][aria-current="page"]',
-    );
+    query<HTMLButtonElement>('[command="--tab"][aria-current="page"]');
   let detailOrigin: (() => HTMLButtonElement) | undefined;
 
   const rememberOrigin = (element: HTMLButtonElement) => {
@@ -265,6 +287,26 @@ const createDocked = () => {
 
   const drawThumbnails = () => {
     shipPreview.shipThumbnail(launchIcon, player.ship);
+
+    if (selection.tab === 'missions') {
+      root
+        .querySelectorAll<HTMLCanvasElement>('[data-mission-icon]')
+        .forEach((canvas) => {
+          const icon = canvas.getAttribute('data-mission-icon');
+
+          if (shipSpecsById.has(icon as ShipId)) {
+            shipPreview.shipThumbnail(canvas, showroomShip(icon as ShipId), {
+              zoom: icon === 'courser' ? 1.55 : 1.15,
+            });
+          } else if (icon === 'survey' || icon === 'clear') {
+            drawMissionAsteroids(canvas, icon);
+          } else {
+            const item = itemTypes[itemIds.findIndex((id) => id === icon)];
+
+            if (item) shipPreview.itemThumbnail(canvas, item);
+          }
+        });
+    }
 
     root
       .querySelectorAll<HTMLCanvasElement>('[data-ship-thumbnail]')
@@ -305,28 +347,33 @@ const createDocked = () => {
   const thumbnailObserver = new ResizeObserver(drawThumbnails);
 
   thumbnailObserver.observe(loadout);
+  thumbnailObserver.observe(missionList);
+  thumbnailObserver.observe(missionPreview);
   thumbnailObserver.observe(detailPreview);
   thumbnailObserver.observe(launchIcon);
-  thumbnailObserver.observe(root.querySelector<HTMLElement>('[data-hangar]'));
+  thumbnailObserver.observe(query('[data-hangar]'));
 
   const shipActions = root.querySelectorAll<HTMLButtonElement>(
     '[data-hangar-actions] button',
   );
   const tabs = root.querySelectorAll<HTMLButtonElement>('.ui-tabs button');
-  const actionGroup = root.querySelector<HTMLElement>('[data-actions]');
+  const actionGroup = query('[data-actions]');
   const actions = new Map(
     Array.from(actionGroup.querySelectorAll('button'), (button) => [
       button.value,
       button,
     ]),
   );
-  const legendPanel = root.querySelector<HTMLElement>('.dock-energy-legend');
-  const paints = root.querySelector<HTMLElement>('[data-paints]');
+  const legendPanel = query('.dock-energy-legend');
+  const paints = query('[data-paints]');
   const swatches = paints.querySelectorAll('button');
 
   const updateHangar = (station: Craft) => {
     const offers = hangarState.shipsForSale || [];
     const owned = selectedHangarShip();
+    const delivering = player.ship.cargoContents.some(({ id }) =>
+      deliveryFor(id),
+    );
     const mustangOffer = offers.find((entry) => entry.ship === 'mustang');
     const special =
       mustangOffer &&
@@ -343,12 +390,12 @@ const createDocked = () => {
     if (offer) ship = showroomShip(offer.ship);
 
     setRows(
-      root.querySelector<HTMLElement>('[data-owned-ships]'),
+      query('[data-owned-ships]'),
       OwnedShips({ selected: selection.key }),
     );
 
     setRows(
-      root.querySelector<HTMLElement>('[data-ships-for-sale]'),
+      query('[data-ships-for-sale]'),
       offers
         .map((offer) => {
           const name = shipSpecsById.get(offer.ship).name;
@@ -384,7 +431,7 @@ const createDocked = () => {
     }
 
     text('[data-location]', location);
-    root.querySelector('[data-location]').parentElement.hidden = !ship;
+    query('[data-location]').parentElement.hidden = !ship;
     text(
       '[data-category]',
       ship
@@ -392,21 +439,19 @@ const createDocked = () => {
         : '',
     );
     text('[data-title]', ship?.name || 'Hangar');
-    root.querySelector<HTMLElement>('[data-title]').hidden = false;
+    query('[data-title]').hidden = false;
     text('[data-description]', description);
-    root.querySelector<HTMLElement>('[data-description]').hidden =
-      Boolean(offer);
+    query('[data-description]').hidden = Boolean(offer);
     const status =
       hangarState.error ||
+      (delivering &&
+        'Deliver the mission cargo or cancel the mission before switching ships or selling your current ship.') ||
       (hangarState.busy && !hangarState.shipsForSale ? 'Loading hangar…' : '');
 
     text('[data-hangar-status]', status);
-    root.querySelector<HTMLElement>('[data-hangar-status]').hidden = !status;
-    root.querySelector<HTMLElement>('[data-hangar-stats]').hidden = !ship;
-    setHtml(
-      root.querySelector<HTMLElement>('[data-hangar-stats]'),
-      ship ? ShipStats({ ship }) : '',
-    );
+    query('[data-hangar-status]').hidden = !status;
+    query('[data-hangar-stats]').hidden = !ship;
+    setHtml(query('[data-hangar-stats]'), ship ? ShipStats({ ship }) : '');
 
     [
       '[data-detail-preview]',
@@ -420,12 +465,12 @@ const createDocked = () => {
       '[data-trade-price-panel]',
       '[data-actions]',
     ].forEach((selector) => {
-      root.querySelector<HTMLElement>(selector).hidden = true;
+      query(selector).hidden = true;
     });
 
     const total = owned ? totalRepairCost(owned) : 0;
 
-    root.querySelector<HTMLElement>('[data-hangar-actions]').hidden = !ship;
+    query('[data-hangar-actions]').hidden = !ship;
 
     shipActions.forEach((button) => {
       const command = button.value;
@@ -441,6 +486,9 @@ const createDocked = () => {
 
       button.disabled =
         hangarState.busy ||
+        (delivering &&
+          (['PILOT', 'BUY', 'SPECIAL'].includes(command) ||
+            (command === 'SELL' && owned?.id === player.ship.id))) ||
         (command === 'BUY' && player.credits < offer?.price) ||
         (command === 'REPAIR' && (!total || player.credits < total)) ||
         (command === 'REFUEL' &&
@@ -448,7 +496,7 @@ const createDocked = () => {
     });
 
     text('[data-ship-buy-label]', buyLabel(offer?.price));
-    root.querySelector<HTMLElement>('[data-special-offer]').hidden =
+    query('[data-special-offer]').hidden =
       !special || offer?.ship !== 'mustang';
     text(
       '[data-special-offer]',
@@ -458,11 +506,10 @@ const createDocked = () => {
     text('[data-ship-repair]', money(total));
     text('[data-ship-refuel]', money(owned?.refuelCost || 0));
     text('[data-ship-sale]', `+${money(owned ? saleQuote(owned).total : 0)}`);
-    root.querySelector<HTMLElement>('[data-paint-panel]').hidden =
-      !owned || !hangarPaint;
-    root.querySelector<HTMLElement>('[data-paint-heading]').hidden = false;
+    query('[data-paint-panel]').hidden = !owned || !hangarPaint;
+    query('[data-paint-heading]').hidden = false;
     text('[data-paint-heading]', 'Hull paint');
-    root.querySelector<HTMLElement>('[data-paint-unsupported]').hidden = true;
+    query('[data-paint-unsupported]').hidden = true;
     paints.hidden = false;
 
     swatches.forEach((button, index) => {
@@ -470,9 +517,9 @@ const createDocked = () => {
       button.ariaPressed = String(owned?.shades === paintColors[index]);
     });
 
-    root.querySelector<HTMLElement>('.dock-center').hidden = !ship;
+    query('.dock-center').hidden = !ship;
     energy.hidden = true;
-    root.querySelector<HTMLElement>('[data-fitting-preview]').hidden = true;
+    query('[data-fitting-preview]').hidden = true;
 
     if (ship) {
       preview.update(ship, {
@@ -523,9 +570,7 @@ const createDocked = () => {
       hangarPaint = false;
       inDetails = true;
       detailOrigin = () =>
-        root.querySelector<HTMLButtonElement>(
-          `.dock-row[value="owned:${purchased.id}"]`,
-        );
+        query<HTMLButtonElement>(`.dock-row[value="owned:${purchased.id}"]`);
     }
 
     if (
@@ -539,27 +584,24 @@ const createDocked = () => {
     }
 
     const trading = selection.tab === 'trade';
-    const cargo = cargoMenuEntriesOf(ship);
-    const stock = cargoMenuEntriesOf(station);
+    const missions = selection.tab === 'missions';
 
-    if (trading) {
-      const keys = [
-        ...cargo.map(([entry]) => `cargo:${tradeKey(entry)}`),
-        ...stock.map(([entry]) => `shop:${tradeKey(entry)}`),
-      ];
+    // The station can stay open while a reconnect clears the previous board.
+    if (missions && !missionState.listed) applyMissionAction('LIST');
+    const mission = missions && selection.key ? selectedMission() : undefined;
 
-      if (selection.key && !keys.includes(selection.key)) {
-        selection.key = '';
-        inDetails = false;
-      }
-
-      if (selection.inspected && !keys.includes(selection.inspected)) {
-        selection.inspected = '';
-        inDetails = false;
-      }
+    if (missions && selection.key && !mission) {
+      selection.key = selection.inspected = '';
+      inDetails = false;
     }
 
+    // Station offers rotate every ten minutes of simulation time.
+    const resetMinutes =
+      missions && !mission
+        ? 10 - (Math.floor((ship.world.tick * simulationStep) / 60) % 10)
+        : 0;
     const view = JSON.stringify([
+      resetMinutes,
       selection,
       ship.definitionId,
       ship.name,
@@ -587,10 +629,12 @@ const createDocked = () => {
       ]),
       hangarState,
       hangarPaint,
+      (missions || trading) && missionState,
+      selection.tab === 'hangar' && missionState.active,
     ]);
 
     if (previousView === view) return;
-    const focused = root.querySelector<HTMLButtonElement>('button:focus');
+    const focused = query<HTMLButtonElement>('button:focus');
     const focusGroup =
       focused?.closest(
         '[data-trade-items], [data-stock-items], nav, [data-action-group]',
@@ -601,11 +645,40 @@ const createDocked = () => {
     const hasShip = player.ships.length > 0;
 
     previousView = view;
+
+    let tradeEntry: TradeEntry | undefined;
+
+    if (trading) {
+      const rows = new Map<string, TradeEntry>();
+
+      for (const [kind, owner, selector] of [
+        ['cargo', ship, '[data-trade-items]'],
+        ['shop', station, '[data-stock-items]'],
+      ] as const) {
+        const entries = cargoMenuEntriesOf(owner);
+
+        for (const entry of entries) {
+          rows.set(`${kind}:${tradeKey(entry)}`, entry);
+        }
+
+        setRows(query(selector), TradeList({ entries, kind }));
+      }
+
+      const keepRow = (key: string) => {
+        if (!key || rows.has(key)) return key;
+        inDetails = false;
+        return '';
+      };
+
+      selection.key = keepRow(selection.key);
+      selection.inspected = keepRow(selection.inspected);
+      tradeEntry = rows.get(selection.inspected || selection.key);
+    }
+
     text('[data-back-label]', inDetails || selection.key ? 'Back' : 'Launch');
     launchButton.disabled = !hasShip && !inDetails && !selection.key;
     launchIcon.hidden = !hasShip || Boolean(inDetails || selection.key);
-    root.querySelector<HTMLElement>('[data-launch-unavailable]').hidden =
-      !launchButton.disabled;
+    query('[data-launch-unavailable]').hidden = !launchButton.disabled;
 
     const hullIndexOf = (mountIndex: number) =>
       ship.hullSegments.indexOf(mounts[mountIndex].hull.module);
@@ -632,15 +705,11 @@ const createDocked = () => {
       return;
     }
 
-    let item: any = mount?.module || selectedCandidate;
-
-    const tradeEntry = (kind === 'cargo' ? cargo : stock).find(
-      ([entry]) => tradeKey(entry) === indexText,
-    );
+    const item: any = trading
+      ? tradeEntry?.[0]
+      : mount?.module || selectedCandidate;
 
     detail.hidden = Boolean(mount && !mount.module && !selectedCandidate);
-
-    if (trading) item = tradeEntry?.[0];
     currentItem = item;
     const module =
       item && (item instanceof Module || typeof item === 'function')
@@ -654,27 +723,26 @@ const createDocked = () => {
 
     text('[data-station]', stationName);
     setHtml(
-      root.querySelector<HTMLElement>('.dock-station-icon'),
+      query('.dock-station-icon'),
       station.definitionId === 'corral-6' ? hexagon : pentagon,
     );
     text('[data-fuel]', `${Math.round(ship.fuel)}/${ship.fuelCapacity} L`);
     text('[data-fuel-price]', money(ship.refuelCost));
-    root.querySelector<HTMLButtonElement>('[command="--refuel"]').disabled =
+    query<HTMLButtonElement>('[command="--refuel"]').disabled =
       !hasShip || !ship.refuelCost || player.credits < ship.refuelCost;
     text('[data-balance]', money(player.credits));
     text('[data-ship-name]', ship.name);
     const repairTotal = totalRepairCost(ship);
 
     text('[data-repair-total]', money(repairTotal));
-    root.querySelector<HTMLButtonElement>('[command="--repair-all"]').disabled =
+    query<HTMLButtonElement>('[command="--repair-all"]').disabled =
       !hasShip || !repairTotal || player.credits < repairTotal;
     hullPaint.disabled = !hasShip;
 
-    root.querySelector<HTMLElement>('[data-ship-required]').hidden =
+    query('[data-ship-required]').hidden =
       hasShip || selection.tab !== 'overview';
 
-    root.querySelector<HTMLElement>('[data-market-disabled]').hidden =
-      !trading || hasShip;
+    query('[data-market-disabled]').hidden = !trading || hasShip;
     inspector.querySelector<HTMLElement>('[command="--tab"]').hidden =
       selection.tab !== 'outfitting' || hasShip;
     text(
@@ -700,19 +768,28 @@ const createDocked = () => {
       const needsShip = tab.value === 'overview' || tab.value === 'outfitting';
 
       tab.ariaCurrent = selected ? 'page' : null;
-      root.querySelector<HTMLElement>(`[data-${tab.value}]`).hidden =
+      query(`[data-${tab.value}]`).hidden =
         !selected || (needsShip && !hasShip);
     });
 
-    root.querySelector<HTMLElement>('.dock-summary').hidden =
-      !hasShip || trading || selection.tab === 'hangar';
-    root.querySelector<HTMLElement>('.dock-center').hidden =
-      !hasShip || trading;
-    root.querySelector<HTMLElement>('[data-trade-stock]').hidden = !trading;
+    query('.dock-summary').hidden =
+      !hasShip || trading || missions || selection.tab === 'hangar';
+    query('.dock-center').hidden = !hasShip || trading || missions;
+    query('[data-trade-stock]').hidden = !trading;
+    missionPanel.hidden = !missions;
+    missionPreview.hidden = !mission;
+    query('[data-category]').className =
+      difficultyColors.get(mission?.difficulty) || 'text-color';
 
-    root.querySelector<HTMLElement>('[data-hangar-actions]').hidden = true;
-    root.querySelector<HTMLElement>('[data-hangar-stats]').hidden = true;
-    root.querySelector<HTMLElement>('[data-hangar-status]').hidden = true;
+    if (missions) {
+      setRows(missionList, MissionList({ selected: selection.key }));
+      setRows(missionPanel, MissionPanel({ mission }));
+      setHtml(missionPreview, mission ? MissionIcon({ mission }) : '');
+    }
+
+    query('[data-hangar-actions]').hidden = true;
+    query('[data-hangar-stats]').hidden = true;
+    query('[data-hangar-status]').hidden = true;
     energy.hidden = false;
     text('[data-paint-heading]', 'Module paint');
     root.classList.toggle('dock-hangar', selection.tab === 'hangar');
@@ -777,21 +854,12 @@ const createDocked = () => {
       button.ariaPressed = String(button.value === selection.candidate);
     });
 
-    setRows(
-      root.querySelector<HTMLElement>('[data-trade-items]'),
-      TradeList({ entries: cargo, kind: 'cargo' }),
-    );
-    setRows(
-      root.querySelector<HTMLElement>('[data-stock-items]'),
-      TradeList({ entries: stock, kind: 'shop' }),
-    );
-
     const paintHull = selection.key === 'paint';
 
     hullPaint.ariaPressed = String(paintHull);
     const overview = !currentKey || (trading && !item);
 
-    let location = '';
+    let location = mission?.faction || '';
 
     if (item && (trading || selectedCandidate)) {
       location =
@@ -803,19 +871,49 @@ const createDocked = () => {
     }
 
     text('[data-location]', location);
-    text('[data-category]', category?.name ?? (item ? 'Item' : ''));
-    const heading = root.querySelector('[data-location]').parentElement;
+    text(
+      '[data-category]',
+      mission?.difficulty ?? category?.name ?? (item ? 'Item' : ''),
+    );
+    const heading = query('[data-location]').parentElement;
 
     heading.hidden = !heading.textContent.trim();
     let title = '';
     let description = '';
 
-    if (paintHull) {
+    const missionCargo = tradeEntry && isMissionCargo(tradeEntry);
+
+    delivery =
+      missionCargo && kind === 'cargo' ? readyDelivery(tradeEntry) : undefined;
+
+    if (missions) {
+      const count = missionState.offers.length;
+      const availability = count
+        ? `There ${count === 1 ? 'is 1 mission' : `are ${count} missions`} available at this time.\n\n`
+        : '';
+
+      title = mission?.title || 'Mission Board';
+      description =
+        mission?.description ||
+        (missionState.busy
+          ? 'Loading missions…'
+          : `${availability}Available missions reset in ${resetMinutes} minute${resetMinutes === 1 ? '' : 's'}.`);
+    } else if (paintHull) {
       title = 'Hull paint';
       description = 'Choose a color for the entire hull.';
     } else if (item) {
       title = item.name;
       description = item.description || '';
+
+      if (missionCargo) {
+        const contract = tradeEntry[2];
+
+        title = tradeName(tradeEntry);
+        description = delivery
+          ? 'Click this row to deliver the entire shipment and collect the reward.'
+          : contract?.progress ||
+            'Check Missions for the destination of this sealed cargo.';
+      }
 
       if (selection.tab === 'outfitting' && module?.ammo) {
         const rounds = ship.cargoContents.reduce((sum, entry) => {
@@ -846,13 +944,12 @@ const createDocked = () => {
     }
 
     text('[data-title]', title);
-    root.querySelector<HTMLElement>('[data-title]').hidden = !title;
+    query('[data-title]').hidden = !title;
     text('[data-description]', description);
-    root.querySelector<HTMLElement>('[data-description]').hidden = !description;
+    query('[data-description]').hidden = !description;
     detailPreview.hidden =
       kind !== 'hull' && (!trading || !item || module?.behavior === 'thruster');
-    root.querySelector<HTMLElement>('[data-candidate-panel]').hidden =
-      !candidates.length;
+    query('[data-candidate-panel]').hidden = !candidates.length;
     let maximum: number;
     let currentHealth: number;
     let repairCost = 0;
@@ -875,24 +972,19 @@ const createDocked = () => {
       }
     }
 
-    root.querySelector<HTMLElement>('[data-health-panel]').hidden =
-      trading || !maximum;
+    query('[data-health-panel]').hidden = trading || !maximum;
     text('[data-health]', formatHealth(currentHealth || 0, maximum));
 
     const weaponMarkup = module ? WeaponStats({ module }) : '';
 
+    setHtml(query('[data-weapon-stats]'), weaponMarkup);
+    query('[data-weapon-stats]').hidden = !weaponMarkup;
     setHtml(
-      root.querySelector<HTMLElement>('[data-weapon-stats]'),
-      weaponMarkup,
-    );
-    root.querySelector<HTMLElement>('[data-weapon-stats]').hidden =
-      !weaponMarkup;
-    setHtml(
-      root.querySelector<HTMLElement>('[data-module-power]'),
+      query('[data-module-power]'),
       module && !trading ? PowerStats({ module }) : '',
     );
 
-    root.querySelector<HTMLElement>('[data-module-power]').hidden =
+    query('[data-module-power]').hidden =
       !module || trading || Boolean(module.forwardThrust);
     const dps =
       module && module.behavior !== 'beam' ? moduleWeaponDps(module) : '';
@@ -909,11 +1001,11 @@ const createDocked = () => {
         }, ship.mass)
       : ship.mass;
 
-    root.querySelector<HTMLElement>('[data-weapon-dps]').hidden = !dps;
+    query('[data-weapon-dps]').hidden = !dps;
     text('[data-dps]', dps);
 
     setHtml(
-      root.querySelector<HTMLElement>('[data-thruster-stats]'),
+      query('[data-thruster-stats]'),
       module
         ? ThrusterStats({
             module,
@@ -922,10 +1014,8 @@ const createDocked = () => {
         : '',
     );
 
-    root.querySelector<HTMLElement>('[data-thruster-stats]').hidden =
-      !module?.forwardThrust;
-    root.querySelector<HTMLElement>('[data-mass-panel]').hidden =
-      !module || trading;
+    query('[data-thruster-stats]').hidden = !module?.forwardThrust;
+    query('[data-mass-panel]').hidden = !module || trading;
     text('[data-mass]', module ? `${module.mass} KG` : '');
     const owned = item instanceof Module;
     const ammo = module?.ammo;
@@ -940,7 +1030,7 @@ const createDocked = () => {
     actions.get('BUY_AMMO').hidden = trading || !ammo;
     actions.get('BUY_AMMO').disabled =
       !hasSpace ||
-      !stock.some(([entry]) => entry.resource === ammo?.resource) ||
+      !station.cargoContents.some((item) => item.resource === ammo?.resource) ||
       player.credits < ammo?.price;
     actions.get('BUY').hidden = trading || !item || owned || kind === 'cargo';
     actions.get('BUY').disabled =
@@ -954,20 +1044,17 @@ const createDocked = () => {
     text('[data-price]', money(item?.price || 0));
     text('[data-ammo-price]', money(ammo?.price || 0));
     text('[data-sale]', `+${money(item?.price || 0)}`);
-    root.querySelector<HTMLElement>('[data-trade-price-panel]').hidden =
-      !trading || !item;
-    text(
-      '[data-trade-price-label]',
-      kind === 'cargo' ? 'Sell price' : 'Buy price',
-    );
-    text('[data-trade-value]', money(item?.price || 0));
-    root.querySelector<HTMLElement>('[data-paint-panel]').hidden =
-      trading || (!paintHull && !owned);
-    root.querySelector<HTMLElement>('[data-paint-heading]').hidden = paintHull;
+    query('[data-trade-price-panel]').hidden =
+      !trading || !item || (missionCargo && !delivery);
+    const tradePriceLabel = kind === 'cargo' ? 'Sell price' : 'Buy price';
+
+    text('[data-trade-price-label]', delivery ? 'Reward' : tradePriceLabel);
+    text('[data-trade-value]', money(delivery?.reward ?? item?.price ?? 0));
+    query('[data-paint-panel]').hidden = trading || (!paintHull && !owned);
+    query('[data-paint-heading]').hidden = paintHull;
     const paintUnsupported = module instanceof SearchLight;
 
-    root.querySelector<HTMLElement>('[data-paint-unsupported]').hidden =
-      !paintUnsupported;
+    query('[data-paint-unsupported]').hidden = !paintUnsupported;
     paints.hidden = paintUnsupported;
     paints.className = `dock-paints${paintHull ? '' : ' mt-4'}`;
 
@@ -1038,8 +1125,7 @@ const createDocked = () => {
     const activeTotal = total(active);
     const scale = Math.max(activeTotal, output, 1);
 
-    root.querySelector<HTMLElement>('[data-fitting-preview]').hidden =
-      !previewCandidate;
+    query('[data-fitting-preview]').hidden = !previewCandidate;
     text('[data-generation]', `${output.toFixed(1)} MW`);
     text('[data-output]', `${output.toFixed(1)} MW`);
 
@@ -1053,7 +1139,7 @@ const createDocked = () => {
     });
 
     setRows(
-      root.querySelector<HTMLElement>('[data-power-bars]'),
+      query('[data-power-bars]'),
       PowerBar({
         label: 'Idle',
         entries: idle,
@@ -1129,7 +1215,7 @@ const createDocked = () => {
 
     if (!key) return;
 
-    if (selection.tab === 'hangar') return;
+    if (selection.tab === 'hangar' || selection.tab === 'missions') return;
 
     if (element.closest('[data-candidates]')) {
       inspectedCandidate = key;
@@ -1178,13 +1264,15 @@ const createDocked = () => {
       }
     }
 
-    if (candidate) detail.scrollTop = 0;
+    if (candidate || (selection.tab === 'missions' && !keyboard)) {
+      detail.scrollTop = 0;
+    }
   };
 
   const back = () => {
     if (!inDetails && !selection.key) {
       if (!player.ships.length) {
-        root.querySelector<HTMLDialogElement>('#launch-dialog').showModal();
+        query<HTMLDialogElement>('#launch-dialog').showModal();
       } else {
         player.ship.launchRequested = 1;
         ui.clear();
@@ -1216,7 +1304,7 @@ const createDocked = () => {
     inDetails = false;
     const row =
       detailOrigin?.() ||
-      root.querySelector<HTMLButtonElement>(
+      query<HTMLButtonElement>(
         `.dock-row[value="${selection.key || selection.inspected}"]`,
       );
 
@@ -1225,7 +1313,7 @@ const createDocked = () => {
     inspectedCandidate = '';
     detailOrigin = undefined;
     selection.inspected = row?.value || '';
-    (row || (selection.tab === 'hangar' ? activeTab() : hullPaint)).focus();
+    (row || (selection.tab === 'overview' ? hullPaint : activeTab())).focus();
     update();
   };
 
@@ -1311,7 +1399,7 @@ const createDocked = () => {
         return;
       }
 
-      const focused = root.querySelector<HTMLElement>(':focus');
+      const focused = query(':focus');
       const horizontal =
         event.key === 'ArrowLeft' || event.key === 'ArrowRight';
       const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
@@ -1335,9 +1423,8 @@ const createDocked = () => {
             available.at(event.shiftKey ? -1 : 0)?.focus();
           } else if (event.shiftKey) {
             (
-              buttons(root.querySelector<HTMLElement>('[data-trade-stock]')).at(
-                -1,
-              ) || buttons(loadout).at(-1)
+              buttons(query('[data-trade-stock]')).at(-1) ||
+              buttons(query('[data-sidebar]')).at(-1)
             )?.focus();
           } else {
             (buttons(inspector)[0] || firstButton('.dock-footer'))?.focus();
@@ -1394,11 +1481,7 @@ const createDocked = () => {
         ) {
           const columns = ['[data-trade-items]', '[data-stock-items]'].map(
             (selector) =>
-              [
-                ...root
-                  .querySelector(selector)
-                  .querySelectorAll('.dock-trade-table'),
-              ]
+              [...query(selector).querySelectorAll('.dock-trade-table')]
                 // Each heading and its preceding gap occupy two row positions.
                 .flatMap((table) => [null, null, ...buttons(table)]),
           );
@@ -1427,10 +1510,8 @@ const createDocked = () => {
               ? footerOrigin
               : undefined) ||
             buttons(inspector).at(-1) ||
-            buttons(root.querySelector<HTMLElement>('[data-trade-stock]')).at(
-              -1,
-            ) ||
-            buttons(root.querySelector<HTMLElement>('[data-sidebar]')).at(-1) ||
+            buttons(query('[data-trade-stock]')).at(-1) ||
+            buttons(query('[data-sidebar]')).at(-1) ||
             activeTab();
         }
       } else {
@@ -1469,7 +1550,7 @@ const createDocked = () => {
           currentKey
         ) {
           if (!detailOrigin) {
-            const row = root.querySelector<HTMLButtonElement>(
+            const row = query<HTMLButtonElement>(
               `.dock-row[value="${currentKey}"]`,
             );
 
@@ -1536,7 +1617,7 @@ const createDocked = () => {
           return;
         }
 
-        const active = root.querySelector<HTMLButtonElement>(
+        const active = query<HTMLButtonElement>(
           `:is(${rowSelector}):hover, :is(${rowSelector}):focus`,
         );
         const key = active?.value || selection.key;
@@ -1557,12 +1638,12 @@ const createDocked = () => {
       if (
         !event.isPrimary ||
         event.button !== 0 ||
-        target.closest('button, .dock-detail')
+        target.closest('button, .dock-detail, dialog')
       ) {
         return;
       }
 
-      root.querySelector<HTMLElement>(':focus')?.blur();
+      query(':focus')?.blur();
       open(selection.tab);
     },
     { signal: screen.signal },
@@ -1577,6 +1658,8 @@ const createDocked = () => {
 
     if (action === '--tab') {
       element.closest('dialog')?.close();
+
+      if (element.value === 'missions') applyMissionAction('LIST');
       open(element.value);
       activeTab().focus();
       return;
@@ -1596,6 +1679,15 @@ const createDocked = () => {
     }
 
     if (action === '--launch') return back();
+
+    if (element.closest('[data-mission-panel]')) {
+      const mission = selectedMission();
+      const command = element.value as MissionAction['command'];
+
+      if (mission) applyMissionAction(command, mission.id);
+      update();
+      return;
+    }
 
     if (selection.tab === 'hangar') {
       const owned = selectedHangarShip();
@@ -1667,6 +1759,12 @@ const createDocked = () => {
         mount = kind === 'mount' ? ship.mounts[index] : undefined;
       const item: any = currentItem;
       let command = element.value;
+
+      if (trade && delivery) {
+        applyMissionAction('COMPLETE', delivery.id);
+        update();
+        return;
+      }
 
       if (trade) command = kind === 'shop' ? 'BUY' : 'SELL';
       const creditsBefore = player.credits;
@@ -1824,7 +1922,9 @@ const createDocked = () => {
         const object =
           item instanceof Module
             ? item
-            : ship.cargoContents.find((object) => object.item === item);
+            : ship.cargoContents.find(
+                (object) => object.item === item && !deliveryFor(object.id),
+              );
 
         const sold = applyCraftAction(ship, {
           action: 'sell',

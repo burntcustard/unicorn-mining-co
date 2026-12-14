@@ -32,6 +32,7 @@ import {
 } from './input/input';
 import { defaultKeybindings, matchesBinding } from './input/keybindings';
 import { network } from './network/network';
+import { missionState } from './network/mission-actions';
 import { camera, centerCamera, followTarget, holeZoom } from './camera';
 import { itemTypes } from '../specs/items';
 import { maxPredictionTicks } from '../specs/prediction';
@@ -839,7 +840,14 @@ const gameLoop = GameLoop({
 
       game.ctx = view.ctx = hudContext();
 
-      if (!network.shipDestroyed) targeting.render(view);
+      if (!network.shipDestroyed) {
+        targeting.render(
+          view,
+          game.uiVisible && !observedShip
+            ? missionState.active[0]?.targets
+            : undefined,
+        );
+      }
 
       hud.update({
         ship: renderedShip,

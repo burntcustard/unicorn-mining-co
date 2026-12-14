@@ -88,7 +88,6 @@ impl SectorNpcs {
                 controller,
                 SavedController::Pirate(_) | SavedController::Marauder(_)
             );
-            ship.craft.suppress_drops = matches!(controller, SavedController::Marauder(_));
             world.ids.record_entity(entry.id);
             world.add_entity(model, false);
             world.set_player(Player {

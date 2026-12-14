@@ -71,6 +71,9 @@ impl PirateEnvironment for Host<'_> {
             && b.available()
             && a.motion.position.distance_squared(b.motion.position) <= 1500.0 * 1500.0
     }
+    fn patrol_point(&mut self, field: Vector, _ship: &ShipView) -> Option<Vector> {
+        Some(field)
+    }
     fn nearest_station(&mut self, _position: Vector) -> Option<StationDescription> {
         Some(StationDescription {
             definition_id: "corral-5".into(),
@@ -86,7 +89,7 @@ impl PirateEnvironment for Host<'_> {
             ship_id: 2,
             observer_id: -2,
             home_id: 3,
-            ammunition_id: 4,
+            ammunition_id: Some(4),
         })
     }
     fn remove(&mut self, _ship: i64, _observer: i64) {
@@ -190,6 +193,7 @@ fn ship(id: i64, observer: i64, position: Vector, mined_cargo_value: f64) -> Shi
             ..ShipMotion::default()
         },
         dead: false,
+        destroyed_by: None,
         resident: true,
         docked: false,
         launching: false,
@@ -197,6 +201,7 @@ fn ship(id: i64, observer: i64, position: Vector, mined_cargo_value: f64) -> Shi
         stranded: false,
         has_hatch: true,
         has_weapon: true,
+        weapon_charging: false,
         weapon: AttackWeapon::Projectile {
             speed: 1_000.0,
             cannon: true,
@@ -230,6 +235,8 @@ fn host(catalog: &Catalog) -> Host<'_> {
             observer_id: 1,
             connected: true,
             encounter_after: 0,
+            bounty: None,
+            delivery_raid: None,
             ship,
         },
         pirate: None,

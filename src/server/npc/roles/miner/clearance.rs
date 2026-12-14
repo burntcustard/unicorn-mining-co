@@ -19,6 +19,7 @@ use crate::npc::shared::route_pickup::PickupRoute;
 use crate::npc::shared::route_waypoint::plan_route;
 use crate::npc::shared::ship_status::as_ship;
 use crate::npc::shared::steering::heading_error;
+use crate::objects::search_light::SearchBeam;
 use crate::objects::ship::Ship;
 use crate::protocol::Input;
 use crate::simulation::game_object::GameObject;
@@ -32,7 +33,6 @@ use super::drilling::DrillApproach;
 use super::drilling::cut_feed_candidate;
 use super::ore_selection::TargetAttempt;
 use super::seam_route::ore_entrances;
-use super::survey::SearchBeam;
 use super::{Asteroid, MinerEnvironment, Movement, ShipMotion, Vector, rotate_point};
 
 fn edges(rock: &Asteroid) -> impl Iterator<Item = (Vector, Vector)> {

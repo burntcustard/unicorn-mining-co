@@ -1,6 +1,7 @@
 import { Module } from '../../../objects/modules/module';
 import { TradeTable } from './trade-table';
-import type { TradeEntry, TradeKind } from './trade-row';
+import type { TradeKind } from './trade-row';
+import type { TradeEntry } from '../../docked-model';
 
 export const TradeList = ({
   entries,
@@ -17,24 +18,15 @@ export const TradeList = ({
     );
   }
 
-  return (
-    [
-      [
-        'Items',
-        entries.filter(
-          ([entry]) => !(entry instanceof Module) && !entry.rounds,
-        ),
-      ],
-      ['Modules', entries.filter(([entry]) => entry instanceof Module)],
-      [
-        'Ammunition',
-        entries.filter(([entry]) => !(entry instanceof Module) && entry.rounds),
-      ],
-    ] as const
-  )
-    .filter(([, group]) => group.length)
-    .map(([name, group]) => (
-      <TradeTable name={name} entries={group} kind={kind} />
+  const groups = Map.groupBy(entries, ([item]) => {
+    if (item instanceof Module) return 'Modules';
+    return item.rounds ? 'Ammunition' : 'Items';
+  });
+
+  return (['Items', 'Modules', 'Ammunition'] as const)
+    .filter((name) => groups.has(name))
+    .map((name) => (
+      <TradeTable name={name} entries={groups.get(name)} kind={kind} />
     ))
     .join('');
 };

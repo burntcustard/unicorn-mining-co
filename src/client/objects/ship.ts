@@ -538,7 +538,9 @@ export class Ship extends Craft {
 
       if (
         !objects.every(
-          (object) => object instanceof Module || object instanceof Item,
+          (object) =>
+            object instanceof Module ||
+            (object instanceof Item && !object.message),
         )
       ) {
         return;

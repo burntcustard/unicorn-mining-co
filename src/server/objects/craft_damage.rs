@@ -55,6 +55,19 @@ impl Ship {
 }
 
 impl Craft {
+    pub(super) fn intact_core(&self) -> Option<usize> {
+        self.hulls.iter().position(|hull| {
+            hull.plan.core && hull.present && (hull.health >= 1.0 || hull.health.is_nan())
+        })
+    }
+
+    pub(super) fn hull_lost(&self) -> bool {
+        self.hulls
+            .iter()
+            .any(|hull| hull.plan.essential && (!hull.present || hull.health < 1.0))
+            || self.intact_core().is_none()
+    }
+
     pub fn resolve_damage(
         &mut self,
         catalog: &Catalog,
@@ -69,17 +82,7 @@ impl Craft {
             return effects;
         }
 
-        let missing_essential = self
-            .hulls
-            .iter()
-            .any(|hull| hull.plan.essential && (!hull.present || hull.health < 1.0));
-        let core_count = self
-            .hulls
-            .iter()
-            .filter(|hull| {
-                hull.present && (hull.health >= 1.0 || hull.health.is_nan()) && hull.plan.core
-            })
-            .count();
+        let lost = self.hull_lost();
         let broken_hull = self
             .hulls
             .iter()
@@ -88,7 +91,7 @@ impl Craft {
             self.hulls[mount.hull].present && mount.module.is_some() && mount.health < 1.0
         });
 
-        if !broken_mount && core_count > 0 && !broken_hull && !missing_essential {
+        if !broken_mount && !lost && !broken_hull {
             return effects;
         }
         effects.changed = true;
@@ -107,16 +110,13 @@ impl Craft {
             }
         }
 
-        let lost = core_count == 0 || missing_essential;
         if !lost
             && self.cockpit.is_none_or(|index| {
                 let hull = &self.hulls[index];
                 !hull.present || hull.health < 1.0
             })
         {
-            self.cockpit = self.hulls.iter().position(|hull| {
-                hull.present && hull.plan.core && (hull.health >= 1.0 || hull.health.is_nan())
-            });
+            self.cockpit = self.intact_core();
         }
 
         if !lost && !broken_hull {
@@ -130,70 +130,47 @@ impl Craft {
         let (broken, hulls): (Vec<_>, Vec<_>) = order
             .into_iter()
             .partition(|&index| self.hulls[index].health < 1.0);
+        let mut detach = |group: &[usize], center: Vector, broken: bool| {
+            let origin = self.center_of_hulls(group.iter().copied());
+            let parts = group
+                .iter()
+                .map(|&index| self.hull_wreckage_part(index, origin, broken))
+                .collect();
+            let launch = WreckageLaunch {
+                id: next_entity_id(),
+                origin,
+                away: origin - center,
+                parts,
+                shades: None,
+            };
+            let wreckage = self.spawn_wreckage(launch, catalog, random);
+            effects
+                .spawns
+                .push(CraftSpawn::Wreckage(Box::new(wreckage)));
+        };
         let broken_center = self.center_of_hulls(broken.iter().copied());
-        if !self.suppress_drops {
-            for index in broken {
-                let origin = self.center_of_hulls([index]);
-                let part = self.hull_wreckage_part(index, origin, true);
-                effects
-                    .spawns
-                    .push(CraftSpawn::Wreckage(Box::new(self.spawn_wreckage(
-                        WreckageLaunch {
-                            id: next_entity_id(),
-                            origin,
-                            away: origin - broken_center,
-                            parts: vec![part],
-                            shades: None,
-                        },
-                        catalog,
-                        random,
-                    ))));
-            }
+        for index in broken {
+            detach(&[index], broken_center, true);
         }
 
-        let groups = if lost {
-            hulls.iter().map(|&index| vec![index]).collect()
-        } else {
-            self.connected_hull_groups(&hulls)
-        };
-        let kept = if lost {
-            None
-        } else {
-            self.cockpit
-                .and_then(|core| groups.iter().position(|group| group.contains(&core)))
-        };
         let center = self.center_of_hulls(hulls.iter().copied());
-        let mut fragment_count = 0;
-        if !self.suppress_drops {
-            for (index, group) in groups.iter().enumerate() {
-                if kept == Some(index) {
-                    continue;
+        let mut kept = None;
+        if lost {
+            for &index in &hulls {
+                detach(&[index], center, false);
+            }
+        } else {
+            for group in self.connected_hull_groups(&hulls) {
+                if self.cockpit.is_some_and(|core| group.contains(&core)) {
+                    kept = Some(group);
+                } else {
+                    detach(&group, center, false);
                 }
-                let origin = self.center_of_hulls(group.iter().copied());
-                let parts = group
-                    .iter()
-                    .map(|&index| self.hull_wreckage_part(index, origin, false))
-                    .collect();
-                effects
-                    .spawns
-                    .push(CraftSpawn::Wreckage(Box::new(self.spawn_wreckage(
-                        WreckageLaunch {
-                            id: next_entity_id(),
-                            origin,
-                            away: origin - center,
-                            parts,
-                            shades: None,
-                        },
-                        catalog,
-                        random,
-                    ))));
-                fragment_count += 1;
             }
         }
 
         if let Some(kept) = kept {
-            let kept = &groups[kept];
-            if fragment_count > 0 {
+            if kept.len() < hulls.len() {
                 let direction = rotate_point(
                     self.center_of_hulls(kept.iter().copied()) - center,
                     self.object.rotation,
@@ -223,12 +200,16 @@ impl Craft {
             }
             self.cockpit = None;
             self.object.dead = true;
-            let cargo = std::mem::take(&mut self.cargo_contents);
-            if !self.suppress_drops {
-                for object in cargo {
-                    let spawn = self.drop_object(object, catalog, random, &mut next_entity_id);
-                    effects.spawns.push(spawn);
+            for object in std::mem::take(&mut self.cargo_contents) {
+                // A player's sealed dispatch expires with the ship. Wrecks
+                // still release their messages as collectible clues.
+                if self.object.player_number.is_some()
+                    && matches!(&object, CargoObject::Item(item) if item.object.message.is_some())
+                {
+                    continue;
                 }
+                let spawn = self.drop_object(object, catalog, random, &mut next_entity_id);
+                effects.spawns.push(spawn);
             }
             effects.destroyed = Some(CraftDeath {
                 position: self.object.position,
@@ -421,7 +402,7 @@ impl Craft {
                 update_ship_mass(self, ship.hull_mass, ship.drag);
             }
         }
-        if self.suppress_drops || parts.is_empty() {
+        if parts.is_empty() {
             return None;
         }
         for part in &mut parts {
@@ -520,6 +501,20 @@ mod tests {
         ship.craft
             .cargo_contents
             .push(CargoObject::Item(Box::new(cargo)));
+        ship.craft.object.player_number = Some(1);
+        let dispatch = Item::new(
+            -51,
+            "message",
+            ObjectProperties {
+                message: Some("Dispatch".into()),
+                ..Default::default()
+            },
+            &catalog,
+        )
+        .unwrap();
+        ship.craft
+            .cargo_contents
+            .push(CargoObject::Item(Box::new(dispatch)));
 
         let mut random = SeededRandom::new(25.0);
         let mut next_id = 100;

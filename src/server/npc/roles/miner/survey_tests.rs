@@ -56,6 +56,7 @@ fn survey_keeps_sleeping_fragments_and_forgets_destroyed_sources() {
     let destroyed = |asteroid_id| SimulationEvent::AsteroidDestroyed {
         asteroid_id,
         source_id,
+        debris: false,
         by: 0,
         contents: Vec::new(),
     };

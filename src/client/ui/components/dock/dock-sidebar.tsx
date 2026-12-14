@@ -59,5 +59,6 @@ export const DockSidebar = () => (
       <h2 class="uppercase mb-4">Ships for sale</h2>
       <nav class="dock-group uppercase text-sm" data-ships-for-sale />
     </div>
+    <nav class="grid gap-6" data-missions hidden />
   </div>
 );

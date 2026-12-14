@@ -1,4 +1,8 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
+
+use super::InitialModule;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +90,10 @@ pub struct CollectorDialog {
 #[serde(rename_all = "camelCase")]
 pub struct Pirate {
     pub names: Vec<String>,
+    pub bounty_loadouts: HashMap<String, Vec<Vec<InitialModule>>>,
+    pub patrol_clearance: f64,
+    pub patrol_radius: f64,
+    pub patrol_speed: f64,
     pub attack_delay: f64,
     pub collect_delay: f64,
     pub demand_delay: f64,

@@ -89,9 +89,12 @@ impl AuthoritativeSession {
         self.keep_destroyed_ships(index);
 
         self.run_npcs(index, NpcPhase::AfterTick);
+        let sales = self.sectors[index].npcs.take_sold_dispatches();
+        self.sold_dispatches(sales);
         #[cfg(feature = "benchmark-fixtures")]
         self.record_benchmarks(index, ticks);
         self.sectors.commit_ids(index);
+        self.update_missions(index);
         self.finish_portals(index);
 
         for event in &self.events {
@@ -120,7 +123,7 @@ impl AuthoritativeSession {
             }
             send_snapshot(
                 account,
-                &mut self.sectors[index],
+                &mut self.sectors,
                 &self.catalog,
                 self.world_seed,
                 committed,

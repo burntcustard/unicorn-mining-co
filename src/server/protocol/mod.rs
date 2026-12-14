@@ -9,7 +9,7 @@ mod sounds;
 mod wire;
 
 pub use binary_control::{
-    Control, DockAction, GalacticMap, GalacticMapSector, MapMarker, ServerControl,
+    Control, DockAction, GalacticMap, GalacticMapSector, MapMarker, MissionOffer, ServerControl,
     decode_client_control, encode_server_control, valid_display_name,
 };
 pub use binary_snapshot::{

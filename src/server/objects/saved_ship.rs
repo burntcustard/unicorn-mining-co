@@ -9,6 +9,7 @@ use crate::utilities::vector::Vector;
 
 use super::craft::{CargoObject, InstalledModule};
 use super::item::Item;
+use super::mission::MissionLog;
 use super::ship::Ship;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -30,6 +31,8 @@ pub struct SavedShip {
     pub cargo: Vec<SavedCargo>,
     pub stored_ships: Vec<SavedShip>,
     pub no_ship: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missions: Option<Box<MissionLog>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -56,6 +59,8 @@ pub enum SavedCargo {
         rounds: Option<i32>,
         message: Option<String>,
         unlock: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dispatch_owner: Option<Box<str>>,
     },
     Module {
         id: i64,
@@ -152,6 +157,7 @@ impl SavedShip {
                         rounds: item.rounds,
                         message: object.message.clone(),
                         unlock: object.unlock.clone(),
+                        dispatch_owner: item.dispatch_owner.clone(),
                     }
                 }
                 CargoObject::Module(module) => SavedCargo::Module {
@@ -195,6 +201,7 @@ impl SavedShip {
             cargo,
             stored_ships: Vec::new(),
             no_ship: false,
+            missions: None,
         }
     }
 
@@ -302,6 +309,7 @@ impl SavedShip {
                     rounds,
                     message,
                     unlock,
+                    dispatch_owner,
                 } => {
                     let properties = ObjectProperties {
                         health: *health,
@@ -314,6 +322,7 @@ impl SavedShip {
                     item.object.mined = *mined;
                     item.object.dead = true;
                     item.object.unlock.clone_from(unlock);
+                    item.dispatch_owner.clone_from(dispatch_owner);
                     CargoObject::Item(Box::new(item))
                 }
             };

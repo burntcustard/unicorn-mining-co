@@ -1,8 +1,5 @@
-use std::sync::Arc;
-
 use crate::npc::roles::marauder::{self, MarauderEnvironment, MarauderSpawn};
-use crate::npc::sector::world_access::WorldAccess;
-use crate::npc::sector::world_access::add_ammunition;
+use crate::npc::sector::world_access::{WorldAccess, add_ammunition};
 use crate::npc::shared::pilot::{FlightContext, Movement};
 use crate::objects::craft::InstalledModule;
 use crate::objects::ship::Ship;
@@ -67,22 +64,21 @@ impl MarauderEnvironment for WorldAccess<'_, '_> {
             None,
             |ship, world| {
                 ship.craft.object.hostile = true;
+                let weapon = request.weapon;
                 for _ in 0..request.weapons {
-                    if let Some(spec) = world.catalog.module_specs.get(request.weapon) {
-                        let module = InstalledModule::new(
-                            world.ids.object(),
-                            request.weapon.into(),
-                            Arc::clone(spec),
-                        );
-                        if let Some(mount) = ship.craft.mounts.iter().position(|mount| {
-                            mount.module.is_none() && mount.accepts(request.weapon)
-                        }) {
+                    if let Some(spec) = world.catalog.module_specs.get(weapon).cloned() {
+                        let module = InstalledModule::new(world.ids.object(), weapon.into(), spec);
+                        if let Some(mount) = ship
+                            .craft
+                            .mounts
+                            .iter()
+                            .position(|mount| mount.module.is_none() && mount.accepts(weapon))
+                        {
                             ship.fit(mount, Some(module));
                         }
                     }
                     add_ammunition(ship, world, request.ammunition);
                 }
-                ship.craft.suppress_drops = true;
                 ship.npc_state = "Pursuing";
                 ship.craft.set_module_active("flightMode", true);
             },

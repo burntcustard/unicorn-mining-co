@@ -33,6 +33,8 @@ enum SavedKind {
     Module(SavedModule),
     Item {
         rounds: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dispatch_owner: Option<Box<str>>,
     },
     Projectile,
     Portal(PortalState),
@@ -72,7 +74,6 @@ struct SavedCraft {
     has_launching: bool,
     transit_time: f64,
     transit_gate: Option<i64>,
-    suppress_drops: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -109,6 +110,8 @@ enum SavedCargo {
     Item {
         object: Box<GameObject>,
         rounds: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dispatch_owner: Option<Box<str>>,
     },
 }
 
@@ -126,6 +129,7 @@ impl SavedModel {
             EntityKind::Module { module, .. } => SavedKind::Module(SavedModule::capture(module)),
             EntityKind::Item(item) => SavedKind::Item {
                 rounds: item.rounds,
+                dispatch_owner: item.dispatch_owner.clone(),
             },
             EntityKind::Projectile(_) => SavedKind::Projectile,
             EntityKind::Portal(portal) => SavedKind::Portal(portal.capture_state()),
@@ -186,7 +190,14 @@ impl SavedModel {
                 object: Box::new(object),
                 module: module.restore(catalog)?,
             },
-            SavedKind::Item { rounds } => EntityKind::Item(Box::new(Item { object, rounds })),
+            SavedKind::Item {
+                rounds,
+                dispatch_owner,
+            } => EntityKind::Item(Box::new(Item {
+                object,
+                rounds,
+                dispatch_owner,
+            })),
             SavedKind::Projectile => {
                 let mut projectile = Projectile::new(
                     id,
@@ -346,6 +357,7 @@ impl SavedCraft {
                 CargoObject::Item(item) => Some(SavedCargo::Item {
                     object: Box::new(capture_object(&item.object)),
                     rounds: item.rounds,
+                    dispatch_owner: item.dispatch_owner.clone(),
                 }),
                 // Sold modules are stock for the current docking visit only.
                 CargoObject::Module(_) if station => None,
@@ -374,7 +386,6 @@ impl SavedCraft {
             has_launching: craft.has_launching,
             transit_time: craft.transit_time,
             transit_gate: craft.transit_gate,
-            suppress_drops: craft.suppress_drops,
         }
     }
 
@@ -428,11 +439,16 @@ impl SavedCraft {
         for saved in self.cargo {
             let cargo = match saved {
                 SavedCargo::Module(module) => CargoObject::Module(module.restore(catalog)?),
-                SavedCargo::Item { mut object, rounds } => {
+                SavedCargo::Item {
+                    mut object,
+                    rounds,
+                    dispatch_owner,
+                } => {
                     object.restore_rules(&catalog.simulation);
                     CargoObject::Item(Box::new(Item {
                         object: *object,
                         rounds,
+                        dispatch_owner,
                     }))
                 }
             };
@@ -443,7 +459,6 @@ impl SavedCraft {
         craft.has_launching = self.has_launching;
         craft.transit_time = self.transit_time;
         craft.transit_gate = self.transit_gate;
-        craft.suppress_drops = self.suppress_drops;
         craft.update_flight_mode();
         Ok(())
     }

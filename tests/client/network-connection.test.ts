@@ -7,7 +7,12 @@ import {
   encodeServerControl,
 } from '../../src/client/protocol/binary-control';
 import { snapshotDeltaQuery } from '../../src/client/protocol/binary-snapshot';
-import type { ServerMessage } from '../../src/client/protocol/network';
+import type {
+  MissionAction,
+  MissionOffer,
+  ServerMessage,
+} from '../../src/client/protocol/network';
+import * as Vec from '../../src/client/utilities/vector';
 import { maxPredictionTicks } from '../../src/specs/prediction';
 import { testBuildPlugin } from '../support/build-plugin.ts';
 
@@ -204,14 +209,25 @@ const bundle = await rolldown({
       load: (id) => {
         if (id === notificationModule) {
           return `export const notifications = [];
-                  export const showNotification = ({heading, description, type, centered}) =>
-                    notifications.push([heading, description, type, centered]);`;
+                  export const showNotification = ({heading, description, type, centered, surtitle, creditChange}) =>
+                    notifications.push([heading, description, type, centered, surtitle, creditChange]);`;
         }
 
         return id === entry
-          ? `import {NetworkClient} from '${resolve('src/client/network/network.ts')}';
+          ? `import {NetworkClient, network} from '${resolve('src/client/network/network.ts')}';
+             import {missionState, applyMissionAction} from '${resolve('src/client/network/mission-actions.ts')}';
              import {emptyPlayerInput} from '${resolve('src/client/protocol/input.ts')}';
              export {notifications} from '${notificationModule}';
+             export {network, applyMissionAction};
+             export const gameSocket = () => network.socket;
+             export const inspectMissions = () => [
+               missionState.busy, missionState.error, missionState.offers.map(offer => offer.id),
+               missionState.active.map(mission => [mission.id, mission.progress, mission.waypoint?.x, mission.canComplete]),
+             ];
+             export const confirmDock = () => network.receive({message: {
+               type: 'snapshot', serverTick: 2, nextEntityId: 9,
+               fullEntities: [{id: 7, kind: 'ship', dockedTo: 100}],
+             }});
              export default (url = 'test', deferred = false) => new NetworkClient({url, deferred});
              export const startPlaying = client => client.enterWorld();
              export const returnToMenu = client => client.leaveWorld();
@@ -338,7 +354,7 @@ assert.equal(status.textContent, 'CONNECTING TO GAME...');
 sockets.at(-1)!.close(4002);
 assert.equal(status.hidden, true);
 assert.deepEqual(built.notifications, [
-  ['AWAY TOO LONG', 'Reload to reconnect', 'alert', true],
+  ['AWAY TOO LONG', 'Reload to reconnect', 'alert', true, undefined, undefined],
 ]);
 const idleSocketCount = sockets.length;
 
@@ -750,6 +766,126 @@ try {
   Object.assign(globalThis, { RTCPeerConnection: originalRtc });
   timers.clear();
 }
+
+const missionSocket: TestWebSocket = built.gameSocket();
+
+const expectMissionCommand = (
+  command: MissionAction['command'],
+  missionId: string,
+) => {
+  assert.deepEqual(decodeClientMessage(missionSocket.sent.at(-1)!), {
+    type: 'missions',
+    command,
+    missionId,
+  });
+};
+
+const sendBoard = (
+  update: Partial<Extract<ServerMessage, { type: 'missions' }>>,
+) =>
+  missionSocket.onmessage!({
+    data: encodeServerControl({
+      type: 'missions',
+      offers: [],
+      active: [],
+      error: '',
+      ...update,
+    }),
+  });
+
+const offer: MissionOffer = {
+  id: 'dock-100',
+  kind: 'delivery',
+  title: 'Delivery',
+  faction: 'Unicorn Mining Co.',
+  shortDescription: 'Deliver a message.',
+  description: 'Deliver supplies.',
+  sector: 'Dolon',
+  jumps: 2,
+  item: 'message',
+  difficulty: 'Hard',
+  reward: 3000,
+  progress: '',
+  canComplete: false,
+};
+
+missionSocket.onopen!();
+missionSocket.onmessage!(welcome);
+const missionReady = built.startPlaying(built.network);
+
+missionSocket.onmessage!(loadSnapshot(1));
+await missionReady;
+const sent = missionSocket.sent.length;
+
+built.applyMissionAction('LIST');
+assert.equal(missionSocket.sent.length, sent, 'wait for confirmed docking');
+built.confirmDock();
+
+expectMissionCommand('LIST', '');
+
+sendBoard({ offers: [offer] });
+assert.deepEqual(built.inspectMissions(), [false, '', [offer.id], []]);
+built.applyMissionAction('ACCEPT', offer.id);
+built.applyMissionAction('ACCEPT', offer.id);
+assert.equal(missionSocket.sent.length, sent + 2, 'ignore repeat requests');
+
+expectMissionCommand('ACCEPT', offer.id);
+
+const delivery = {
+  ...offer,
+  progress: 'Deliver the cargo',
+  waypoint: Vec.create(-500, 250),
+};
+
+const ready = {
+  ...offer,
+  id: 'dock-200',
+  progress: 'Ready to complete',
+  canComplete: true,
+};
+
+sendBoard({ active: [delivery, ready] });
+assert.deepEqual(
+  built.inspectMissions()[3].map(([id]: [string]) => id),
+  [delivery.id, ready.id],
+);
+built.applyMissionAction('TRACK', ready.id);
+
+expectMissionCommand('TRACK', ready.id);
+
+sendBoard({ active: [ready, delivery] });
+assert.deepEqual(built.inspectMissions(), [
+  false,
+  '',
+  [],
+  [
+    [ready.id, ready.progress, undefined, true],
+    [delivery.id, delivery.progress, -500, false],
+  ],
+]);
+built.applyMissionAction('COMPLETE', ready.id);
+
+expectMissionCommand('COMPLETE', ready.id);
+
+sendBoard({ active: [delivery], notice: 'Mission complete +3030$' });
+assert.deepEqual(built.notifications.at(-1), [
+  ready.title,
+  undefined,
+  'success',
+  undefined,
+  'Mission complete',
+  3030,
+]);
+assert.deepEqual(built.inspectMissions()[3], [
+  [delivery.id, delivery.progress, -500, false],
+]);
+built.applyMissionAction('ABANDON', offer.id);
+expectMissionCommand('ABANDON', offer.id);
+assert.equal(built.inspectMissions()[0], true);
+sendBoard({ active: [delivery], error: 'Dock at a station first.' });
+assert.equal(built.inspectMissions()[1], 'Dock at a station first.');
+missionSocket.close(4001);
+assert.deepEqual(built.inspectMissions(), [false, '', [], []]);
 
 Object.assign(globalThis, {
   setTimeout: originalSetTimeout,

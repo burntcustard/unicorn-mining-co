@@ -18,7 +18,17 @@ export const controlMessageIds = {
   sectorMap: 15,
   leave: 16,
   galacticMap: 17,
+  missions: 18,
 } as const satisfies Record<string, number>;
+
+// The array index is the wire ID. Append new mission kinds.
+export const missionKinds = [
+  'fetch',
+  'bounty',
+  'delivery',
+  'survey',
+  'clear',
+] as const;
 
 export const dockActionIds = {
   buy: 0,

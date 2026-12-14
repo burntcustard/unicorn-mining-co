@@ -12,6 +12,7 @@ use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::shared::ship_status::ShipStatus;
 use crate::npc::shared::work_environment::WorkEnvironment;
+use crate::objects::search_light::search_beams;
 use crate::objects::ship::{Ship, ShipLoadout};
 use crate::protocol::{Input, SimulationEvent, StationDescription};
 use crate::simulation::asteroid::Asteroid;
@@ -1728,7 +1729,7 @@ impl Controller {
             let light = if within_light {
                 environment
                     .ship(self.ship_id)
-                    .and_then(|ship| super::survey::search_beams(ship).next())
+                    .and_then(|ship| search_beams(ship).next())
             } else {
                 None
             };

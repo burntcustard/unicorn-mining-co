@@ -11,6 +11,61 @@ with **P** and Autoguns with **A**, then hold **Space** to fire when ready. Dock
 stations to sell cargo, refuel, repair, and buy equipment or a different hull.
 Your ship and progress are saved to your browser-linked account.
 
+Open **Missions** at any station to accept jobs or manage **Current missions**.
+Each station offers up to five jobs shared by all pilots. Taking a job removes
+it from that station’s board for everyone, even if you cancel it later.
+Every 10 minutes of world time, a new batch replaces all remaining offers.
+Jobs you’ve accepted keep their original deadlines.
+
+The newest job is tracked by default. Select **Track mission** to change which
+job the green radar diamond guides you toward. **Cancel mission** ends the
+selected job immediately at any station, free of charge. The starting station
+offers mostly easy work and one medium job. Other stations can
+specialize in medium or hard work or offer several difficulties.
+
+Each mission currently lasts one hour from acceptance. Check **Current
+missions** for the remaining time. The clock advances while the world runs,
+even if you leave. Expired jobs pay nothing. On cancellation or expiry you
+keep your mined ore and return any cargo you still hold for that delivery.
+
+For a requisition, mine the requested ore in the named sector after accepting
+the job. Sell it at the issuing station in **Trade**, even in several loads,
+or use **Complete mission** there. Either way, you earn the sale price plus
+the reward. Look for diamonds and opals in mixed asteroid fields. A single
+diamond from a neighboring sector can be an easy assignment.
+
+Check the board for the space each shipment needs. Hand in the entire load
+through **Trade** or **Missions** at the destination. Priority dispatches
+offer a speed bonus. If you miss the bonus window, you can still earn the
+base pay before the mission expires. **High risk** means a pirate will
+intercept you on approach to the next gate or the destination station.
+Easy jobs never dispatch a pirate.
+
+A courier diamond occupies one slot. The assay office will only accept the
+exact stone you were given. If your ship is destroyed, you can salvage the
+diamond and finish the job. If another pilot sells it first, they earn the
+normal diamond price and your delivery fails. Sealed shipments, including
+void opals, are lost with the ship.
+
+For a bounty, follow the green diamond to the marked asteroid field. The
+pirate patrols between the rocks until they spot you. Destroy their ship
+to collect the bounty automatically.
+
+Easy targets fly a Courser with two small cannons. Medium targets fly a Mustang
+with one autogun (40%), beam laser (20%), plasma accelerator (20%) or
+autogun turret (20%). Hard targets fly an Arrow with two autoguns. The
+Mustang carries 400 rounds for either autogun, and the Arrow carries 600.
+
+For a survey, fly within 100m of the marked field center. Sweep your search
+light across the 7–9 highlighted asteroids to reveal their contents. Once
+you have scanned them all, return to the issuing station and select
+**Complete mission**.
+
+To clear a shipping lane, destroy the marked obstructions between a station
+and another station or a working Jump Gate. Orange markers follow the pieces.
+Each asteroid counts once when you destroy its last piece. Local jobs pay
+200$, one-jump jobs pay 260$ and two-jump jobs pay 320$ automatically.
+
 Explore other sectors through Jump Gates and wormholes. Target a Jump Gate to
 request access in the communications panel. Wormholes are open for travel.
 Press **Enter** to chat in your sector or switch to the Global tab.
@@ -57,6 +112,7 @@ the object, module, and world viewers, and the [font guide](font/README.md) for 
 - `npm run build` type-checks and builds the browser assets in `dist/` and the Rust server in `bin/server`.
 - `npm test` builds and runs the test suite. Pass a test name or path to select tests.
 - `npm run test:server` runs the Rust server and cross-language checks.
+- `npm run benchmark:missions` has an [AI pilot](benchmarking/README.md#missions) fly each mission type and check the payout.
 - `npm run lint` checks TypeScript, CSS, and Rust. `npm run format:check` checks formatting.
 
 See [package.json](package.json) for all scripts and the

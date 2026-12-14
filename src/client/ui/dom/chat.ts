@@ -188,6 +188,7 @@ export const createChat = ({
         ship.cargoContents.some(
           (object: GameObject) =>
             object.item &&
+            !object.message &&
             (object.rounds === undefined ||
               object.rounds === object.item.rounds),
         );

@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { autogunAmmo } from '../src/specs/items/autogun-ammo';
+import { bounty } from '../src/specs/missions/bounty';
 import { controlMessageIds } from '../src/specs/protocol';
 import { corralShipOffers } from '../src/specs/stations/market';
 import { startingSectorId } from '../src/specs/sectors';
@@ -109,6 +110,7 @@ assert(
 );
 assert(
   productionCss.includes('.dock-paints') &&
+    productionCss.includes('.dock-mission-row') &&
     [
       '.notification',
       '.toast-notifications-expanded',
@@ -2736,7 +2738,7 @@ checkUi: try {
 
   assert.equal(
     collapsed.at(-1).height,
-    68,
+    76,
     'single-line toasts keep their height',
   );
 
@@ -2873,6 +2875,17 @@ checkUi: try {
         !document.querySelector('${stack} > .notification, ${centeredNote}');
     })()`),
     'resetting notifications removes both placements and cancels their countdowns',
+  );
+  assert.equal(
+    await check(`(() => {
+      fixture.showSaleAfterWarning();
+      const receipt = document.querySelector('${newestNote}');
+      const padding = receipt.clientHeight - receipt.firstElementChild.offsetHeight;
+      fixture.clearNotifications();
+      return padding;
+    })()`),
+    24,
+    'a sale following a single-line toast keeps both 12px paddings',
   );
   await check(`document.querySelector('.hud-panels').hidden = ${previousVisibility[0]};
     fixture.saveHideUi(${previousVisibility[1]});`);
@@ -3943,7 +3956,7 @@ checkUi: try {
     'the Launch action receives keyboard focus and shows the rendered ship',
   );
 
-  const dockTabs = ['overview', 'outfitting', 'trade', 'hangar'];
+  const dockTabs = ['overview', 'outfitting', 'trade', 'hangar', 'missions'];
 
   for (const [index, tab] of dockTabs.entries()) {
     await click(`[command="--tab"][value="${tab}"]`);
@@ -4026,14 +4039,15 @@ checkUi: try {
     );
   };
 
-  async function expectFocus(selector: string, message: string) {
-    assert(
-      await check(
-        `document.activeElement.matches(${JSON.stringify(selector)})`,
-      ),
+  const expectDock = async (condition: string, message = condition) => {
+    assert(await check(condition), message);
+  };
+
+  const expectFocus = (selector: string, message: string) =>
+    expectDock(
+      `document.activeElement.matches(${JSON.stringify(selector)})`,
       message,
     );
-  }
 
   const committedDockState = () =>
     check(`[
@@ -4160,6 +4174,357 @@ checkUi: try {
     assert.deepEqual(await committedDockState(), committed);
   };
 
+  const resizeDock = (width: number, height: number) =>
+    c.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+  await resizeDock(1440, 900);
+  await click('[command="--tab"][value="trade"]');
+  const tradeWidth = await check(`
+    document.querySelector('[data-trade-stock]').getBoundingClientRect().right -
+    document.querySelector('[data-sidebar]').getBoundingClientRect().left
+  `);
+
+  await click('[command="--tab"][value="missions"]');
+  await checkScreen();
+  assert.equal(
+    await check(
+      `document.querySelector('[data-sidebar]').getBoundingClientRect().width`,
+    ),
+    tradeWidth,
+    'the mission board spans both Trade columns',
+  );
+  await expectDock(
+    `(() => {
+      const rows = [...document.querySelectorAll('[data-missions] button')];
+      const columns = [...document.querySelector('.dock-mission-heading').children];
+      return document.querySelector('.dock-detail [data-title]').textContent === 'Mission Board'
+        && document.querySelector('.dock-detail [data-description]').textContent.startsWith('There are 5 missions available at this time.')
+        && !document.querySelector('[data-mission-panel] button')
+        && columns.map(column => column.textContent).join(' ') === 'Mission Sector Difficulty Reward'
+        && rows.length === 5
+        && getComputedStyle(rows[1]).boxShadow !== 'none'
+        && rows.every((row, i) => !row.textContent.includes('Unicorn Mining Co.')
+          && columns.every((column, index) => column.getBoundingClientRect().left === row.children[index].getBoundingClientRect().left)
+          && row.textContent.includes(['Easy', 'Medium', 'Medium', 'Hard', 'Easy'][i])
+          && row.textContent.includes(['Axius', 'Mentor', 'Mentor', 'Dolon', 'Axius'][i])
+          && row.querySelector('.text-xs.text-muted').textContent === ['Local','1 jump','1 jump','2 jumps','Local'][i]
+          && row.textContent.includes('1h limit')
+          && row.querySelector('.dock-mission-description').textContent
+          && row.scrollWidth <= row.clientWidth)
+        && rows[0].textContent.includes('300$');
+    })()`,
+    'the board counts offers and aligns objectives, sectors, jump counts, difficulties and rewards',
+  );
+  await expectDock(
+    `[...document.querySelectorAll('[data-missions] button')].every(row => {
+      const icon = row.querySelector('canvas');
+      return icon?.clientWidth > 0 && icon.getContext('2d').getImageData(0, 0, icon.width, icon.height).data.some(value => value);
+    })`,
+    'all five mission types use rendered thumbnails',
+  );
+
+  for (const [tick, remaining] of [
+    [16200, '1 minute'],
+    [18000, '10 minutes'],
+  ] as const) {
+    await check(`fixture.setMissionTick(${tick})`);
+    await expectDock(
+      `document.querySelector('.dock-detail [data-description]').textContent.endsWith('Available missions reset in ${remaining}.')`,
+      'the open board counts down and resets on the world clock',
+    );
+  }
+
+  if (process.env.UI_CAPTURE_DIR) await capture('docked-missions');
+  await pressKey('ArrowDown');
+  await pressKey('ArrowDown');
+  await pressKey('Enter');
+  await expectFocus(
+    '[command="--accept"]',
+    'selecting a mission focuses Accept',
+  );
+  await expectDock(
+    `(() => {
+      const panel = document.querySelector('.dock-detail');
+      const icon = panel.querySelector('[data-mission-preview] canvas');
+      return !panel.textContent.includes('Mission Board')
+        && panel.querySelector('[data-title]').textContent === 'Bounty: Silas Rook'
+        && panel.querySelector('[data-location]').textContent === 'Unicorn Mining Co.'
+        && panel.querySelector('[data-category]').textContent === 'Medium'
+        && panel.textContent.includes('Time limit') && panel.textContent.includes('1h')
+        && icon.getAttribute('data-mission-icon') === '${bounty.ships.medium}'
+        && panel.querySelector('[data-description]').textContent.includes('Silas Rook patrols the marked asteroid field in Mentor')
+        && icon.clientWidth > 100 && icon.getContext('2d').getImageData(0, 0, icon.width, icon.height).data.some(value => value);
+    })()`,
+    'the selected mission replaces the overview with its faction, art and full brief',
+  );
+
+  if (process.env.UI_CAPTURE_DIR) await capture('docked-mission-bounty');
+  const deliveryRow = '[data-missions] button[value="mission:deliver-1"]';
+
+  await click(deliveryRow);
+  await expectDock(
+    `(() => {
+      const brief = document.querySelector('.dock-detail [data-description]');
+      return brief.textContent.length > 240 && brief.innerText.split('\\n\\n').length === 3;
+    })()`,
+    'the mission panel preserves paragraph breaks in long briefings',
+  );
+  await check(
+    'window.restoreCargo = fixture.tradeNavigationLayout(); fixture.fillCargo()',
+  );
+  await expectDock(
+    `document.querySelector('[command="--accept"]').disabled
+      && document.querySelector('[data-mission-panel]').textContent.includes('8 required, 0 free')`,
+    'a delivery needs room for the whole shipment',
+  );
+  await check('restoreCargo()');
+  await expectDock(`!document.querySelector('[command="--accept"]').disabled`);
+  await check('fixture.missionStatus(true)');
+  await expectDock(`document.querySelector('[command="--accept"]').disabled`);
+  await check(`fixture.missionStatus(false, 'Cargo full.')`);
+  await expectDock(
+    `document.querySelector('[data-mission-panel]').textContent.includes('Cargo full.')`,
+    'the selected offer shows a rejected acceptance',
+  );
+  await click('[command="--accept"]');
+  await expectDock(
+    `document.querySelector('[data-missions] h2').textContent === 'Current missions'
+      && document.querySelector('.dock-detail [data-title]').textContent === 'Mining supplies'
+      && document.querySelector('[data-missions] button').textContent.includes('46 min left')
+      && document.querySelector('[data-mission-panel]').textContent.includes('Time remaining')
+      && document.querySelector('[data-mission-panel]').textContent.includes('46 min')
+      && document.querySelector('[data-mission-panel]').textContent.includes('Corral-6 in Mentor - 1 jump')`,
+    'accepting an offer shows its active progress',
+  );
+
+  await pressKey('Escape');
+  await expectFocus(
+    '[data-missions] button',
+    'Back returns to the active mission',
+  );
+  await expectDock(
+    `document.querySelector('.dock-detail [data-description]').textContent.startsWith('There are 4 missions available at this time.')`,
+    'the count excludes the active mission',
+  );
+  await pressKey('ArrowDown');
+  await pressKey('Enter');
+  await click('[command="--accept"]');
+  await expectDock(
+    `document.querySelectorAll('[data-missions] section:first-child button').length === 2
+      && document.querySelector('[data-missions] section:last-child h2').textContent === 'Available missions'
+      && document.querySelector('[data-missions] button').value === 'mission:fetch-1'
+      && !document.querySelector('[command="--complete"]')`,
+    'accepting another mission tracks it and keeps the previous mission active',
+  );
+  await click(deliveryRow);
+  await click('[command="--track"]');
+  await expectDock(
+    `document.querySelector('[data-missions] button').value === 'mission:deliver-1'
+      && document.querySelector('[data-missions] .dock-mission-description').textContent === 'Deliver to Corral-6. 8 cargo slots.'
+      && !document.querySelector('[command="--track"]')`,
+    'tracking moves a current mission to the top and preserves its short description',
+  );
+
+  if (process.env.UI_CAPTURE_DIR) await capture('docked-mission-active');
+  await click('[data-missions] button[value="mission:bounty-1"]');
+  await check(`fixture.missionBatch('survey-1', 'clear-1')`);
+  await expectDock(
+    `document.querySelector('.dock-detail [data-title]').textContent === 'Mission Board'
+      && document.querySelector('.dock-detail [data-description]').textContent.includes('2 missions')
+      && !document.querySelector('[command="--accept"]')
+      && !document.querySelector('[data-missions] button[aria-pressed="true"]')`,
+    'an offer claimed by another pilot closes its brief and updates the count',
+  );
+  await expectFocus(
+    '[data-missions] button[value="mission:survey-1"]',
+    'focus moves to the next available offer',
+  );
+  await click(deliveryRow);
+  await check('fixture.missionBatch()');
+  const noOffers = `document.querySelector('[data-missions] > p')?.textContent === 'No missions available.'`;
+
+  await expectDock(
+    `${noOffers}
+      && document.querySelector('${deliveryRow}').ariaPressed === 'true'
+      && document.querySelector('.dock-detail [data-title]').textContent === 'Mining supplies'
+      && !document.querySelector('[command="--abandon"]').disabled`,
+    'selling out leaves the selected current mission and its controls intact',
+  );
+
+  await check(`fixture.readyMission('fetch-1')`);
+  await click('[data-missions] button[value="mission:fetch-1"]');
+  await expectDock(
+    `document.querySelector('[command="--track"]') && !document.querySelector('[command="--complete"]').disabled
+        && !document.querySelector('[command="--abandon"]').disabled`,
+    'a ready mission can be completed without tracking it',
+  );
+
+  if (process.env.UI_CAPTURE_DIR) await capture('docked-mission-complete');
+  await click('[command="--complete"]');
+  await expectDock(
+    `document.querySelectorAll('[data-missions] section:first-child button').length === 1
+      && document.querySelector('[data-missions] button').value === 'mission:deliver-1'`,
+    'completing one mission leaves the others active',
+  );
+  await click('[command="--tab"][value="trade"]');
+  const dispatch = '[data-trade-items] button';
+
+  await click(dispatch);
+  await expectDock(
+    `document.querySelector('${dispatch}').ariaDisabled === 'true'
+      && document.querySelector('${dispatch} .dock-trade-name').textContent === 'Mining supplies'
+      && document.querySelector('${dispatch} .dock-trade-supply').textContent === '8'
+      && document.querySelector('.dock-detail [data-description]').textContent.includes('Corral-6')
+      && fixture.inspect()[1] === 8`,
+    'sealed cargo stays visible and locked until the destination is reached',
+  );
+  await click('[command="--tab"][value="hangar"]');
+  await click('[data-owned-ships] button');
+  await expectDock(
+    `document.querySelector('[commandfor="ship-sale-dialog"]').disabled
+      && document.querySelector('[data-hangar-status]').textContent.includes('Deliver the mission cargo')`,
+    'the ship carrying a delivery stays in the fleet',
+  );
+  await click('[command="--tab"][value="missions"]');
+  await click('[data-missions] button');
+  const cancel = '[data-mission-panel] [command="--abandon"]';
+
+  assert.equal(
+    await check(`document.querySelector('${cancel}').textContent`),
+    'Cancel mission',
+  );
+  await click(cancel);
+  await expectDock(
+    `${noOffers}
+      && document.querySelector('.dock-detail [data-description]').textContent === 'Available missions reset in 10 minutes.'
+      && !document.querySelector('dialog[open], [data-missions] button, [data-mission-panel] button')
+      && fixture.inspect()[1] === 0`,
+    'canceling removes the cargo and leaves a sold-out board empty',
+  );
+
+  const beforeCancel = await check('fixture.inspect()');
+
+  await check('fixture.missionStatus(true)');
+  await expectDock(
+    `!document.querySelector('[data-missions]').textContent.trim()
+      && document.querySelector('.dock-detail [data-description]').textContent === 'Loading missions…'`,
+    'loading a board does not briefly show a sold-out message',
+  );
+  await check('fixture.missionStatus(false)');
+  await check(
+    `fixture.missionBatch('fetch-1', 'bounty-1', 'deliver-1', 'survey-1', 'clear-1')`,
+  );
+  await expectDock(
+    `document.querySelectorAll('[data-missions] button').length === 5
+      && !document.querySelector('[data-missions] > p')`,
+    'new offers appear without leaving the board',
+  );
+
+  for (const kind of ['fetch', 'bounty', 'survey', 'clear']) {
+    await click(`[data-missions] button[value="mission:${kind}-1"]`);
+    await click('[command="--accept"]');
+    await click('[data-missions] button');
+    await click(cancel);
+    assert.deepEqual(await check('fixture.inspect()'), beforeCancel);
+    await expectDock(
+      `document.querySelectorAll('[data-missions] section').length === 1
+        && !document.querySelector('[data-missions] button[value="mission:${kind}-1"]')
+        && !document.querySelector('[command="--abandon"]')`,
+      `canceling a ${kind} job does not relist it`,
+    );
+  }
+
+  await click(deliveryRow);
+  await click('[command="--accept"]');
+  await click('[command="--tab"][value="trade"]');
+  await check(`fixture.readyMission('deliver-1')`);
+  await hover(dispatch);
+  await expectDock(
+    `document.querySelector('${dispatch} [data-trade-action]').getAttribute('data-trade-action') === 'COMPLETE'
+      && document.querySelector('[data-trade-price-label]').textContent === 'Reward'
+      && document.querySelector('[data-trade-value]').textContent === '430$'`,
+    'Trade offers a hand-in for the mission reward at the destination',
+  );
+  await click(dispatch);
+  assert.equal((await check('fixture.inspect()'))[1], 0);
+  await click('[command="--tab"][value="missions"]');
+  await check(
+    `fixture.missionBatch('fetch-1', 'deliver-1', 'survey-1', 'clear-1', 'courier-1')`,
+  );
+  await click('[data-missions] button[value="mission:courier-1"]');
+  await expectDock(
+    `document.querySelector('[data-mission-preview] canvas').getAttribute('data-mission-icon') === 'diamond'`,
+  );
+  await click('[command="--accept"]');
+  const assigned = await check('fixture.transactionState()[2][0]');
+  const courier = '[data-trade-items] button[value="cargo:delivery-courier-1"]';
+
+  await check('fixture.tradeCargo()');
+  await click('[command="--tab"][value="trade"]');
+  await expectDock(
+    `document.querySelector('${courier}').ariaDisabled === 'true'
+      && document.querySelector('${courier} .dock-trade-name').textContent === 'Courier diamond'
+      && document.querySelector('[value="cargo:item-0"] .dock-trade-supply').textContent === '1'`,
+    'the assigned diamond is separate from ordinary diamonds',
+  );
+  await click('[value="cargo:item-0"]');
+  assert.deepEqual(
+    await check('fixture.transactionState()[2]'),
+    [assigned],
+    'selling ordinary diamonds skips the assigned item',
+  );
+  await click('[value="shop:item-0"]');
+  await check(`fixture.readyMission('courier-1')`);
+  await click(courier);
+  await expectDock(
+    `!document.querySelector('${courier}')
+      && fixture.inspect()[1] === 1
+      && fixture.transactionState()[2][0] !== ${assigned}`,
+    'Trade hands in only the diamond assigned to the courier mission',
+  );
+  await click('[command="--tab"][value="missions"]');
+  await click(deliveryRow);
+
+  for (const [width, height] of [
+    [1280, 720],
+    [1024, 640],
+    [640, 800],
+  ]) {
+    await resizeDock(width, height);
+    await expectDock(
+      `[...document.querySelectorAll('.dock-screen,.dock-header,[data-sidebar],.dock-mission-row,.dock-detail')].every(panel => panel.scrollWidth <= panel.clientWidth)`,
+      `the board fits at ${width}px`,
+    );
+
+    if (width === 1024 && process.env.UI_CAPTURE_DIR) {
+      await hover('.dock-detail [data-title]');
+      await capture('docked-mission-compact');
+    }
+
+    const visibleMargins =
+      await check(`[['[data-sidebar]', '.dock-mission-row:last-child'], ['.dock-detail', '[command="--accept"]']].flatMap(([selector, action]) => {
+        const panel = document.querySelector(selector);
+        panel.scrollTop = panel.scrollHeight;
+        const end = panel.querySelector(action).getBoundingClientRect();
+        const box = panel.getBoundingClientRect();
+        panel.scrollTop = 0;
+        return [end.top - box.top, box.bottom - end.bottom];
+      })`);
+
+    // Chromium rounds scroll offsets to pixels while the header uses fractional line heights.
+    assert(
+      visibleMargins.every((space: number) => space > -1),
+      `the last mission and the inspector controls are reachable at ${width}px (${visibleMargins})`,
+    );
+  }
+
+  await resizeDock(1280, 900);
+
   await click('[command="--tab"][value="outfitting"]');
   await focusDock('[command="--tab"][value="outfitting"]');
   await check('fixture.watchDockActivity()');
@@ -4215,7 +4580,6 @@ checkUi: try {
   );
   await check('fixture.stopDockActivity()');
 
-  await check('fixture.tradeCargo()');
   await click('[command="--tab"][value="trade"]');
   const browsingTrade = await committedDockState();
 
@@ -4852,7 +5216,7 @@ checkUi: try {
   await pause(250);
 
   for (const activation of ['Enter', ' ']) {
-    for (const tab of ['overview', 'outfitting', 'trade', 'hangar']) {
+    for (const tab of dockTabs) {
       await focusDock(`[command="--tab"][value="${tab}"]`);
       await pressKey(activation);
       assert(
@@ -7052,7 +7416,7 @@ checkUi: try {
   );
   assert(!(await check(`!!document.querySelector('[data-loadout]')`)));
 
-  for (const tab of ['overview', 'outfitting', 'trade', 'hangar']) {
+  for (const tab of dockTabs) {
     for (const activation of ['Enter', ' ', 'Escape']) {
       await c.send('Page.reload');
       await pause(250);
@@ -7317,6 +7681,14 @@ checkUi: try {
         `!document.querySelector('dialog[open]') && !!document.querySelector('.dock-screen')`,
       ),
       'Escape dismisses the popup without leaving the station',
+    );
+
+    await click('[command="--tab"][value="missions"]');
+    await click('[data-missions] button');
+    assert(
+      await check(`document.querySelector('[command="--accept"]').disabled
+        && document.querySelector('[data-mission-panel]').textContent.includes('need a ship')`),
+      'shipless pilots can browse offers but cannot accept them',
     );
 
     for (const tab of ['overview', 'outfitting', 'trade']) {

@@ -7,6 +7,7 @@ const HEADER: [u8; 3] = [0x55, 0x43, 1];
 const MAX_CONTROL_BYTES: usize = 32 * 1024;
 const MAX_NAME_CHARACTERS: usize = 16;
 const MAX_TEXT_CHARACTERS: usize = 240;
+const MAX_MISSION_DESCRIPTION_CHARACTERS: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(serde::Deserialize))]
@@ -23,6 +24,10 @@ pub enum Control {
         position: Vector,
     },
     GalacticMap,
+    Missions {
+        command: String,
+        mission_id: String,
+    },
     Hangar {
         command: String,
         ship_id: i64,
@@ -142,6 +147,32 @@ pub struct GalacticMap {
     pub enabled_count: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase"))]
+pub struct MissionOffer {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub faction: String,
+    pub short_description: String,
+    pub description: String,
+    pub sector: String,
+    pub jumps: usize,
+    pub item: String,
+    pub difficulty: String,
+    pub progress: String,
+    pub can_complete: bool,
+    pub reward: u32,
+    pub waypoint: Option<Vector>,
+    #[cfg_attr(test, serde(default))]
+    pub targets: Vec<i64>,
+    #[cfg_attr(test, serde(default))]
+    pub cargo_slots: usize,
+    #[cfg_attr(test, serde(default))]
+    pub minutes_left: u32,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum ServerControl<'a> {
     Leave,
@@ -149,6 +180,12 @@ pub enum ServerControl<'a> {
         map_markers: &'a [MapMarker],
     },
     GalacticMap(&'a GalacticMap),
+    Missions {
+        offers: &'a [MissionOffer],
+        active: &'a [MissionOffer],
+        error: &'a str,
+        notice: &'a str,
+    },
     Hangar {
         ship_id: u64,
         credits: f64,
@@ -207,7 +244,11 @@ impl Writer<'_> {
     }
 
     fn text(&mut self, value: &str) -> Result<(), ProtocolError> {
-        if value.chars().nth(MAX_TEXT_CHARACTERS).is_some() {
+        self.limited_text(value, MAX_TEXT_CHARACTERS)
+    }
+
+    fn limited_text(&mut self, value: &str, limit: usize) -> Result<(), ProtocolError> {
+        if value.chars().nth(limit).is_some() {
             return Err(ProtocolError::Control);
         }
 
@@ -290,6 +331,19 @@ pub fn decode_client_control(
             position: reader.vector()?,
         },
         id if id == message_id("galacticMap") => Control::GalacticMap,
+        id if id == message_id("missions") => {
+            let command = reader.name()?;
+            if !matches!(
+                command.as_str(),
+                "LIST" | "ACCEPT" | "ABANDON" | "COMPLETE" | "TRACK"
+            ) {
+                return Err(ProtocolError::Control);
+            }
+            Control::Missions {
+                command,
+                mission_id: reader.text()?,
+            }
+        }
         id if id == message_id("hangar") => Control::Hangar {
             command: reader.name()?,
             ship_id: reader.signed()?,
@@ -506,6 +560,7 @@ pub fn encode_server_control(
         ServerControl::Leave => "leave",
         ServerControl::SectorMap { .. } => "sectorMap",
         ServerControl::GalacticMap(_) => "galacticMap",
+        ServerControl::Missions { .. } => "missions",
         ServerControl::Hangar { .. } => "hangar",
         ServerControl::Chat { .. } => "chat",
         ServerControl::Sounds { .. } => "sounds",
@@ -526,6 +581,60 @@ pub fn encode_server_control(
 
     match *message {
         ServerControl::Leave => {}
+        ServerControl::Missions {
+            offers,
+            active,
+            error,
+            notice,
+        } => {
+            writer.text(error)?;
+            writer.text(notice)?;
+            writer.unsigned(offers.len() as u64);
+            writer.unsigned(active.len() as u64);
+            for offer in offers.iter().chain(active) {
+                writer.byte(match offer.kind.as_str() {
+                    "fetch" => 0,
+                    "bounty" => 1,
+                    "delivery" => 2,
+                    "survey" => 3,
+                    "clear" => 4,
+                    _ => return Err(ProtocolError::Control),
+                });
+                writer.text(&offer.id)?;
+                writer.text(&offer.title)?;
+                writer.text(&offer.faction)?;
+                writer.text(&offer.short_description)?;
+                writer.limited_text(&offer.description, MAX_MISSION_DESCRIPTION_CHARACTERS)?;
+                writer.text(&offer.sector)?;
+                writer.unsigned(offer.jumps as u64);
+                writer.text(&offer.item)?;
+                writer.text(&offer.difficulty)?;
+                writer.text(&offer.progress)?;
+                writer.unsigned(u64::from(offer.reward));
+                writer.byte(
+                    u8::from(offer.waypoint.is_some())
+                        | (u8::from(offer.can_complete) << 1)
+                        | (u8::from(!offer.targets.is_empty()) << 2)
+                        | (u8::from(offer.cargo_slots > 0) << 3)
+                        | (u8::from(offer.minutes_left > 0) << 4),
+                );
+                if let Some(waypoint) = offer.waypoint {
+                    writer.vector(waypoint);
+                }
+                if !offer.targets.is_empty() {
+                    writer.unsigned(offer.targets.len() as u64);
+                    for &id in &offer.targets {
+                        writer.signed(id);
+                    }
+                }
+                if offer.cargo_slots > 0 {
+                    writer.unsigned(offer.cargo_slots as u64);
+                }
+                if offer.minutes_left > 0 {
+                    writer.unsigned(u64::from(offer.minutes_left));
+                }
+            }
+        }
         ServerControl::GalacticMap(map) => {
             writer.unsigned(map.sectors.len() as u64);
             for sector in &map.sectors {
@@ -722,6 +831,13 @@ mod tests {
             #[serde(flatten)]
             map: GalacticMap,
         },
+        Missions {
+            offers: Vec<MissionOffer>,
+            active: Vec<MissionOffer>,
+            error: String,
+            #[serde(default)]
+            notice: String,
+        },
         Chat {
             channel: u8,
             sender: String,
@@ -763,6 +879,17 @@ mod tests {
             match self {
                 Self::SectorMap { map_markers } => ServerControl::SectorMap { map_markers },
                 Self::GalacticMap { map } => ServerControl::GalacticMap(map),
+                Self::Missions {
+                    offers,
+                    active,
+                    error,
+                    notice,
+                } => ServerControl::Missions {
+                    offers,
+                    active,
+                    error,
+                    notice,
+                },
                 Self::Chat {
                     channel,
                     sender,

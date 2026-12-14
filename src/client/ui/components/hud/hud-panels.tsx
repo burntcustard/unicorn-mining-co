@@ -33,6 +33,10 @@ export const HudPanels = () => (
       <span class="text-color text-sm" data-pilot />
       <output class="text-lg" data-credits />
     </div>
+    <div class="hud-mission ui-card grid gap-1 text-center text-outline" hidden>
+      <span class="text-sm text-green uppercase" data-mission-title />
+      <span class="text-sm" data-mission-progress />
+    </div>
     <TargetPanel />
     <MinimapPanel />
   </div>

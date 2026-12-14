@@ -1,6 +1,7 @@
 //! Validated game data generated from the same TypeScript specs as the client.
 
 mod craft;
+pub mod missions;
 mod npc;
 mod objects;
 mod protocol;
@@ -70,6 +71,7 @@ pub struct Catalog {
     pub item_defaults: HashMap<String, f64>,
     pub item_ids: Vec<String>,
     pub item_specs: HashMap<String, Item>,
+    pub mission_specs: Vec<missions::MissionSpec>,
     pub module_ids: Vec<String>,
     pub module_specs: HashMap<String, Arc<Module>>,
     #[serde(skip)]

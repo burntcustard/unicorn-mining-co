@@ -34,17 +34,18 @@ Object.assign(globalThis, {
 const scenario = `
 import assert from 'node:assert/strict';
 import { NetworkClient } from '${root}/src/client/network/network.ts';
+import { player } from '${root}/src/client/player.ts';
 import { applyCraftAction, setCraftActionDispatcher } from '${root}/src/client/network/craft-actions.ts';
 import { decodeServerControl } from '${root}/src/client/protocol/binary-control.ts';
 import { decodeBinarySnapshot } from '${root}/src/client/protocol/binary-snapshot.ts';
 import { emptyPlayerInput } from '${root}/src/client/protocol/input.ts';
 import { Module } from '${root}/src/client/objects/modules/module.ts';
-import { autogunAmmo } from '${root}/src/specs/items/index.ts';
+import { autogunAmmo, itemIds } from '${root}/src/specs/items/index.ts';
 
 export default async () => {
 const server = Reflect.get(globalThis, 'tradeServer');
 const outgoing = Reflect.get(globalThis, 'tradePackets');
-const client = new NetworkClient({ url: 'test' });
+const client = new NetworkClient({ url: 'test', player });
 setCraftActionDispatcher((ship, action) => client.applyCraftAction(ship, action));
 const render = () => client.updateFrame({ input: emptyPlayerInput(), now: performance.now() + 1, dt: 0 });
 const receive = packets =>
@@ -56,6 +57,14 @@ const receive = packets =>
     return message;
   });
 const flush = async () => receive(await server('receive', outgoing()));
+const missions = async (command, missionId = '') => {
+  client.sendMissionAction({ command, missionId });
+  const replies = await flush();
+  if (command === 'TRACK') {
+    assert(!replies.some(reply => reply.type === 'hangar' || reply.type === 'load'), 'tracking only changes the mission log');
+  }
+  return replies.find(reply => reply.type === 'missions');
+};
 receive(await server('setup', []));
 await flush();
 const ship = () => client.world.entities.get(client.shipId);
@@ -63,13 +72,79 @@ const station = () => client.world.entities.get(ship().dockedTo);
 const state = () => [client.player.credits, ship().cargoContents.map(object => object.id), station().cargoContents.map(object => object.id), client.world.nextEntityId];
 const act = action => applyCraftAction(ship(), action);
 const stationId = ship().dockedTo;
+const board = await missions('LIST');
+assert.equal(board.error, '');
+assert.deepEqual(board.active, []);
+// This fixture creates its own station with a seeded difficulty profile.
+assert.equal(board.offers.length, 5);
+assert.equal(new Set(board.offers.map(offer => offer.id)).size, 5, 'each job has its own ID');
+for (const kind of ['bounty', 'delivery', 'fetch', 'survey']) {
+  assert(board.offers.some(offer => offer.kind === kind));
+}
+for (const offer of board.offers) {
+  assert(offer.title && offer.faction && offer.sector && offer.reward > 0);
+  assert(offer.minutesLeft > 0, 'offers show the full time limit');
+  assert(offer.shortDescription && offer.description.length > offer.shortDescription.length);
+  assert(![offer.title, offer.shortDescription, offer.description].some(text => text.includes('{')), 'mission placeholders are resolved');
+  assert.equal(offer.canComplete, false);
+  const singleDiamond = offer.kind === 'fetch' && offer.shortDescription.startsWith('Mine 1 diamond ');
+  assert.equal(offer.difficulty, singleDiamond ? 'Easy' : ['Easy', 'Medium', 'Hard'][Math.min(2, offer.jumps)]);
+}
+const delivery = board.offers.find(offer => offer.kind === 'delivery');
+const mining = board.offers.find(offer => offer.kind === 'fetch');
+assert(['message', 'diamond'].includes(delivery.item));
+assert(delivery.cargoSlots >= 1 && delivery.cargoSlots <= 8);
+assert(['gold', 'diamond', 'opal', 'amethyst'].includes(mining.item));
 const departed = receive(await server('farStation', outgoing()));
 assert(client.stationMarkers.has(stationId), 'distant station keeps its marker');
 assert(departed.some(message => message.stationStock?.stationId === 0), 'undocking clears private stock');
+assert((await missions('ACCEPT', delivery.id)).error, 'undocked ships cannot accept missions');
 receive(await server('nearStation', outgoing()));
 assert.equal(client.world.entities.get(stationId).cargoContents.length, 0, 'public station view excludes private stock');
 const redocked = receive(await server('redock', outgoing()));
 assert(redocked.some(message => message.stationStock?.replace), 'docking restores private stock');
+assert.deepEqual((await missions('LIST')).offers, board.offers, 'redocking preserves the station board');
+
+// The board changes the same private inventory as trade. The issued cargo
+// must survive a rejected sale and leave the original cargo intact on abandon.
+const beforeMission = state().slice(0, 3);
+const accepted = await missions('ACCEPT', delivery.id);
+const activeIds = board => board.active.map(mission => mission.id);
+assert.deepEqual(activeIds(accepted), [delivery.id]);
+assert(accepted.active[0].progress && accepted.active[0].waypoint);
+assert.deepEqual(accepted.offers, board.offers.filter(offer => offer.id !== delivery.id), 'only the claimed job leaves the board');
+assert.deepEqual((await missions('LIST')).offers, accepted.offers, 'refreshing does not refill a claimed slot');
+const issued = ship().cargoContents.filter(item => !beforeMission[1].includes(item.id));
+const [parcel] = issued;
+assert.equal(issued.length, delivery.cargoSlots);
+assert(issued.every(item => itemIds[item.resource] === delivery.item));
+assert.deepEqual(accepted.active[0].targets, issued.map(item => item.id));
+assert(accepted.active[0].minutesLeft > 0 && accepted.active[0].minutesLeft <= delivery.minutesLeft);
+const repeated = await missions('ACCEPT', delivery.id);
+assert(repeated.error, 'repeated acceptance is rejected');
+assert.deepEqual(repeated.active, accepted.active, 'repeated acceptance cannot issue a second consignment');
+assert.deepEqual(repeated.offers, accepted.offers);
+const both = await missions('ACCEPT', mining.id);
+assert.deepEqual(activeIds(both), [mining.id, delivery.id], 'the newest job is tracked first');
+assert.deepEqual(both.offers, accepted.offers.filter(offer => offer.id !== mining.id));
+const tracked = await missions('TRACK', delivery.id);
+assert.equal(tracked.error, '');
+assert.deepEqual(activeIds(tracked), [delivery.id, mining.id]);
+assert.equal(tracked.active[0].canComplete, false);
+const wrongStation = await missions('COMPLETE', delivery.id);
+assert(wrongStation.error, 'the issuing station cannot accept its own dispatch');
+assert.deepEqual(activeIds(wrongStation), activeIds(tracked));
+assert.equal(client.player.credits, beforeMission[0]);
+assert(ship().cargoContents.some(item => item.id === parcel.id));
+client.sendHangarAction({ command: 'SELL', shipId: client.shipId, value: '' });
+assert((await flush()).find(reply => reply.type === 'hangar').error, 'selling the courier ship is blocked');
+assert(!act({ action: 'sell', objectIds: [parcel.id] }), 'local trade rejects assigned cargo');
+client.sendCraftAction({ action: 'sell', objectIds: [parcel.id] });
+await flush();
+assert(ship().cargoContents.some(item => item.id === parcel.id), 'mission cargo cannot be sold');
+assert.deepEqual(activeIds(await missions('ABANDON', delivery.id)), [mining.id]);
+assert.deepEqual(state().slice(0, 3), beforeMission, 'abandoning removes only the mission cargo');
+assert.deepEqual((await missions('ABANDON', mining.id)).active, []);
 
 // Hold a stale snapshot and the first purchase reply. While both purchases
 // are optimistic, backpressure suppresses the second purchase's direct reply.
