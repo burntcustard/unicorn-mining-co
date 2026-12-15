@@ -244,6 +244,7 @@ pub(super) fn send_snapshot(
     let packet = account.writer.encode(
         selection,
         SnapshotMetadata {
+            convoy: account.missions.tracked_transport(world),
             load: plan.load,
             tick,
             next_entity_id: world.ids.next_entity as u64,

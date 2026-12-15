@@ -146,6 +146,8 @@ const createDocked = () => {
   let tradeEntry: TradeEntry | undefined;
   let currentKey = '';
   let hangarPaint = false;
+  let selectedOffer = '';
+  let capturingMission = false;
 
   let pendingPurchase: { ids: number[]; price: number } | undefined;
 
@@ -227,6 +229,10 @@ const createDocked = () => {
   const detail = query('.dock-detail');
   const inspector = query('.dock-inspector');
   const missionList = query('[data-missions]');
+  const missionMotion =
+    document.startViewTransition &&
+    'types' in ViewTransition.prototype &&
+    matchMedia('(prefers-reduced-motion: no-preference)');
   const missionPanel = query('[data-mission-panel]');
   const missionPreview = query('[data-mission-preview]');
   const candidateList = query('[data-candidates]');
@@ -497,6 +503,36 @@ const createDocked = () => {
     drawThumbnails();
   };
 
+  const updateMissionList = (accepted: boolean) => {
+    if (capturingMission) return;
+    const sidebar = missionList.parentElement;
+
+    const render = () => {
+      capturingMission = false;
+
+      if (missionList.hidden) return;
+      setRows(missionList, MissionList({ selected: selection.key }));
+
+      if (accepted) sidebar.scrollTop = 0;
+    };
+
+    if (!accepted || !missionMotion?.matches) return render();
+
+    // Document transitions lift rows out of the scrolling sidebar.
+    const { x, y, width, height } = sidebar.getBoundingClientRect();
+    const style = document.documentElement.style;
+
+    style.setProperty(
+      '--dock-board-rect',
+      `${x}px ${y}px ${width}px ${height}px`,
+    );
+    capturingMission = true;
+    const transition = document.startViewTransition(render);
+
+    transition.types.add('dock-accept');
+    transition.finished.then(() => style.removeProperty('--dock-board-rect'));
+  };
+
   const update = () => {
     const ship = player.ship;
     const mounts = ship.mounts;
@@ -599,6 +635,7 @@ const createDocked = () => {
     ]);
 
     if (previousView === view) return;
+
     const focused = query<HTMLButtonElement>('button:focus');
     const focusGroup =
       focused?.closest(
@@ -747,7 +784,12 @@ const createDocked = () => {
       difficultyColors.get(mission?.difficulty) || 'text-color';
 
     if (missions) {
-      setRows(missionList, MissionList({ selected: selection.key }));
+      const { active, offers } = missionState;
+      const accepted =
+        mission && mission.id === selectedOffer && mission === active[0];
+
+      selectedOffer = offers.includes(mission) ? mission.id : '';
+      updateMissionList(accepted);
       setRows(missionPanel, MissionPanel({ mission }));
       setHtml(missionPreview, mission ? MissionIcon({ mission }) : '');
     }

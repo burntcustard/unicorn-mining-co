@@ -12,7 +12,7 @@ stations to sell cargo, refuel, repair, and buy equipment or a different hull.
 Your ship and progress are saved to your browser-linked account.
 
 Open **Missions** at any station to accept jobs or manage **Current missions**.
-Each station offers up to five jobs shared by all pilots. Taking a job removes
+Each station offers up to seven jobs shared by all pilots. Taking a job removes
 it from that station’s board for everyone, even if you cancel it later.
 Every 10 minutes of world time, a new batch replaces all remaining offers.
 Jobs you’ve accepted keep their original deadlines.
@@ -20,13 +20,15 @@ Jobs you’ve accepted keep their original deadlines.
 The newest job is tracked by default. Select **Track mission** to change which
 job the green radar diamond guides you toward. **Cancel mission** ends the
 selected job immediately at any station, free of charge. The starting station
-offers mostly easy work and one medium job. Other stations can
+offers mostly easy work and some medium jobs. Other stations can
 specialize in medium or hard work or offer several difficulties.
 
 Each mission currently lasts one hour from acceptance. Check **Current
 missions** for the remaining time. The clock advances while the world runs,
 even if you leave. Expired jobs pay nothing. On cancellation or expiry you
 keep your mined ore and return any cargo you still hold for that delivery.
+**Losing your ship fails all current missions.** This also applies if you
+respawn while stranded. You can still salvage dropped cargo and sell it.
 
 For a requisition, mine the requested ore in the named sector after accepting
 the job. Sell it at the issuing station in **Trade**, even in several loads,
@@ -37,17 +39,42 @@ diamond from a neighboring sector can be an easy assignment.
 Check the board for the space each shipment needs. Sell the original items
 at the destination through **Trade** or **Missions**. You earn the sale
 price for each item and the mission reward when you deliver the last one.
-Priority dispatches offer a speed bonus. If you miss the bonus window, you
-can still earn the base pay before the mission expires. **High risk** means
+Priority dispatches pay a 10% bonus on the mission reward if you deliver
+within the posted time. You always have at least three minutes from mission
+start to earn the bonus. If you miss it, you can still earn the base pay
+before the mission expires. **High risk** means
 a pirate will intercept you near the next gate or the destination station.
 Easy jobs never dispatch a pirate.
 
 **Release cargo** ejects everything in hold order, including mission items.
-You can recover the original cargo from space or a wreck and still finish
-the job. If a pirate takes it, intercept them before they reach a station.
+If you release a shipment, recover the original items to finish the job.
+If a pirate takes it, intercept them before they reach a station.
 Selling at the wrong station pays the regular price and fails the delivery.
 The mission also fails if another pilot sells any of the shipment or an
 item is destroyed.
+
+For **Escort**, launch and meet the transport outside the issuing station.
+Stay inside its dashed orange 500m ring to keep it moving. The ring has
+no gravity. If you fall behind, the pilot cuts thrust until you catch up.
+Follow the transport through any Jump Gates. You get paid when it docks
+at the destination.
+A disabled transport can still be pushed into the docking bay. If the ship
+is destroyed the job fails, and even a full recovery of its gold pays less
+than a successful escort.
+
+For **Ambush**, track the job and look for a dashed loop on the Mini Map
+in the assigned sector. The convoy visits at least three stations, excluding
+the one that issued the contract. Choose a stretch between them and wait
+for the transport. Its guards break formation when attacked and stay close
+to defend it. The contract pays when the transport is destroyed, even if
+another pilot finishes it. The guards can survive and the gold is yours
+to salvage if you can collect it.
+
+| Difficulty | Transport | Escort trip and pirate attacks                         | Ambush defenses                                    | Reward |
+| ---------- | --------- | ------------------------------------------------------ | -------------------------------------------------- | ------ |
+| Easy       | Finch     | Local, no mission pirates                              | One escort with one gun                            | 180$   |
+| Medium     | Kestrel   | One jump, one pirate                                   | One or two escorts, possible turret                | 360$   |
+| Hard       | Kestrel   | Two jumps, two or three groups of two or three pirates | Two escorts, two turrets and shields on every ship | 600$   |
 
 For a bounty, follow the green diamond to the marked asteroid field. The
 pirate patrols between the rocks until they spot you. Destroy their ship

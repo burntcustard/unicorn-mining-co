@@ -17,6 +17,7 @@ export const MissionIcon = ({ mission }: { mission: MissionOffer }) => {
     <canvas
       class="block flex-none"
       data-mission-icon={encodeURIComponent(icon)}
+      data-mission-kind={mission.kind}
       aria-hidden="true"
     />
   );

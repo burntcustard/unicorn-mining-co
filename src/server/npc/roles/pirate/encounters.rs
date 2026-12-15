@@ -1,6 +1,7 @@
 //! Schedule encounters, track rivals, and restore pirate pilots.
 
 use crate::npc::roles::pirate::controller::*;
+use crate::npc::shared::combat_flight::hit;
 use crate::protocol::SimulationEvent;
 use crate::specs::Catalog;
 use crate::utilities::{TickTimerOptions, tick_due};
@@ -158,27 +159,7 @@ impl Manager {
         environment: &mut impl PirateEnvironment,
     ) {
         let now = environment.tick() as f64 * catalog.simulation.simulation_step;
-        for event in events {
-            let (target, by) = match event {
-                SimulationEvent::CollisionEvent { b, by, damage, .. }
-                    if *by != 0 && damage[1] > 0.0 =>
-                {
-                    (*b, *by)
-                }
-                SimulationEvent::LaserDamage {
-                    target_id,
-                    by,
-                    damage,
-                    ..
-                }
-                | SimulationEvent::DrillDamage {
-                    target_id,
-                    by,
-                    damage,
-                    ..
-                } if *damage > 0.0 => (*target_id, *by),
-                _ => continue,
-            };
+        for (target, by) in events.iter().filter_map(hit) {
             let Some(npc) = self.pirates.iter_mut().find(|npc| npc.ship_id == target) else {
                 continue;
             };

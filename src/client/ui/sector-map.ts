@@ -21,6 +21,7 @@ export const renderSectorMap = ({
   mapMarkers,
   nextPortal,
   waypoint: missionWaypoint,
+  route,
   traversedWormholeIds,
   displayName,
   displayScale,
@@ -33,6 +34,7 @@ export const renderSectorMap = ({
   mapMarkers: MapMarker[];
   nextPortal?: MapMarker;
   waypoint?: Vec.Value;
+  route?: Vec.Value[];
   traversedWormholeIds?: ReadonlySet<number>;
   displayName: string;
   displayScale: number;
@@ -112,6 +114,8 @@ export const renderSectorMap = ({
     ctx.lineWidth = 1.5 * displayScale;
     ctx.stroke();
   });
+
+  if (route) markers.route(route, offset);
 
   mapMarkers.forEach((marker) => {
     if (

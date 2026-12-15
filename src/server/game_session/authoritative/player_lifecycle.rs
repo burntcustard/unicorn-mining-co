@@ -225,6 +225,7 @@ impl AuthoritativeSession {
                 .target_label
                 .clone_from(&account.name);
         }
+        account.missions.ship_lost();
         account.ship_id = replacement;
         account.hidden = None;
         if relocating {
@@ -315,6 +316,7 @@ impl AuthoritativeSession {
                     .running
                     .world
                     .drop_dispatches(&mut entity);
+                account.missions.ship_lost();
                 account.hidden = Some(entity);
                 self.mark_dirty(id, false);
             }

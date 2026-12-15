@@ -10,7 +10,7 @@ use crate::game_session::sector_transit::{
     eligible_gate_access, gate_chat, portal, request_destination_opening, transfer_player,
 };
 use crate::game_session::world_checkpoint::WorldCheckpoint;
-use crate::npc::sector::{Bounty, NpcPlayer, NpcWorld, SectorNpcs};
+use crate::npc::sector::{Bounty, NpcPlayer, NpcWorld, SectorNpcs, convoy::Order};
 use crate::objects::mission::Mission;
 use crate::protocol::{GalacticMap, GalacticMapSector, ServerControl};
 use crate::replication::ReplicationView;
@@ -455,8 +455,31 @@ impl AuthoritativeSession {
     pub(super) fn update_gate_access(&mut self, sector: usize, dt: f64) {
         let random = &mut self.dialog_random;
         let catalog = &self.catalog;
-        let world = &mut self.sectors[sector].running.world;
+        let runtime = &mut self.sectors[sector];
+        let world = &mut runtime.running.world;
         let mut granted_endpoints = smallvec::SmallVec::<[PortalEndpoint; 4]>::new();
+        let requests = runtime
+            .npcs
+            .convoys()
+            .filter_map(|group| {
+                let Order::Gate(point) = group.order else {
+                    return None;
+                };
+                let id = world.portal_ids().find(|&id| {
+                    portal(world, id).is_some_and(|gate| {
+                        gate.object.position == point && gate.opening_target == 0.0
+                    })
+                })?;
+                eligible_gate_access(world, group.ship_id, id).then_some((group.ship_id, id))
+            })
+            .collect::<smallvec::SmallVec<[_; 2]>>();
+        for (ship_id, gate_id) in requests {
+            let group = runtime.npcs.convoy_mut(ship_id).unwrap();
+            group.gate_access.request(gate_id);
+            let (_, endpoint) =
+                advance_gate_access(world, &mut group.gate_access, ship_id, true, dt);
+            granted_endpoints.extend(endpoint);
+        }
         for account in self
             .accounts
             .values_mut()
@@ -520,6 +543,20 @@ impl AuthoritativeSession {
                         .as_ref()
                         .map(|entity| entity.model.object().position),
                 });
+            // Only include transports approaching their assigned gate or leaving
+            // its counterpart. Passing a wormhole must not divert a convoy.
+            let players = players.chain(runtime.npcs.convoys().filter(|group| {
+                matches!(group.order, Order::Gate(point) if point.distance(group.position) < 1000.0)
+                    || (matches!(phase, GatePhase::Update(_)) && matches!(group.order, Order::Fly(_)))
+                    || runtime.running.world.entity(group.ship_id).and_then(super::hangar::ship_ref)
+                        .is_some_and(|ship| ship.craft.transit_gate.is_some())
+            }).map(|group| PortalPlayer {
+                player_number: group.observer_id,
+                ship_id: group.ship_id,
+                travelled_tick: None,
+                display_name: "",
+                hidden_position: None,
+            }).collect::<smallvec::SmallVec<[_; 2]>>());
             let world = &mut runtime.running.world;
             let traffic = &mut runtime.traffic;
             let mut effects = std::mem::take(&mut runtime.effects);
@@ -619,6 +656,34 @@ impl AuthoritativeSession {
         };
         let exit = portal(&destination.running.world, exit_id).expect("connected exit");
         let arrival = SectorArrival::from_portal(exit);
+        let group = source.npcs.convoy(ship_id);
+        let account = match group {
+            Some(group) => self
+                .player_numbers_by_id
+                .get(&group.owner)
+                .and_then(|id| self.accounts.get_mut(id)),
+            None => self.accounts.get_mut(&player_number),
+        };
+        let Some(account) = account else { return };
+        let transport = if group.is_some() {
+            // Never move the transport or advance its route on a stray crossing.
+            let Some(plan) = portal(&source.running.world, departure.id)
+                .and_then(|gate| account.missions.crossing_transport(ship_id, gate))
+            else {
+                if let Some(ship) = source
+                    .running
+                    .world
+                    .entity_mut(ship_id)
+                    .and_then(super::hangar::ship_mut)
+                {
+                    ship.craft.transit_time = 0.0;
+                }
+                return;
+            };
+            Some(plan)
+        } else {
+            None
+        };
         let arrival_message = exit.gate.as_ref().map(|_| {
             let text = arrival_text(
                 &self.catalog,
@@ -642,10 +707,39 @@ impl AuthoritativeSession {
         ) {
             return;
         }
-        let account = self
-            .accounts
-            .get_mut(&player_number)
-            .expect("travelling account");
+        if let Some(plan) = transport {
+            let mut group = source
+                .npcs
+                .take_convoy(
+                    NpcWorld {
+                        running: &mut source.running,
+                        regions: &mut source.regions,
+                        players: &mut self.npc_players,
+                        next_observer_id: &mut self.next_player_number,
+                        inputs: &mut self.inputs,
+                    },
+                    ship_id,
+                )
+                .expect("validated transport");
+            // Transfer the same hull, cargo, observer and damage. The transport
+            // clears the exit before waiting for the escort to catch up.
+            group.position = arrival.position;
+            let owner = account.player_number;
+            let leg = &plan.route[plan.state.next];
+            plan.state.traveled += plan.state.leg_start.distance(leg.position);
+            plan.state.leg_start = arrival.position;
+            plan.state.next += 1;
+            plan.state.following_gate = false;
+            account.missions.refresh_active();
+            destination.npcs.add_convoy(group);
+            self.inputs.remove(&player_number);
+            self.sync_regions(destination_index, Some(arrival.position));
+            self.mark_dirty(owner, false);
+            return;
+        }
+        if let Some(gate) = portal(&source.running.world, departure.id) {
+            account.missions.follow_gate(&source.running.world, gate);
+        }
         account.sector = destination_index;
         account.arrival_message = arrival_message;
         if !departure.jump_gate {

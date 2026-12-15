@@ -76,9 +76,9 @@ const board = await missions('LIST');
 assert.equal(board.error, '');
 assert.deepEqual(board.active, []);
 // This fixture creates its own station with a seeded difficulty profile.
-assert.equal(board.offers.length, 5);
-assert.equal(new Set(board.offers.map(offer => offer.id)).size, 5, 'each job has its own ID');
-for (const kind of ['bounty', 'delivery', 'fetch', 'survey']) {
+assert.equal(board.offers.length, 7);
+assert.equal(new Set(board.offers.map(offer => offer.id)).size, 7, 'each job has its own ID');
+for (const kind of ['bounty', 'delivery', 'fetch', 'survey', 'escort', 'ambush']) {
   assert(board.offers.some(offer => offer.kind === kind));
 }
 for (const offer of board.offers) {
@@ -87,6 +87,15 @@ for (const offer of board.offers) {
   assert(offer.shortDescription && offer.description.length > offer.shortDescription.length);
   assert(![offer.title, offer.shortDescription, offer.description].some(text => text.includes('{')), 'mission placeholders are resolved');
   assert.equal(offer.canComplete, false);
+  if (offer.kind === 'ambush' || offer.kind === 'escort') {
+    assert.equal(offer.item, offer.difficulty === 'Easy' ? 'finch' : 'kestrel');
+    if (offer.kind === 'ambush') {
+      const jumps = offer.difficulty === 'Easy' ? [0] : offer.difficulty === 'Medium' ? [0, 1] : [1, 2, 3];
+      assert(jumps.includes(offer.jumps));
+      continue;
+    }
+    assert.equal(offer.shortDescription.includes('High risk'), offer.difficulty !== 'Easy');
+  }
   if (offer.kind === 'survey') {
     const risk = offer.shortDescription.includes('Pirate risk');
     if (offer.difficulty === 'Easy') {

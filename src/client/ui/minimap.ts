@@ -26,6 +26,7 @@ export const renderMinimap = ({
   stationMarkers,
   nextPortal,
   waypoint: missionWaypoint,
+  route,
   targets,
   traversedWormholeIds,
   displayScale = 300 / (ctx.canvas?.clientWidth || 300),
@@ -39,6 +40,7 @@ export const renderMinimap = ({
   stationMarkers?: ReadonlyMap<number, ReplicatedEntity>;
   nextPortal?: MapMarker;
   waypoint?: Vec.Value;
+  route?: Vec.Value[];
   targets?: number[];
   traversedWormholeIds?: ReadonlySet<number>;
   displayScale?: number;
@@ -80,6 +82,8 @@ export const renderMinimap = ({
   ctx.lineTo(0, 148);
   ctx.stroke();
   ctx.lineJoin = 'round';
+
+  if (route) markers.route(route, offsetAt);
 
   const dot = (color: string, offset = Vec.create()) => {
     ctx.fillStyle = color;
@@ -156,7 +160,11 @@ export const renderMinimap = ({
     } else if (rock) {
       if (!asteroidPositions || marked) dot(marked ? colors.orange[2] : '#fff');
     } else if (!markers.landmark(object)) {
-      markers.contact((object as Ship).shades[2]);
+      markers.contact(
+        'hostile' in object && object.hostile
+          ? colors.red[2]
+          : (object as Ship).shades[2],
+      );
     }
 
     ctx.restore();

@@ -32,6 +32,7 @@ pub(in crate::npc) struct WorldAccessState {
     #[cfg(feature = "benchmark-fixtures")]
     pub(in crate::npc) benchmark_miner_positions: Vec<Vector>,
     pub(in crate::npc) benchmark: bool,
+    pub(super) careful_docking: bool,
     pub(in crate::npc) launch_miners: bool,
     pub(in crate::npc) shared_planning: bool,
     pub(in crate::npc) miner_sight: super::miner_sight::MinerSight,
@@ -295,7 +296,7 @@ impl<'a, 'world> WorldAccess<'a, 'world> {
     }
 }
 
-pub(in crate::npc) fn add_ammunition(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
+pub(in crate::npc) fn add_item(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
     let id = world.ids.entity();
     if let Some(item) = Item::new(id, definition, ObjectProperties::default(), &world.catalog) {
         ship.craft

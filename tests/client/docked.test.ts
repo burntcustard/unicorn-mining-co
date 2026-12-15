@@ -28,6 +28,8 @@ import { flight } from '${process.cwd()}/src/specs/control-ship.ts';
 import { fitsOf, cargoMenuEntriesOf, readyDelivery, tradeName, tradePrice } from '${process.cwd()}/src/client/ui/docked-model.ts';
 import { tradeKey, missionTime } from '${process.cwd()}/src/client/ui/components/dock/format.ts';
 import { MissionPanel } from '${process.cwd()}/src/client/ui/components/dock/mission-panel.tsx';
+import { MissionIcon } from '${process.cwd()}/src/client/ui/components/dock/mission-icon.tsx';
+import { showroomShip } from '${process.cwd()}/src/client/ui/dom/showroom.ts';
 import { missionState } from '${process.cwd()}/src/client/network/mission-actions.ts';
 import { applyCraftAction } from '${process.cwd()}/src/client/network/craft-actions.ts';
 
@@ -290,6 +292,16 @@ assert.deepEqual(sentActions.at(-1),{action:'sell',objectIds:[93,91]});
 assert.equal(player.credits, courierBalance + 2 * diamondSpec.price, 'prediction credits the sale and leaves mission rewards to the server');
 assert.deepEqual(carrier.cargoContents, []);
 assert.deepEqual([1,60,105].map(missionTime), ['1 min','1h','1h 45min']);
+const kestrelModules = kind => showroomShip('kestrel', kind).modules.map(module => module.behavior);
+const stockModules = kestrelModules();
+assert(stockModules.includes('hornDrill') && stockModules.includes('searchLight'));
+const transportModules = stockModules.filter(behavior => behavior !== 'hornDrill' && behavior !== 'searchLight');
+for (const kind of ['ambush', 'escort']) {
+  const icon = MissionIcon({mission: {kind, item: 'kestrel'}});
+  assert(icon.includes('data-mission-kind="' + kind + '"'));
+  assert.deepEqual(kestrelModules(kind), transportModules, kind);
+}
+assert.deepEqual(kestrelModules(), stockModules, 'the hangar keeps the stock equipment');
 missionState.active = [];
 const mission = {cargoSlots: 2, minutesLeft: 45, reward: 180};
 const preview = MissionPanel({mission, preview: 'offer'});

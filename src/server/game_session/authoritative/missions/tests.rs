@@ -1,5 +1,7 @@
 use super::*;
 
+mod convoy_progress;
+mod convoys;
 mod dispatch;
 mod persistence;
 mod surveys;
@@ -7,7 +9,7 @@ mod surveys;
 fn fixture() -> AuthoritativeSession {
     let mut session = AuthoritativeSession::new(25.0, Arc::new(Catalog::load().unwrap())).unwrap();
     dock(&mut session);
-    assert_eq!(offers(&session).len(), 5);
+    assert_eq!(offers(&session).len(), 7);
     session
 }
 
@@ -164,7 +166,7 @@ fn only_sectors_with_players_refresh_even_if_other_sectors_are_loaded() {
     assert_eq!(session.sectors[away].offer_round, 1);
     assert_eq!(session.sectors[start].offer_round, 0);
     let remaining = &session.sectors[start].station_offers[&job.origin];
-    assert_eq!(remaining.len(), 4);
+    assert_eq!(remaining.len(), 6);
     let ids: Vec<_> = remaining.iter().map(|job| job.id.clone()).collect();
 
     // Reopening a board after a cache miss still uses the last occupied round.
@@ -180,11 +182,11 @@ fn only_sectors_with_players_refresh_even_if_other_sectors_are_loaded() {
     advance_to_round(&mut session, 2);
     session.mission_action(other, "LIST", "");
     assert_eq!(session.sectors[start].offer_round, 2);
-    assert_eq!(session.sectors[start].station_offers[&job.origin].len(), 5);
+    assert_eq!(session.sectors[start].station_offers[&job.origin].len(), 7);
 }
 
 #[test]
-fn five_pilots_can_empty_a_board_and_cannot_relist_cancelled_work() {
+fn seven_pilots_can_empty_a_board_and_cannot_relist_cancelled_work() {
     let mut session = fixture();
     let jobs = offers(&session).to_vec();
     for (i, job) in jobs.iter().enumerate() {
@@ -194,7 +196,7 @@ fn five_pilots_can_empty_a_board_and_cannot_relist_cancelled_work() {
             session.accounts.get(&pilot).unwrap().missions.log.active[0].id,
             job.id
         );
-        assert_eq!(offers(&session).len(), 4 - i);
+        assert_eq!(offers(&session).len(), jobs.len() - 1 - i);
     }
     session.mission_action(1, "ABANDON", &jobs[0].id);
     // Older checkpoints can have claimed IDs without a saved board.
@@ -203,7 +205,7 @@ fn five_pilots_can_empty_a_board_and_cannot_relist_cancelled_work() {
     session.mission_action(1, "LIST", "");
     assert!(offers(&session).is_empty());
     relist(&mut session, 1);
-    assert_eq!(offers(&session).len(), 5);
+    assert_eq!(offers(&session).len(), jobs.len());
     assert!(
         offers(&session)
             .iter()
@@ -271,7 +273,7 @@ fn an_open_board_receives_claims_and_generates_the_next_round_only_on_list() {
     }
     session.sectors.tick = (600.0 / session.catalog.simulation.simulation_step).round() as u64 - 2;
     session.tick(1);
-    assert_eq!(offers(&session).len(), 2);
+    assert_eq!(offers(&session).len(), jobs.len() - 3);
     assert!(received(&mut socket, &session));
     session.mission_action(1, "ACCEPT", &jobs[2].id);
     assert!(log(&session).active.is_empty() && cargo_ids(&mut session).is_empty());
@@ -282,7 +284,7 @@ fn an_open_board_receives_claims_and_generates_the_next_round_only_on_list() {
     session.mission_action(1, "ACCEPT", &jobs[4].id);
     assert!(session.sectors[start].station_offers.is_empty());
     session.mission_action(1, "LIST", "");
-    assert_eq!(offers(&session).len(), 5);
+    assert_eq!(offers(&session).len(), jobs.len());
     assert!(received(&mut socket, &session));
     session.mission_action(1, "ACCEPT", &jobs[4].id);
     assert!(log(&session).active.is_empty());
@@ -316,7 +318,7 @@ fn most_boards_mix_difficulties_and_hard_only_is_rare() {
             seed.into(),
         );
         let jobs = offers(&session);
-        assert_eq!(jobs.len(), 5);
+        assert_eq!(jobs.len(), 7);
         if jobs
             .iter()
             .any(|job| job.difficulty() != jobs[0].difficulty())
@@ -358,7 +360,7 @@ fn boards_stay_within_the_station_profile_and_fit_the_wire_format() {
                 round,
             );
             let jobs = offers(&session);
-            assert_eq!(jobs.len(), 5);
+            assert_eq!(jobs.len(), 7);
             if starter {
                 let medium = jobs.iter().filter(|m| m.difficulty() == Medium).count();
                 assert!((1..=2).contains(&medium));
@@ -486,7 +488,7 @@ fn a_missing_local_survey_field_uses_another_allowed_tier_before_repeating_a_job
         .iter()
         .map(|m| m.objective.kind())
         .collect();
-    assert_eq!(kinds.len(), 5);
+    assert_eq!(kinds.len(), 7);
     assert_eq!(offer(&session, "survey").difficulty(), Difficulty::Medium);
 }
 
@@ -1088,7 +1090,7 @@ fn deliveries_require_every_issued_item_at_the_exact_station() {
         account(&session).credits,
         before
             + session.catalog.item_specs[&shipment.item].price.unwrap() * items.len() as f64
-            + f64::from(job.reward(&session.catalog) + shipment.bonus)
+            + f64::from(job.total_reward(&session.catalog, shipment.bonus_percent))
     );
     assert!(ship(&mut session).craft.cargo_contents.is_empty());
 }
@@ -1678,11 +1680,11 @@ async fn assignments_survive_a_restart_and_bulk_cargo_is_dropped_on_ship_loss() 
     assert_eq!(restored.expires_at, job.expires_at);
     assert_eq!(row.targets, items);
     assert_eq!(cargo_ids(&mut session), items);
-    // A second pilot sees only the three unclaimed slots after the restart.
+    // A second pilot sees only the unclaimed slots after the restart.
     dock(&mut session);
     let sector = account(&session).sector;
     let remaining = &session.sectors[sector].station_offers[&job.origin];
-    assert_eq!(remaining.len(), 3);
+    assert_eq!(remaining.len(), 5);
     assert!(
         remaining
             .iter()
@@ -1695,8 +1697,8 @@ async fn assignments_survive_a_restart_and_bulk_cargo_is_dropped_on_ship_loss() 
         .world
         .destroy_entity(ship_id);
     session.keep_destroyed_ships(sector);
-    assert_eq!(log(&session).active.len(), 2);
-    assert_eq!(log(&session).active[0].id, job.id);
+    assert!(log(&session).active.is_empty());
+    assert!(log(&session).notice.contains("2 missions failed"));
     for id in items {
         let entity = session.sectors[sector].running.world.entity(id).unwrap();
         let EntityKind::Item(item) = &entity.model else {

@@ -1,7 +1,6 @@
 import { drawHullSegment } from './hull-rendering';
-import { withAlpha } from '../utilities/color';
 import { renderingLayers } from '../../specs/rendering-layers';
-import { shapePath } from '../utilities/drawing';
+import { drawRangeGuide, shapePath } from '../utilities/drawing';
 import { game } from '../game';
 import { colors } from '../../specs/colors';
 import { drawDockingBayGlow } from '../utilities/lighting';
@@ -83,18 +82,8 @@ export class Station extends Craft {
             top: -radius - 3,
             bottom: radius + 3,
           },
-          draw: (paint) => {
-            paint.strokeStyle = withAlpha({
-              color: colors.cyan[2],
-              alpha: 0.4,
-            });
-
-            paint.lineWidth = 3;
-            paint.setLineDash([12, 12]);
-            paint.beginPath();
-            paint.arc(0, 0, radius, 0, Math.PI * 2);
-            paint.stroke();
-          },
+          draw: (paint) =>
+            drawRangeGuide({ ctx: paint, radius, color: colors.cyan[2] }),
         });
       }
 
@@ -149,12 +138,11 @@ export class Station extends Craft {
           return;
         }
 
-        ctx.strokeStyle = withAlpha({ color: colors.cyan[2], alpha: 0.4 });
-        ctx.setLineDash([12, 12]);
-        ctx.beginPath();
-        ctx.arc(0, 0, this.localMovementRadius, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        drawRangeGuide({
+          ctx,
+          radius: this.localMovementRadius,
+          color: colors.cyan[2],
+        });
       },
       drawHull: (options) => drawHullSegment({ ctx, ...options }),
     });

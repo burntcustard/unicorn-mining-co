@@ -71,7 +71,7 @@ async fn restarting_preserves_the_ordered_offers_and_empty_boards() {
     assert!(session.sectors[start].station_offers[&empty].is_empty());
     relist(&mut session, 1);
     assert!(!session.sectors[start].station_offers.contains_key(&empty));
-    assert_eq!(offers(&session).len(), 5);
+    assert_eq!(offers(&session).len(), 7);
     shutdown(session).await;
     std::fs::remove_dir_all(path).unwrap();
 }

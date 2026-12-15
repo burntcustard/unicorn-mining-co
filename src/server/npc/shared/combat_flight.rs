@@ -6,8 +6,31 @@ use crate::npc::shared::ship_status::intact_modules;
 use crate::npc::shared::steering::heading_error;
 use crate::objects::craft::CargoObject;
 use crate::objects::ship::Ship;
+use crate::protocol::SimulationEvent;
 use crate::utilities::seeded_random::SeededRandom;
 use crate::utilities::vector::Vector;
+
+/// Damaged entity and responsible pilot. Ordinary hull contact has no shooter.
+pub(in crate::npc) fn hit(event: &SimulationEvent) -> Option<(i64, i64)> {
+    match *event {
+        SimulationEvent::CollisionEvent { b, by, damage, .. } if by != 0 && damage[1] > 0.0 => {
+            Some((b, by))
+        }
+        SimulationEvent::LaserDamage {
+            target_id,
+            by,
+            damage,
+            ..
+        }
+        | SimulationEvent::DrillDamage {
+            target_id,
+            by,
+            damage,
+            ..
+        } if damage > 0.0 => Some((target_id, by)),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct AttackOptions {

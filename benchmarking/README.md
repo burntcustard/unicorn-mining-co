@@ -25,7 +25,9 @@ before measuring performance.
 
 ## Missions
 
-Run `npm run benchmark:missions` for all five mission types. The benchmark runs each distinct medium bounty
+Run `npm run benchmark:missions` for requisitions, deliveries, surveys,
+clearances and bounties. These cases use the original seeded offer pool
+without Escort or Ambush. The benchmark runs each distinct medium bounty
 loadout once, so repeated entries in the [pirate spec](../src/specs/npcs/pirate.ts)
 only affect the odds in the game. Use `npm run benchmark:missions -- bounty`
 for the six bounty cases. Use `npm run benchmark:missions -- clear` to fly
@@ -46,7 +48,7 @@ and return to the issuer. The benchmark
 uses the server’s normal simulation step and reports elapsed game time.
 
 A pass requires the expected route, one completed contract and the exact
-reward, including any ore sale or speed bonus. The pilot checks the named
+reward, including any ore or freight sale and speed bonus. The pilot checks the named
 pirate’s hull and verifies an interception on each high-risk delivery.
 The command prints each result and exits with a failure if any case fails or
 reaches its configured mission deadline.

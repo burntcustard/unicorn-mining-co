@@ -13,7 +13,7 @@ const shipments: ShipmentSpec[] = [
     title: 'Priority dispatch',
     purpose: 'The navigation crew needs fresh charts.',
     slots: { min: 1, max: 2 },
-    bonus: 30,
+    bonusPercent: 10,
   },
   {
     item: 'parts',

@@ -100,6 +100,12 @@ function createStockedStation(
     );
     assert.equal(ship.transitGate, server.transitGate);
   }
+
+  for (const hostile of [false, true, false]) {
+    server.hostile = hostile;
+    prediction.reconcile({ entities: [server], tick: 0 });
+    assert.equal(ship.hostile, hostile, 'a guard can enter and leave combat');
+  }
 }
 
 // Reusing display objects across ticks must refresh mechanics and refitted links.

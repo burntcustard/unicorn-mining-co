@@ -9,6 +9,7 @@ use crate::npc::roles::collector::{CollectorEnvironment, Controller};
 use crate::npc::roles::marauder::{self};
 use crate::npc::roles::pirate::{self};
 use crate::npc::roles::{collector as collector_control, miner};
+use crate::npc::sector::convoy::Convoy;
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::sector::{NpcWorld, SectorNpcs};
 use crate::npc::shared::perception::SIGHT_RANGE;
@@ -38,6 +39,12 @@ impl SectorNpcs {
         }
         for miner in &self.miners {
             capture_npc(world, "miner", miner.ship_id, &miner.state, &mut npcs)?;
+        }
+        for group in self.convoys.iter().filter(|group| !group.destroyed) {
+            capture_npc(world, "convoy", group.ship_id, group, &mut npcs)?;
+            for id in group.wing_ids() {
+                capture_npc(world, "convoyWing", id, &(), &mut npcs)?;
+            }
         }
         saved.miner_dispatch_at = self.miner_dispatch_at;
         saved.miner_launches.clone_from(&self.miner_launches);
@@ -116,6 +123,11 @@ impl SectorNpcs {
                     self.miners
                         .push(miner::Controller::restore(id, observer, state));
                 }
+                SavedController::Convoy(mut group) => {
+                    group.restore(observer, &mut access);
+                    self.convoys.push(*group);
+                }
+                SavedController::ConvoyWing => {}
             }
         }
         access.miners = (!self.miners.is_empty()).then_some(&mut self.miners);
@@ -153,6 +165,8 @@ fn capture_npc(
 }
 
 enum SavedController {
+    Convoy(Box<Convoy>),
+    ConvoyWing,
     Pirate(pirate::SavedPirate),
     Collector(collector_control::State),
     Marauder(marauder::State),
@@ -163,6 +177,8 @@ impl SavedController {
     fn decode(entry: &SavedNpc) -> Result<Self, String> {
         let state = entry.state.clone();
         let controller = match entry.kind.as_str() {
+            "convoy" => serde_json::from_value(state).map(Self::Convoy),
+            "convoyWing" => Ok(Self::ConvoyWing),
             "pirate" => serde_json::from_value(state).map(Self::Pirate),
             "collector" => serde_json::from_value(state).map(Self::Collector),
             "marauder" => serde_json::from_value(state).map(Self::Marauder),
@@ -170,8 +186,8 @@ impl SavedController {
             kind => return Err(format!("unknown NPC role {kind:?}")),
         }
         .map_err(|error| format!("NPC {}: {error}", entry.id))?;
-        if let Self::Pirate(pirate) = &controller
-            && pirate.ship_id != entry.id
+        if matches!(&controller, Self::Pirate(pirate) if pirate.ship_id != entry.id)
+            || matches!(&controller, Self::Convoy(group) if group.ship_id != entry.id)
         {
             return Err(format!(
                 "NPC controller ID does not match ship {}",

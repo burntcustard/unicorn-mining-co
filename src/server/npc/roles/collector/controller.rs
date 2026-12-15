@@ -95,6 +95,8 @@ impl Controller {
             environment.remove(self.ship_id, self.observer_id);
             return false;
         }
+        self.docking.careful = environment.careful_docking();
+        let departure = self.docking.departure(now, ship.craft.launching);
         let pickup_phase_due = self.state.target_id.is_some_and(|item| {
             let step = catalog.simulation.simulation_step;
             self.input.cargo_hatch
@@ -108,7 +110,12 @@ impl Controller {
             self.input = self.input_for(now, catalog, &ship, environment);
             environment.set_state(self.ship_id, self.state.activity);
         }
-        environment.set_input(self.observer_id, self.input);
+        let input = if self.state.activity == Activity::Stranded {
+            self.input
+        } else {
+            departure.unwrap_or(self.input)
+        };
+        environment.set_input(self.observer_id, input);
         true
     }
 
@@ -329,6 +336,7 @@ impl Controller {
         environment: &mut impl CollectorEnvironment,
     ) -> Input {
         self.state.activity = Activity::Returning;
+        self.pilot.careful = self.docking.careful;
         if let Some(reason) = reason {
             self.state.inspect = None;
             environment.say(self.ship_id, reason, None);

@@ -1,5 +1,7 @@
 //! Generate offers from station profiles without opening distant simulations.
 
+mod convoy;
+
 use crate::game_session::sector_transit::sector_offset;
 use crate::objects::mission::MissionTerms;
 use crate::simulation::region_manager::RegionManager;
@@ -7,6 +9,8 @@ use crate::specs::missions::{CountRange, Destination, MissionSpec, Shipment};
 
 use super::board::{Route, routes};
 use super::*;
+
+pub(super) const BOARD_SIZE: usize = 7;
 
 fn count(range: &CountRange, random: &mut SeededRandom) -> usize {
     range.min + (random.next_float() * (range.max - range.min + 1) as f64) as usize
@@ -298,8 +302,8 @@ impl Sectors {
         }
         // Only count a kind once a real contract exists. A station without a
         // suitable local field can still offer a survey at another difficulty.
-        let mut seen = SmallVec::<[_; 5]>::new();
-        let mut offers = Vec::with_capacity(5);
+        let mut seen = SmallVec::<[_; BOARD_SIZE]>::new();
+        let mut offers = Vec::with_capacity(BOARD_SIZE);
         for slot in 0..plans.len() {
             let index = plans
                 .iter()
@@ -310,7 +314,7 @@ impl Sectors {
             if let Some(job) = issuer.generate(self, catalog, plan, slot, &mut random) {
                 seen.push(kind);
                 offers.push(job);
-                if offers.len() == 5 {
+                if offers.len() == BOARD_SIZE {
                     break;
                 }
             }
@@ -329,6 +333,8 @@ impl Plan<'_> {
             Task::Bounty { .. } => rotation.is_multiple_of(3),
             Task::Survey { .. } => rotation % 3 == 1,
             Task::Delivery { .. } => rotation % 3 == 2,
+            Task::Escort { .. } => rotation % 4 == 1,
+            Task::Ambush { .. } => rotation % 4 == 3,
             _ => false,
         };
         let variant = match self.spec.task {
@@ -366,13 +372,18 @@ impl Issuer {
         // Sample a jump count first so distant sectors do not outweigh local trips.
         let preferred = if range.min == range.max {
             range.min
+        } else if let Task::Ambush { jump_weights, .. } = &spec.task {
+            range.min + convoy::weighted_index(jump_weights, random)
         } else {
             count(&range, random)
         };
         let rotation = self.id as usize + self.round as usize + slot;
         // Rotate surveys among reachable fields' sectors. Starting from an
         // arbitrary map index heavily favors the first sector after a gap.
-        let first = if matches!(spec.task, Task::Survey { .. }) {
+        let first = if matches!(
+            spec.task,
+            Task::Survey { .. } | Task::Escort { .. } | Task::Ambush { .. }
+        ) {
             let mut stops = (0..self.routes.len()).filter(|&i| self.routes[i].1.jumps == preferred);
             rotation
                 .checked_rem(stops.clone().count())
@@ -399,6 +410,19 @@ impl Issuer {
             };
             let mut reward = spec.payout(jumps);
             let (waypoint, objective) = match &spec.task {
+                Task::Escort { .. } | Task::Ambush { .. } => {
+                    let Some(result) = self.convoy(
+                        &sectors.map,
+                        catalog,
+                        &spec.task,
+                        (target, route),
+                        regions.map_stations(),
+                        random,
+                    ) else {
+                        continue;
+                    };
+                    result
+                }
                 Task::Fetch {
                     minerals,
                     prospect_distance,
@@ -475,7 +499,7 @@ impl Issuer {
                         title: template.title.clone(),
                         purpose: template.purpose.clone(),
                         slots: count(&template.slots, random),
-                        bonus: template.bonus,
+                        bonus_percent: template.bonus_percent,
                         risk_premium: if jumps > 0
                             && template.risk_premium > 0
                             && random.next_float() < *pirate_chance
@@ -486,6 +510,7 @@ impl Issuer {
                         },
                     };
                     let distance = route.distance + route.arrival.distance(station.position);
+                    let seconds = 60 + jumps as u64 * 45 + (distance / 170.0).ceil() as u64;
                     reward += ((distance / 1000.0).round() as u32).min(120)
                         + (shipment.slots as u32 - 1) * 5
                         + shipment.risk_premium;
@@ -496,9 +521,7 @@ impl Issuer {
                             name: catalog.station_specs[&station.definition_id].name.clone(),
                             items: Vec::new(),
                             raid: shipment.risk_premium > 0,
-                            bonus_seconds: 60
-                                + jumps as u64 * 45
-                                + (distance / 170.0).ceil() as u64,
+                            bonus_seconds: bonus_minutes(seconds) * 60,
                             deadline: 0,
                             shipment,
                         },
@@ -586,6 +609,19 @@ impl Issuer {
 
 impl Mission {
     pub(super) fn restore_site(&mut self, map: &SectorMap, catalog: &Catalog) {
+        // Extend older speed bonuses from their original mission start tick.
+        if let Objective::Deliver {
+            bonus_seconds,
+            deadline,
+            ..
+        } = &mut self.objective
+            && *deadline > 0
+        {
+            let seconds = bonus_minutes(*bonus_seconds) * 60;
+            let extra = seconds - *bonus_seconds;
+            *deadline += (extra as f64 / catalog.simulation.simulation_step).round() as u64;
+            *bonus_seconds = seconds;
+        }
         let legacy_site = match &self.objective {
             Objective::Bounty { ship, .. } => ship.is_empty() || self.waypoint.is_none(),
             Objective::Survey {

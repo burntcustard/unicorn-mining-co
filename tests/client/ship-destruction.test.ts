@@ -54,6 +54,7 @@ import {Ship} from '${root}/src/client/objects/ship.ts';
 import {cloneEntity} from '${root}/src/client/simulation/world-state.ts';
 import {emptyPlayerInput} from '${root}/src/client/protocol/input.ts';
 import {renderUI} from '${root}/src/client/ui/ui.ts';
+import {missionState} from '${root}/src/client/network/mission-actions.ts';
 
 for(const [shipType,hull,...packets] of Reflect.get(globalThis,'destructionPackets')){
   const world=createWorld();
@@ -166,11 +167,14 @@ for(const uiVisible of [false,true]){
   assert(textAlphas.length>0,'death prompt renders even when the HUD is hidden');
   assert(textAlphas.every(alpha=>alpha===1),'death prompt is fully visible regardless of HUD visibility');
 }
-{
+for(const active of [[], [{kind:'escort'}]]){
+  missionState.active=active;
+  const labels=[];
   const textAlphas=[];
-  const ctx={globalAlpha:0,save(){},restore(){},scale(){},translate(){},strokeText(){textAlphas.push(this.globalAlpha);},fillText(){textAlphas.push(this.globalAlpha);}};
+  const ctx={globalAlpha:0,save(){},restore(){},scale(){},translate(){},strokeText(){textAlphas.push(this.globalAlpha);},fillText(text){labels.push(text);textAlphas.push(this.globalAlpha);}};
   renderUI({ctx,uiVisible:false,uiWidth:800,uiHeight:600,uiScale:1},{shipDestroyed:false,shipStranded:true});
   assert(textAlphas.length>0&&textAlphas.every(alpha=>alpha===1),'a stranded ship gets a visible respawn hint even with a hidden HUD');
+  assert.equal(labels.some(text=>text.includes('ALL ACTIVE MISSIONS')),active.length>0,'stranded pilots are warned about their current contracts');
 }
 console.log('${server} ship destruction snapshots hydrate in production');`;
 

@@ -61,9 +61,48 @@ pub struct MissionTerms {
     pub time_limit_minutes: u32,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ConvoyStop {
+    pub sector: String,
+    // Global station ID, or None for a Jump Gate on the way to the next stop.
+    pub station: Option<i64>,
+    pub name: String,
+    pub position: Vector,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ConvoyProgress {
+    pub transport: Option<i64>,
+    pub next: usize,
+    #[serde(default)]
+    pub following_gate: bool,
+    pub intercepted: usize,
+    pub triggers: Vec<f64>,
+    pub traveled: f64,
+    pub total: f64,
+    pub leg_start: Vector,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Convoy {
+    pub ambush: bool,
+    pub pilot: String,
+    pub ship: String,
+    pub route: Vec<ConvoyStop>,
+    pub guards: usize,
+    pub turrets: usize,
+    pub gold: usize,
+    pub radius: f64,
+    pub raids: usize,
+    pub raiders: Vec<usize>,
+    #[serde(default)]
+    pub state: ConvoyProgress,
+}
+
 // Keep the contracted quantities even after a spec edit or a restart.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Objective {
+    Convoy(Box<Convoy>),
     Fetch {
         resource: i32,
         mined: Vec<i64>,
@@ -147,7 +186,21 @@ fn legacy_quantity() -> usize {
 
 // Old boards and assignments used message placeholders for physical freight.
 fn saved_shipment<'de, D: Deserializer<'de>>(reader: D) -> Result<Shipment, D::Error> {
-    let mut shipment = Shipment::deserialize(reader)?;
+    #[derive(Deserialize)]
+    struct SavedShipment {
+        #[serde(flatten)]
+        shipment: Shipment,
+        #[serde(default)]
+        bonus: u32,
+    }
+    let SavedShipment {
+        mut shipment,
+        bonus,
+    } = SavedShipment::deserialize(reader)?;
+    // Only priority dispatches used to offer a flat speed bonus.
+    if bonus > 0 {
+        shipment.bonus_percent = 10;
+    }
     if shipment.item == "message" {
         shipment.item = match shipment.title.as_str() {
             "Courier diamond" => "diamond",

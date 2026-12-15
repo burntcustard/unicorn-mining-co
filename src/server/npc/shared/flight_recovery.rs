@@ -682,9 +682,9 @@ pub(in crate::npc) fn protect_hull(
     id: i64,
     context: FlightContext<'_>,
     controls: (f64, f64),
+    horizon: f64,
 ) -> (f64, f64) {
     let motion = context.ship;
-    let horizon = 1.4;
     let forward = direction_of(motion.rotation);
     let ahead = motion.position
         + motion.velocity * horizon

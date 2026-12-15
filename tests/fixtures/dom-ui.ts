@@ -3157,6 +3157,53 @@ export const checkHud = () => {
   const missionHud =
     hiddenWithoutMission && activeMission && missionPanel.hidden;
 
+  const transport = createPlayerShip(createWorld(), {
+    id: 985,
+    shipType: 'finch',
+  });
+
+  const valueRow = element.querySelector<HTMLElement>('[data-value-row]')!;
+
+  const escort: MissionOffer = {
+    ...missions[2],
+    kind: 'escort',
+    title: 'Escort',
+    escortPilot: 'Rae Quinn',
+    escortRadius: 500,
+    progress: 'Escort Rae Quinn to Corral-5 in Patroclus',
+    targets: [transport.id],
+  };
+
+  missionState.active = [escort];
+
+  update({
+    ...options,
+    convoyPosition: Vec.add(ship.position, Vec.create(5000, 0)),
+  });
+
+  const returnToPilot =
+    text('[data-mission-progress]') === 'Return to Rae Quinn to continue.';
+
+  update({
+    ...options,
+    target: transport,
+    convoyPosition: Vec.add(ship.position, Vec.create(500, 0)),
+  });
+
+  const escortAtBoundary =
+    text('[data-mission-progress]') === escort.progress && valueRow.hidden;
+
+  missionState.active = [
+    courier,
+    { ...missions[2], kind: 'ambush', targets: [transport.id] },
+  ];
+  update({ ...options, target: transport });
+  const untrackedTransport = valueRow.hidden;
+
+  missionState.active = [];
+  update({ ...options, target: transport });
+  const ordinaryShipValue = !valueRow.hidden;
+
   hud.destroy();
 
   const mapRequests: number[] = [];
@@ -3282,6 +3329,10 @@ export const checkHud = () => {
     ['storeTooltips', storeTooltips],
     ['sharedPanels', sharedPanels],
     ['missionHud', missionHud],
+    ['returnToPilot', returnToPilot],
+    ['escortAtBoundary', escortAtBoundary],
+    ['untrackedTransport', untrackedTransport],
+    ['ordinaryShipValue', ordinaryShipValue],
     ['assignedDiamond', assignedDiamond],
     ['ordinaryDiamond', ordinaryDiamond],
     ['deliveryCleared', deliveryCleared],

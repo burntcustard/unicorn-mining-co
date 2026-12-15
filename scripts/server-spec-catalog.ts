@@ -115,6 +115,8 @@ const simulation = {
   preGeneratedRadius,
 };
 
+const missionDifficulties = ['easy', 'medium', 'hard'] as const;
+
 const catalog = {
   npcMovement,
   marauderSpec,
@@ -143,7 +145,7 @@ const catalog = {
   // Each server entry is a complete set of terms for one kind and difficulty.
   // Keep this order stable so rearranging the authored keys cannot change a board.
   missionSpecs: missionSpecs.flatMap(({ difficulties, ...spec }) =>
-    (['easy', 'medium', 'hard'] as const).map((difficulty) => ({
+    missionDifficulties.map((difficulty) => ({
       ...spec,
       difficulty,
       ...difficulties[difficulty],
@@ -188,6 +190,12 @@ const positiveCount = (value: number) =>
 const validCountRange = ({ min, max }: CountRange) =>
   positiveCount(min) && positiveCount(max) && min <= max;
 
+const validOptionalCount = ({ min, max }: CountRange) =>
+  Number.isSafeInteger(min) &&
+  Number.isSafeInteger(max) &&
+  min >= 0 &&
+  min <= max;
+
 const validJumps = ({ min, max }: CountRange) =>
   Number.isInteger(min) &&
   Number.isInteger(max) &&
@@ -198,7 +206,7 @@ const validJumps = ({ min, max }: CountRange) =>
 const validChance = (chance: number) => chance >= 0 && chance <= 1;
 
 if (
-  missionSpecs.length !== 5 ||
+  missionSpecs.length !== 7 ||
   !unique(missionSpecs.map(({ kind }) => kind)) ||
   !missionSpecs.every((spec) => {
     if (
@@ -219,6 +227,44 @@ if (
     }
 
     switch (spec.kind) {
+      case 'escort':
+      case 'ambush':
+        return (
+          spec.pilots.length > 0 &&
+          spec.pilots.every((name) => name.trim()) &&
+          missionDifficulties.every((difficulty) => {
+            const tier = spec.difficulties[difficulty];
+            const { ship, gold, jumps, reward } = tier;
+
+            if (
+              !(ship in shipSpecs) ||
+              !positiveCount(gold) ||
+              gold > shipSpecs[ship].cargoSpace ||
+              gold * itemSpecs.gold.price >= reward.amount
+            ) {
+              return false;
+            }
+
+            if ('raids' in tier) {
+              return (
+                positiveCount(tier.radius) &&
+                validOptionalCount(tier.raids) &&
+                validOptionalCount(tier.raiders) &&
+                (tier.raids.max === 0 || tier.raiders.min > 0)
+              );
+            }
+
+            return (
+              tier.jumpWeights.length === jumps.max - jumps.min + 1 &&
+              tier.jumpWeights.every(positiveCount) &&
+              validCountRange(tier.stations) &&
+              tier.stations.min >= 3 &&
+              validCountRange(tier.guards) &&
+              validOptionalCount(tier.turrets)
+            );
+          })
+        );
+
       case 'fetch':
         return Object.values(spec.difficulties).every(
           ({ minerals, prospectDistance }) =>
@@ -270,12 +316,12 @@ if (
             validChance(pirateChance) &&
             shipments.length > 0 &&
             shipments.every(
-              ({ item, title, purpose, slots, bonus, riskPremium }) =>
+              ({ item, title, purpose, slots, bonusPercent, riskPremium }) =>
                 item in itemSpecs &&
                 title.trim() &&
                 purpose.trim() &&
                 validCountRange(slots) &&
-                (bonus === undefined || positiveCount(bonus)) &&
+                (bonusPercent === undefined || positiveCount(bonusPercent)) &&
                 (riskPremium === undefined || positiveCount(riskPremium)),
             ),
         );

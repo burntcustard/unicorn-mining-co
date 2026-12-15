@@ -10,6 +10,9 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) struct Route {
     pub(super) jumps: usize,
+    // Source sector and departure gate of the last jump. Follow these
+    // backwards to recover the exact route used to price a multi-leg trip.
+    pub(super) via: Option<(usize, Vector)>,
     pub(super) first_gate: Vector,
     pub(super) arrival: Vector,
     pub(super) distance: f64,
@@ -21,6 +24,7 @@ pub(super) fn routes(map: &SectorMap, start: usize, position: Vector) -> Vec<Opt
     let mut routes = vec![None; map.sectors.len()];
     routes[start] = Some(Route {
         jumps: 0,
+        via: None,
         distance: 0.0,
         first_gate: position,
         arrival: position,
@@ -43,6 +47,7 @@ pub(super) fn routes(map: &SectorMap, start: usize, position: Vector) -> Vec<Opt
             let gate = sector.gate_sites[link.sites[end]].position;
             routes[next] = Some(Route {
                 jumps: route.jumps + 1,
+                via: Some((index, gate)),
                 distance: route.distance + route.arrival.distance(gate),
                 first_gate: if index == start {
                     gate
@@ -57,8 +62,9 @@ pub(super) fn routes(map: &SectorMap, start: usize, position: Vector) -> Vec<Opt
     routes
 }
 
-fn duration(seconds: u64) -> String {
-    format!("{}min {}s", seconds / 60, seconds % 60)
+fn bonus_time_left(minutes: u32) -> String {
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    format!("{minutes} {unit} left")
 }
 
 impl MissionSpec {
@@ -79,6 +85,8 @@ impl MissionSpec {
 impl Objective {
     pub(super) fn kind(&self) -> &'static str {
         match self {
+            Self::Convoy(c) if c.ambush => "ambush",
+            Self::Convoy(_) => "escort",
             Self::Fetch { .. } => "fetch",
             Self::Bounty { .. } => "bounty",
             Self::Deliver { .. } => "delivery",
@@ -96,17 +104,24 @@ impl Mission {
             .iter()
             .find(|spec| {
                 spec.difficulty == difficulty
-                    && matches!(
-                        (&self.objective, &spec.task),
-                        (Objective::Fetch { .. }, Task::Fetch { .. })
-                            | (Objective::Bounty { .. }, Task::Bounty { .. })
-                            | (Objective::Deliver { .. }, Task::Delivery { .. })
-                            | (
-                                Objective::Survey { .. } | Objective::LegacySurvey,
-                                Task::Survey { .. }
-                            )
-                            | (Objective::Clear { .. }, Task::Clear { .. })
-                    )
+                    && match &spec.task {
+                        Task::Escort { .. } => {
+                            matches!(&self.objective, Objective::Convoy(c) if !c.ambush)
+                        }
+                        Task::Ambush { .. } => {
+                            matches!(&self.objective, Objective::Convoy(c) if c.ambush)
+                        }
+                        Task::Fetch { .. } => matches!(self.objective, Objective::Fetch { .. }),
+                        Task::Bounty { .. } => matches!(self.objective, Objective::Bounty { .. }),
+                        Task::Delivery { .. } => {
+                            matches!(self.objective, Objective::Deliver { .. })
+                        }
+                        Task::Survey { .. } => matches!(
+                            self.objective,
+                            Objective::Survey { .. } | Objective::LegacySurvey
+                        ),
+                        Task::Clear { .. } => matches!(self.objective, Objective::Clear { .. }),
+                    }
             })
             .expect("catalog includes every mission type")
     }
@@ -124,6 +139,11 @@ impl Mission {
             .unwrap_or_else(|| self.spec(catalog).payout(self.jumps))
     }
 
+    pub(super) fn total_reward(&self, catalog: &Catalog, bonus_percent: u32) -> u32 {
+        let reward = self.reward(catalog);
+        reward + ((u64::from(reward) * u64::from(bonus_percent) + 50) / 100) as u32
+    }
+
     pub(super) fn offer(
         &self,
         map: &SectorMap,
@@ -137,8 +157,8 @@ impl Mission {
             collected,
             ready: can_complete,
             minutes_left,
-            bonus_left,
-            bonus,
+            bonus_minutes_left,
+            bonus_percent,
             unload,
             ..
         } = status;
@@ -161,9 +181,77 @@ impl Mission {
         ];
         let mut item = String::new();
         let mut cargo_slots = 0;
-        let reward = self.reward(catalog) + bonus;
+        let reward = self.total_reward(catalog, bonus_percent);
         let mut targets = Vec::new();
+        let mut route = Vec::new();
+        let mut escort_radius = 0.0;
+        let mut escort_pilot = String::new();
         let mut progress = match &self.objective {
+            Objective::Convoy(convoy) => {
+                item.clone_from(&convoy.ship);
+                let ship = &catalog.ship_specs[&item].name;
+                let pilot = &convoy.pilot;
+                targets.extend(convoy.state.transport);
+                let local = |id: &str| {
+                    active
+                        && map
+                            .sector_index(id)
+                            .and_then(|index| routes.get(index).copied().flatten())
+                            .is_some_and(|trip| trip.jumps == 0)
+                };
+                values.extend([("{pilot}", pilot.clone()), ("{ship}", ship.clone())]);
+                if convoy.ambush {
+                    let guards = if convoy.guards == 1 {
+                        "one escort".to_owned()
+                    } else {
+                        format!("{} escorts", convoy.guards)
+                    };
+                    let defenses = match convoy.turrets {
+                        0 => "",
+                        1 => " and a turret on the transport",
+                        _ => ", two turrets on the transport and shields on every ship",
+                    };
+                    values.extend([
+                        ("{stationCount}", convoy.route.len().to_string()),
+                        ("{guards}", guards),
+                        ("{defenses}", defenses.to_owned()),
+                    ]);
+                    if local(target) {
+                        route.extend(convoy.route.iter().map(|stop| stop.position));
+                    }
+                    format!("Destroy {pilot}’s {ship} in {sector}")
+                } else {
+                    let station = &convoy.route.last().unwrap().name;
+                    let (risk, warning) = match convoy.raids {
+                        0 => ("", ""),
+                        1 => (" High risk.", " Expect a pirate interception."),
+                        _ => (
+                            " High risk.",
+                            " Expect several groups of pirates along the route.",
+                        ),
+                    };
+                    values.extend([
+                        ("{station}", station.clone()),
+                        ("{radius}", convoy.radius.to_string()),
+                        ("{risk}", risk.into()),
+                        ("{warning}", warning.into()),
+                    ]);
+                    let stop = &convoy.route[convoy.state.next];
+                    if active {
+                        target = &stop.sector;
+                    }
+                    if local(target) {
+                        escort_radius = convoy.radius;
+                        escort_pilot.clone_from(pilot);
+                        waypoint = Some(stop.position);
+                    }
+                    if stop.station.is_some() {
+                        format!("Escort {pilot} to {station} in {sector}")
+                    } else {
+                        format!("Escort {pilot} to the Jump Gate to {}", stop.name)
+                    }
+                }
+            }
             Objective::Fetch {
                 resource,
                 required,
@@ -264,16 +352,19 @@ impl Mission {
                 } else {
                     format!("Deliver to {name} in {sector}")
                 };
-                let bonus = shipment.bonus;
-                if bonus > 0 {
-                    let limit = duration(*bonus_seconds);
+                let percent = shipment.bonus_percent;
+                if percent > 0 {
+                    let limit = bonus_minutes(*bonus_seconds);
                     terms.push_str(&format!(
-                        " +{bonus}$ if delivered within {limit} of acceptance."
+                        " {percent}% bonus reward if delivered within {limit} minutes of mission start."
                     ));
-                    if bonus_left == 0 {
+                    if bonus_minutes_left == 0 {
                         progress.push_str(" (speed bonus expired)");
                     } else {
-                        progress.push_str(&format!(" (+{bonus}$ within {})", duration(bonus_left)));
+                        progress.push_str(&format!(
+                            " ({percent}% bonus, {})",
+                            bonus_time_left(bonus_minutes_left)
+                        ));
                     }
                 }
                 values.extend([
@@ -383,10 +474,10 @@ impl Mission {
             waypoint = None;
         }
         if can_complete {
-            progress = if bonus_left > 0 {
+            progress = if bonus_percent > 0 {
                 format!(
-                    "Complete within {} for the speed bonus",
-                    duration(bonus_left)
+                    "Complete mission for a {bonus_percent}% bonus ({})",
+                    bonus_time_left(bonus_minutes_left)
                 )
             } else {
                 "Ready to complete at this station".into()
@@ -404,6 +495,9 @@ impl Mission {
                 })
         };
         MissionOffer {
+            route,
+            escort_radius,
+            escort_pilot,
             targets,
             cargo_slots,
             id: self.id.clone(),

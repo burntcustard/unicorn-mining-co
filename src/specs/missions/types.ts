@@ -23,7 +23,7 @@ export type ShipmentSpec = {
   title: string;
   purpose: string;
   slots: CountRange;
-  bonus?: number;
+  bonusPercent?: number;
   riskPremium?: number;
 };
 
@@ -33,6 +33,29 @@ export type MissionSpec = {
   longDescription: string[];
   faction: string;
 } & (
+  | {
+      kind: 'escort';
+      pilots: string[];
+      difficulties: Difficulties<{
+        ship: ShipId;
+        gold: number;
+        radius: number;
+        raids: CountRange;
+        raiders: CountRange;
+      }>;
+    }
+  | {
+      kind: 'ambush';
+      pilots: string[];
+      difficulties: Difficulties<{
+        ship: ShipId;
+        gold: number;
+        jumpWeights: number[];
+        stations: CountRange;
+        guards: CountRange;
+        turrets: CountRange;
+      }>;
+    }
   | {
       kind: 'fetch';
       difficulties: Difficulties<{

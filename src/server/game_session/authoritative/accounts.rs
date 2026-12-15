@@ -120,9 +120,14 @@ impl AuthoritativeSession {
             world.tick = saved.tick;
             world.ids.next_entity = world.ids.next_entity.max(saved.next_entity_id);
             world.ids.last_object = world.ids.last_object.min(saved.next_object_id);
-            // Existing pirates still need to resolve their victims and aggressors.
+            // Retain the pilots behind encounters that can advance while offline.
             let mut encounter_accounts = BTreeSet::new();
             for state in saved.sectors.values() {
+                for npc in state.npcs.iter().filter(|npc| npc.kind == "convoy") {
+                    if let Some(owner) = npc.state["owner"].as_str() {
+                        encounter_accounts.insert(owner.to_owned());
+                    }
+                }
                 for npc in state.npcs.iter().filter(|npc| npc.kind == "pirate") {
                     let pirate: SavedPirate =
                         serde_json::from_value(npc.state.clone()).map_err(io::Error::other)?;
@@ -417,7 +422,11 @@ impl AuthoritativeSession {
                 && !self.sectors.active().any(|sector| {
                     sector
                         .npcs
-                        .references_player(&account.player_id, account.player_number)
+                        .convoys()
+                        .any(|group| group.owner == account.player_id)
+                        || sector
+                            .npcs
+                            .references_player(&account.player_id, account.player_number)
                 })
             {
                 if let Err(error) = storage

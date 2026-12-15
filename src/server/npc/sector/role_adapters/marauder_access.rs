@@ -1,5 +1,5 @@
 use crate::npc::roles::marauder::{self, MarauderEnvironment, MarauderSpawn};
-use crate::npc::sector::world_access::{WorldAccess, add_ammunition};
+use crate::npc::sector::world_access::{WorldAccess, add_item};
 use crate::npc::shared::pilot::{FlightContext, Movement};
 use crate::objects::craft::InstalledModule;
 use crate::objects::ship::Ship;
@@ -77,7 +77,7 @@ impl MarauderEnvironment for WorldAccess<'_, '_> {
                             ship.fit(mount, Some(module));
                         }
                     }
-                    add_ammunition(ship, world, request.ammunition);
+                    add_item(ship, world, request.ammunition);
                 }
                 ship.npc_state = "Pursuing";
                 ship.craft.set_module_active("flightMode", true);

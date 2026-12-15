@@ -20,8 +20,15 @@ use crate::utilities::vector::Vector;
 #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
 use crate::npc::shared::approach_pickup::PickupForecast;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Cruise {
+    pub speed: f64,
+    pub thrust: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Movement {
+    pub cruise: Option<Cruise>,
     pub next_positions: Vec<Vector>,
     pub collect: bool,
     pub guard_collection_departure: bool,
@@ -266,14 +273,34 @@ impl Pilot {
         } else {
             f64::INFINITY
         };
-        let mut thrust =
-            limit_on_approach(ship, context.rules, context.obstacles, thrust, transit_time);
+        // Allow a coasting convoy to clear rotating rock edges. Use the
+        // real hull for the final approach to a narrow docking bay.
+        let mut envelope = ship;
+        if destination.cruise.is_some() && !destination.reserve_station_envelope {
+            envelope.radius += 16.0;
+        }
+        let mut thrust = limit_on_approach(
+            envelope,
+            context.rules,
+            context.obstacles,
+            thrust,
+            transit_time,
+        );
         if let Some(speed) = destination.approach_speed {
             let closing = (ship.velocity - destination.velocity).dot(direction_of(ship.rotation));
             let change = ship.acceleration * context.rules.decision_interval;
             if change > 0.0 {
                 thrust = thrust.min(((speed - closing) / change).clamp(0.0, 1.0));
             }
+        }
+        // Apply convoy pacing before the final hull forecast. A flight that
+        // needs less thrust to stay in formation has a different coast path.
+        if let Some(cruise) = destination.cruise
+            && ship.acceleration > 0.0
+        {
+            let delta = (cruise.speed - ship.velocity.length()) / context.rules.decision_interval;
+            let cap = (cruise.speed * ship.drag + delta) / ship.acceleration;
+            thrust = thrust.min(cap.clamp(0.0, cruise.thrust));
         }
         let mut turn = damped_turn(ship, turn);
         // Even a small turn throttles one engine. Let the miner run straight
@@ -480,7 +507,7 @@ impl Pilot {
                 {
                     return Some((room, Vector::ZERO));
                 }
-                if destination.drilling {
+                if destination.drilling || destination.cruise.is_some() {
                     let onward = self
                         .navigation
                         .onward_leg(waypoint, ship.radius + rules.clearance_distance)?;

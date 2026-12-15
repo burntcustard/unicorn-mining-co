@@ -115,7 +115,12 @@ export async function loadLatencyAssets() {
     Object.entries(cache.props.props).map(([name, value]) => {
       const raw = name.slice(1);
 
-      return [propertyNames.includes(raw.slice(1)) ? raw.slice(1) : raw, value];
+      // Only rewritten keys have a prefix. Keep faction and amount distinct
+      // from _action and _mount when decoding the production cache.
+      const rewritten =
+        raw.startsWith('_') && propertyNames.includes(raw.slice(1));
+
+      return [rewritten ? raw.slice(1) : raw, value];
     }),
   );
 

@@ -169,6 +169,16 @@ const server = [
       }),
       ...(kind === 'survey' && { targets: [2 ** 46, 2 ** 46 + 13] }),
       ...(kind === 'clear' && { targets: [42, -321, Number.MAX_SAFE_INTEGER] }),
+      ...(kind === 'escort' && {
+        item: 'finch',
+        escortRadius: 500,
+        escortPilot: 'Nia Marsh',
+        targets: [71],
+      }),
+      ...(kind === 'ambush' && {
+        item: 'kestrel',
+        route: [Vec.create(-512, 592), Vec.create(123, 0), Vec.create(0, -313)],
+      }),
     })),
     error: 'Already accepted this mission.',
   },

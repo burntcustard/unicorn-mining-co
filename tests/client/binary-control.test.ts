@@ -518,6 +518,16 @@ const board = {
       targets: [45, 46],
       minutesLeft: 1,
     }),
+    ...(index === 3 && {
+      kind: 'escort' as const,
+      escortRadius: 500,
+      escortPilot: 'Rae Quinn',
+      targets: [112],
+    }),
+    ...(index === 4 && {
+      kind: 'ambush' as const,
+      route: [Vec.create(0, 1), Vec.create(33, -53), Vec.create(-12500.25, 38)],
+    }),
     progress: '1/2 collected',
     waypoint: Vec.create(0.25, -250),
   })),
@@ -549,7 +559,30 @@ for (const invalid of [
   changed(boardPacket, 6, 127), // excessive offer count
   changed(boardPacket, 7, 127), // excessive active count
   changed(boardPacket, 8, 255), // unknown mission kind
-  changed(boardPacket, boardPacket.length - 17, 32), // unknown flag
+  changed(boardPacket, boardPacket.length - 17, 128), // unknown flag
+  encodeServerControl({
+    ...board,
+    active: [
+      { ...mission, kind: 'ambush', route: [Vec.create(), Vec.create(10, 5)] },
+    ],
+  }),
+  encodeServerControl({
+    ...board,
+    active: [
+      {
+        ...mission,
+        kind: 'escort',
+        escortRadius: -1,
+        escortPilot: 'Rae Quinn',
+      },
+    ],
+  }),
+  encodeServerControl({
+    ...board,
+    active: [
+      { ...mission, kind: 'escort', escortRadius: 500, escortPilot: '' },
+    ],
+  }),
   Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 5), 127]), // truncated targets
   Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 9), 0]), // empty cargo
   Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 17), 0]), // empty duration

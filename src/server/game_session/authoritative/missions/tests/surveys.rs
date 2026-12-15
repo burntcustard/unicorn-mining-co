@@ -67,7 +67,7 @@ fn accepting_rechecks_a_distant_field_mined_out_since_listing() {
     }
     session.mission_action(1, "ACCEPT", &job.id);
     assert!(log(&session).active.is_empty());
-    assert_eq!(offers(&session).len(), 5);
+    assert_eq!(offers(&session).len(), 7);
     assert!(!offers(&session).iter().any(|m| m.id == job.id));
     let replacement = offer(&session, "survey");
     session.mission_action(1, "LIST", "");
@@ -137,5 +137,5 @@ fn accepted_survey_uses_unscanned_spares_in_the_same_field_then_fails_without_pa
     assert_eq!(account(&session).credits, credits);
     assert_eq!(log(&session).completed, 0);
     session.mission_action(1, "LIST", "");
-    assert_eq!(offers(&session).len(), 4);
+    assert_eq!(offers(&session).len(), 6);
 }

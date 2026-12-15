@@ -704,6 +704,7 @@ pub struct SnapshotMetadata<'a> {
     pub input_lead: Option<i64>,
     pub station_replication: bool,
     pub docked_station: Option<i64>,
+    pub convoy: Option<(i64, Vector)>,
 }
 
 #[derive(Default)]
@@ -822,6 +823,7 @@ impl SnapshotWriter {
                 asteroid_positions: selection.asteroid_positions,
                 asteroid_splice: selection.asteroid_splice,
                 station_stock: station_stock_update.as_ref(),
+                convoy: metadata.convoy,
                 records: &[],
                 fragments: None,
             },

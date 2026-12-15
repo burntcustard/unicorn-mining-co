@@ -3,6 +3,7 @@ import { colors } from '../../src/specs/colors';
 import { type Ship } from '../../src/client/objects/ship';
 import assert from 'node:assert/strict';
 import { minimapRange, renderMinimap } from '../../src/client/ui/minimap';
+import { mapRange, renderSectorMap } from '../../src/client/ui/sector-map';
 import { type GameObject } from '../../src/client/objects/game-object';
 
 class MarkerPath {
@@ -28,6 +29,8 @@ const strokes: { points: number[][]; width: number; color: string }[] = [];
 const fills: number[][][] = [];
 const fillColors: string[] = [];
 const draws: string[] = [];
+const dashedPaths: number[][][] = [];
+let dashed = false;
 
 const labels: { text: string; color: string }[] = [];
 
@@ -110,7 +113,13 @@ const ctx = {
   lineTo(x: number, y: number) {
     points.push([x, y]);
   },
-  closePath() {},
+  setLineDash(dash: number[]) {
+    dashed = dash.length > 0;
+  },
+  closePath() {
+    if (dashed) dashedPaths.push(points);
+    dashed = false;
+  },
 } as unknown as CanvasRenderingContext2D;
 
 const object = (id: number, kind: string, x: number, extra = {}) =>
@@ -590,18 +599,31 @@ fillColors.length = 0;
 renderMinimap({
   ctx,
   ship,
-  objects: [object(99, 'ship', 200, { hostile: true, shades: colors.green })],
+  objects: [object(99, 'ship', 200, { shades: colors.green })],
   poses: new Map(),
 });
 
 assert.deepEqual(
   fillColors,
   [colors.green[2], colors.cyan[2]],
-  'remote and player ship markers match their hull paint, including hostile ships',
+  'neutral and player ship markers match their hull paint',
 );
 
 const station = object(101, 'station', 200, { definitionId: 'corral-6' });
 const dockingShip = object(102, 'ship', 200, { shades: colors.green });
+
+for (const hostile of [false, true, false]) {
+  fillColors.length = 0;
+
+  renderMinimap({
+    ctx,
+    ship,
+    objects: [object(88, 'ship', 350, { hostile })],
+    poses: new Map(),
+  });
+
+  assert.equal(fillColors[0], hostile ? colors.red[2] : colors.white[2]);
+}
 
 for (const dockedTo of [station.id, undefined]) {
   ship.dockedTo = dockingShip.dockedTo = dockedTo;
@@ -696,6 +718,41 @@ for (const distance of [minimapRange / 2, minimapRange * 10]) {
   assert.equal(x, 0);
   assert(distance > minimapRange ? y > 120 && y < 148 : y === 74);
   assert(strokes.some(({ points }) => points.length === 4));
+  assert.equal(depth, 0);
+}
+
+// Both Mini Map views project the same closed circuit, even when the
+// transport itself is out of range and the expanded map has been panned.
+{
+  const route = [
+    Vec.create(-1500, 200),
+    Vec.create(38000, -450),
+    Vec.create(1200, 1000),
+  ];
+  const position = Vec.create(250, 50);
+  const mapCenter = Vec.create(-5300, 120);
+  const poses = new Map([[ship.id, { position, rotation: 0 }]]);
+
+  renderMinimap({ ctx, ship, route, poses, objects: [] });
+
+  renderSectorMap({
+    ctx,
+    ship,
+    route,
+    poses,
+    mapCenter,
+    mapMarkers: [],
+    displayScale: 1,
+    displayName: 'Pilot',
+  });
+
+  const projected = (center: Vec.Value, scale: number) =>
+    route.map(({ x, y }) => [(x - center.x) * scale, (y - center.y) * scale]);
+
+  assert.deepEqual(dashedPaths, [
+    projected(position, 148 / minimapRange),
+    projected(mapCenter, 296 / mapRange),
+  ]);
   assert.equal(depth, 0);
 }
 

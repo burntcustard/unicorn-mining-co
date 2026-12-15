@@ -1,9 +1,31 @@
 import { createPath } from './drawing-path';
 import { createPolygon } from './polygon';
+import { withAlpha } from './color';
 import { type Segment } from '../types';
 
 // Stroke width in game units, shared by every drawn object's shape outline
 export const objectLineWidth = 3;
+
+export const drawRangeGuide = ({
+  ctx,
+  radius,
+  color,
+  alpha = 0.4,
+}: {
+  ctx: CanvasRenderingContext2D;
+  radius: number;
+  color: string;
+  alpha?: number;
+}) => {
+  ctx.save();
+  ctx.strokeStyle = withAlpha({ color, alpha });
+  ctx.lineWidth = objectLineWidth;
+  ctx.setLineDash([12, 12]);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+};
 
 // Stroke width in game units. Finer than a ship's, because an item is a small
 // thing and a heavy shape outline swallows it

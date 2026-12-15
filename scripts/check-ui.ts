@@ -4324,10 +4324,42 @@ checkUi: try {
   await expectDock(`document.querySelector('[command="--accept"]').disabled`);
   await check(`fixture.missionStatus(false, 'Cargo full.')`);
   await expectDock(
-    `document.querySelector('[data-mission-panel]').textContent.includes('Cargo full.')`,
+    `document.querySelector('[data-mission-panel]').textContent.includes('Cargo full.')
+      && !document.activeViewTransition`,
     'the selected offer shows a rejected acceptance',
   );
-  await click('[command="--accept"]');
+
+  const acceptMission = async () => {
+    await click('[command="--accept"]');
+    await check('document.activeViewTransition?.finished');
+  };
+
+  await c.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  });
+
+  await expectDock(
+    `(async () => {
+      const row = document.querySelector('${deliveryRow}');
+      const top = row.getBoundingClientRect().top;
+      document.querySelector('[command="--accept"]').click();
+      const transition = document.activeViewTransition;
+      await transition.ready;
+      const move = document.getAnimations().find(animation =>
+        animation.effect.pseudoElement === '::view-transition-group(dock-accepted)');
+      const frames = move.effect.getKeyframes();
+      const cancel = document.querySelector('[command="--abandon"]');
+      const { x, y, width, height } = cancel.getBoundingClientRect();
+      const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+      await transition.finished;
+      return cancel.contains(hit)
+        && new DOMMatrix(frames[0].transform).m42 === top
+        && new DOMMatrix(frames.at(-1).transform).m42 === row.getBoundingClientRect().top
+        && row.getBoundingClientRect().top < top
+        && row === document.querySelector('[data-missions] button');
+    })()`,
+    'accepting an offer moves it to the top and keeps the mission controls clickable',
+  );
   await expectDock(
     `document.querySelector('[data-missions] h2').textContent === 'Current missions'
       && document.querySelector('.dock-detail [data-title]').textContent === 'Mining supplies'
@@ -4349,18 +4381,26 @@ checkUi: try {
   );
   await pressKey('ArrowDown');
   await pressKey('Enter');
+
+  await c.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+
   await click('[command="--accept"]');
   await expectDock(
-    `document.querySelectorAll('[data-missions] section:first-child button').length === 2
+    `!document.activeViewTransition
+      && document.querySelectorAll('[data-missions] section:first-child button').length === 2
       && document.querySelector('[data-missions] section:last-child h2').textContent === 'Available missions'
       && document.querySelector('[data-missions] button').value === 'mission:fetch-1'
       && !document.querySelector('[command="--complete"]')`,
-    'accepting another mission tracks it and keeps the previous mission active',
+    'reduced motion immediately tracks the new mission and keeps the previous one active',
   );
+  await c.send('Emulation.setEmulatedMedia', { features: [] });
   await click(deliveryRow);
   await click('[command="--track"]');
   await expectDock(
-    `document.querySelector('[data-missions] button').value === 'mission:deliver-1'
+    `!document.activeViewTransition
+      && document.querySelector('[data-missions] button').value === 'mission:deliver-1'
       && document.querySelector('[data-missions] .dock-mission-description').textContent === 'Deliver to Corral-6. 8 cargo slots.'
       && !document.querySelector('[command="--track"]')`,
     'tracking moves a current mission to the top and preserves its short description',
@@ -4466,7 +4506,7 @@ checkUi: try {
 
   for (const kind of ['fetch', 'bounty', 'survey', 'clear']) {
     await click(`[data-missions] button[value="mission:${kind}-1"]`);
-    await click('[command="--accept"]');
+    await acceptMission();
     await click('[data-missions] button');
     await click(cancel);
     assert.deepEqual(await check('fixture.inspect()'), beforeCancel);
@@ -4479,7 +4519,7 @@ checkUi: try {
   }
 
   await click(deliveryRow);
-  await click('[command="--accept"]');
+  await acceptMission();
   await click('[command="--tab"][value="trade"]');
   await check(`fixture.readyMission('deliver-1')`);
   await hover(dispatch);
@@ -4499,7 +4539,7 @@ checkUi: try {
   await expectDock(
     `document.querySelector('[data-mission-preview] canvas').getAttribute('data-mission-icon') === 'diamond'`,
   );
-  await click('[command="--accept"]');
+  await acceptMission();
   const assigned = await check('fixture.transactionState()[2][0]');
   const courier = '[data-trade-items] button[value="cargo:delivery-courier-1"]';
 
@@ -6600,19 +6640,15 @@ checkUi: try {
   await check(
     `document.querySelector('[data-detail-preview]').style.width = '120px'`,
   );
-  await pause(100);
-  assert.equal(
-    await check(`document.querySelector('[data-detail-preview]').width`),
-    120,
+  await waitFor(
+    `document.querySelector('[data-detail-preview]').width === 120`,
     'resizing a hull thumbnail refreshes its pixel size without a state update',
   );
   await check(
     `document.querySelector('[data-detail-preview]').style.removeProperty('width')`,
   );
-  await pause(100);
-  assert.equal(
-    await check(`document.querySelector('[data-detail-preview]').width`),
-    160,
+  await waitFor(
+    `document.querySelector('[data-detail-preview]').width === 160`,
     'restoring the hull detail size redraws its thumbnail',
   );
   await pressKey('Escape');

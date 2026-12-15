@@ -47,6 +47,18 @@ Selling an item at the destination removes its ID from the courier’s
 outstanding shipment. A sale by another pilot, a sale at the wrong station
 or destruction of an item fails the delivery, even if the courier is offline.
 The mission log retains an undelivered notice for the pilot’s next login.
+Losing the active ship or respawning while stranded fails all current
+assignments. Dropped cargo remains available for salvage. Recovering it
+cannot restore a failed delivery.
+
+Convoy assignments record the pilot, transport, cargo, route and defenses.
+Each stop identifies its sector and position. A destination station also
+has a global entity ID. Escort routes list departure gates in travel order
+and end at the destination station. Ambush routes list each station once
+and loop back to the first. The mission keeps the transport ID, next stop,
+distance traveled and interception schedule. The ship and its crew use
+the world entity records and per-sector NPC state. A gate transfer keeps
+the same transport, cargo and damage and advances the route by one leg.
 
 The server restores older single-message dispatches, assigns fields to old
 point surveys and reads older clearance records. It also accepts older
@@ -57,7 +69,7 @@ in the world still take no cargo space.
 
 Every ten minutes on the world clock, station boards refresh in sectors
 with players. Empty sectors keep their offers until a player is present
-at a refresh. A station generates up to five shared offers when a pilot
+at a refresh. A station generates up to seven shared offers when a pilot
 first views its Missions tab that round. An open tab requests the new
 board when the server confirms the next round.
 
@@ -94,10 +106,25 @@ route determines `perJump` pay, even when the pilot takes a shortcut.
   jump range, as with the single diamond from a neighboring sector.
 - Bounties specify a ship and patrol distances in meters. Sparse sectors
   can use a closer field down to `fallbackMin`.
+- Escort and Ambush share [transport specs](../src/specs/missions/convoy.ts).
+  The full gold shipment sells for about 70% of the base reward. Escort sets
+  the trigger radius in meters, the number of interceptions in `raids` and
+  the number of pirates per interception in `raiders`. Each interception
+  has a distance threshold along the entire route, including all sectors.
+- Ambush uses `jumpWeights` in ascending order from the minimum jump count.
+  A medium job favors the local sector (80%) over a neighbor (20%). Hard
+  jobs favor one jump (75%), followed by two (20%) and three (5%). When
+  the chosen distance has no suitable sector, the generator tries other
+  distances in the same range. The convoy stays in that one sector.
+  It needs at least three stations besides the one offering the job.
+  The offer fixes the number of stations, guards and transport turrets.
 - Deliveries select the nearest, farthest or any other station. Cargo
   space, flight distance and hazard pay affect the reward. Only intersector
-  shipments with a `riskPremium` roll `pirateChance`. A shipment's `bonus`
-  is optional speed pay.
+  shipments with a `riskPremium` roll `pirateChance`. A shipment's optional
+  `bonusPercent` applies to the posted reward, excluding cargo sales. The
+  server rounds the bonus to the nearest whole credit. It rounds the route
+  time up to whole minutes, with a minimum of three minutes from acceptance.
+  Older priority dispatches switch to 10% and keep their original start time.
 - Surveys quote the distance from the issuer or arrival gate to the field
   center. The posted reward uses this distance, the scan count, an estimate
   based on the field's average number of sides per asteroid, and any hazard

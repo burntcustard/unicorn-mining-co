@@ -1,23 +1,30 @@
 import { Ship } from '../../objects/ship';
-import { moduleTypesById } from '../../objects/modules';
+import { HornDrill, SearchLight, moduleTypesById } from '../../objects/modules';
 import { shipSpecsById, type ShipId } from '../../../specs/ships';
 import { itemIds, itemTypes } from '../../../specs/items';
 import { drawMissionAsteroids } from './mission-asteroids';
 import shipPreview from './ship-preview';
 
 const showroom = new Map<ShipId, Ship>();
+const transports = new Map<ShipId, Ship>();
 
-export const showroomShip = (id: ShipId) => {
-  let ship = showroom.get(id);
+export const showroomShip = (id: ShipId, missionKind?: string) => {
+  const transport = missionKind === 'ambush' || missionKind === 'escort';
+  const cache = transport ? transports : showroom;
+  let ship = cache.get(id);
 
   if (!ship) {
     ship = new Ship({ shipType: id });
-    shipSpecsById
-      .get(id)
-      .initialLoadout.forEach(({ mount, module }) =>
-        ship.fit(new (moduleTypesById.get(module))(), ship.mounts[mount]),
-      );
-    showroom.set(id, ship);
+
+    for (const { mount, module } of shipSpecsById.get(id).initialLoadout) {
+      const Type = moduleTypesById.get(module);
+
+      if (transport && (Type === HornDrill || Type === SearchLight)) continue;
+
+      ship.fit(new Type(), ship.mounts[mount]);
+    }
+
+    cache.set(id, ship);
   }
 
   return ship;
@@ -27,7 +34,9 @@ export const drawMissionIcon = (canvas: HTMLCanvasElement) => {
   const icon = canvas.getAttribute('data-mission-icon');
 
   if (shipSpecsById.has(icon as ShipId)) {
-    shipPreview.shipThumbnail(canvas, showroomShip(icon as ShipId), {
+    const kind = canvas.getAttribute('data-mission-kind');
+
+    shipPreview.shipThumbnail(canvas, showroomShip(icon as ShipId, kind), {
       zoom: icon === 'courser' ? 1.55 : 1.15,
     });
   } else if (icon === 'survey' || icon === 'clear') {

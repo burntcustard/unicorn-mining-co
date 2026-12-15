@@ -564,6 +564,8 @@ impl Controller {
             self.checked_shot = 0;
             return self.at_home(now, catalog, environment);
         }
+        self.docking.careful = !self.state.cargo_demanded && environment.careful_docking();
+        let departure = self.docking.departure(now, ship.craft.launching);
         // Pickup and retreat forecasts need the real colliders of nearby
         // asteroids, which the world prepares on the following step.
         let object = &ship.craft.object;
@@ -726,7 +728,12 @@ impl Controller {
             }
             environment.set_miner_state(self.ship_id, self.state.activity);
         }
-        let mut input = self.input;
+        // Damage can change the assignment even while leaving the bay.
+        let mut input = if self.state.activity == Activity::Stranded {
+            self.input
+        } else {
+            departure.unwrap_or(self.input)
+        };
         if now < self.catch_coast_until
             && !self.state.cargo_demanded
             && matches!(

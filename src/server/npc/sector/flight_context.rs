@@ -136,13 +136,19 @@ impl WorldAccess<'_, '_> {
                 (ship.model_radius * 1.2..=ship.model_radius * 4.3)
                     .contains(&ship.position.distance(waypoint.position))
             });
-        let stalled_waypoint = if guarded_flight {
+        // A conservative convoy can run out of room to turn at a bend.
+        // Check a pivot with the real hull after it has stopped making
+        // progress, except when deliberately waiting or lining up to dock.
+        let cruising = movement.cruise.is_some_and(|cruise| cruise.speed >= 10.0)
+            && !movement.reserve_station_envelope;
+        let stalled_waypoint = if guarded_flight && !cruising {
             false
         } else if movement.pass_distance == 0.0
             && movement.controls.is_none()
-            && pilot.route_waypoint.is_some_and(|point| {
-                point.position.distance_squared(movement.position) > ship.model_radius.powi(2)
-            })
+            && (cruising
+                || pilot.route_waypoint.is_some_and(|point| {
+                    point.position.distance_squared(movement.position) > ship.model_radius.powi(2)
+                }))
         {
             pilot
                 .waypoint_stall_duration(
@@ -151,7 +157,14 @@ impl WorldAccess<'_, '_> {
                     movement,
                     controls.0,
                 )
-                .is_some_and(|seconds| seconds >= 1.0)
+                .is_some_and(|seconds| {
+                    seconds
+                        >= if cruising {
+                            context.rules.prediction_time
+                        } else {
+                            1.0
+                        }
+                })
         } else {
             pilot.reset_waypoint_progress();
             false
@@ -362,7 +375,8 @@ fn guard_flight(
             return input;
         }
     }
-    flight_recovery::protect_hull(running, id, context, controls)
+    let horizon = if movement.cruise.is_some() { 2.25 } else { 1.4 };
+    flight_recovery::protect_hull(running, id, context, controls, horizon)
 }
 
 pub(super) fn pickup_in_range(running: &RunningWorld, id: i64, movement: &Movement) -> bool {
@@ -429,6 +443,11 @@ pub(crate) fn flight_context<'a>(
         obstacles: &[],
         target: None,
     };
+    if movement.cruise.is_some() {
+        // A convoy needs some margin on bends for the rotation of the rocks
+        // and for formation corrections while a navigation input is held.
+        context.rules.clearance_distance += 23.0;
+    }
     let Some(entity) = world.entity(id) else {
         return context;
     };

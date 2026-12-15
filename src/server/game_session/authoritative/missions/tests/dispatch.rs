@@ -13,7 +13,7 @@ fn wreck_courier(session: &mut AuthoritativeSession) -> (Mission, i64) {
         hull.health = 0.0;
     }
     session.tick(1);
-    assert_eq!(log(session).active[0].id, contract.id);
+    assert!(log(session).active.is_empty());
     let world = &session.sectors[account(session).sector].running.world;
     let diamond = world.entity(id).unwrap().model.object();
     assert_eq!(
@@ -58,6 +58,136 @@ fn release_first(session: &mut AuthoritativeSession) -> i64 {
     );
     assert!(item.object.price > 0.0 && item.object.message.is_none() && !item.object.dead);
     id
+}
+
+#[test]
+fn priority_dispatch_quotes_whole_minutes_from_acceptance() {
+    let mut session = fixture();
+    let start = session.sectors.start;
+    let minute = (60.0 / session.catalog.simulation.simulation_step).round() as u64;
+    // The starter board offers a local dispatch first, then one across a gate.
+    for round in [0, 5] {
+        relist(&mut session, round);
+        let preview =
+            offer(&session, "delivery").offer(&session.sectors.map, &session.catalog, &[], None);
+        let accepted_at = session.sectors[start].running.world.tick + 37;
+        session.sectors[start].running.world.tick = accepted_at;
+        let job = accept(&mut session, "delivery");
+        let Objective::Deliver {
+            bonus_seconds,
+            deadline,
+            ..
+        } = job.objective
+        else {
+            unreachable!()
+        };
+        let minutes = bonus_seconds / 60;
+        assert!(minutes >= 3);
+        assert_eq!(bonus_seconds, minutes * 60);
+        assert_eq!(deadline, accepted_at + minutes * minute);
+        assert!(preview.description.ends_with(&format!(
+            "10% bonus reward if delivered within {minutes} minutes of mission start."
+        )));
+    }
+}
+
+#[test]
+fn saved_dispatches_round_up_once_without_restarting_the_clock() {
+    let session = fixture();
+    let step = session.catalog.simulation.simulation_step;
+    let ticks = |seconds: u64| (seconds as f64 / step).round() as u64;
+    let mut saved = serde_json::to_value(offer(&session, "delivery")).unwrap();
+    let delivery = &mut saved["objective"]["Deliver"];
+    delivery["shipment"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bonusPercent");
+    delivery["shipment"]["bonus"] = 30.into();
+    for (seconds, minutes) in [(60, 3), (140, 3), (180, 3), (181, 4)] {
+        saved["objective"]["Deliver"]["bonus_seconds"] = seconds.into();
+        let mut job: Mission = serde_json::from_value(saved.clone()).unwrap();
+        let preview = job.offer(&session.sectors.map, &session.catalog, &[], None);
+        assert!(preview.description.contains(&format!(
+            "10% bonus reward if delivered within {minutes} minutes"
+        )));
+        let Objective::Deliver { deadline, .. } = &mut job.objective else {
+            unreachable!()
+        };
+        *deadline = 37 + ticks(seconds);
+        for _ in 0..2 {
+            job.restore_site(&session.sectors.map, &session.catalog);
+            let Objective::Deliver { deadline, .. } = job.objective else {
+                unreachable!()
+            };
+            assert_eq!(deadline, 37 + ticks(minutes * 60));
+        }
+    }
+}
+
+#[test]
+fn priority_dispatch_pays_the_displayed_bonus_only_before_the_deadline() {
+    for on_time in [true, false] {
+        let mut session = fixture();
+        let job = accept(&mut session, "delivery");
+        let target = arrive(&mut session, &job);
+        let Objective::Deliver {
+            station,
+            deadline,
+            items,
+            ..
+        } = job.objective
+        else {
+            unreachable!()
+        };
+        // A 10% bonus on 65 credits rounds up from 6.5, independent of the cargo sale.
+        session.accounts.get_mut(&1).unwrap().missions.log.active[0].reward = Some(65);
+        session.sectors[target].running.world.tick = deadline - u64::from(on_time);
+        let routes = board::routes(&session.sectors.map, target, Vector::ZERO);
+        let row = |session: &AuthoritativeSession| {
+            let pilot = account(session);
+            let mission = &pilot.missions.log.active[0];
+            let sector = &session.sectors[target];
+            let ship = sector
+                .running
+                .world
+                .entity(pilot.ship_id)
+                .and_then(ship_ref);
+            mission.offer(
+                &session.sectors.map,
+                &session.catalog,
+                &routes,
+                Some(mission.status(ship, sector)),
+            )
+        };
+        let flight = row(&session);
+        ship(&mut session).craft.docked_to =
+            Some(session.sectors[target].regions.id_offset + station);
+        let ready = row(&session);
+        assert!(ready.can_complete);
+        assert_eq!(flight.reward, 65);
+        if on_time {
+            assert!(flight.progress.ends_with("(10% bonus, 1 minute left)"));
+            assert_eq!(
+                ready.progress,
+                "Complete mission for a 10% bonus (1 minute left)"
+            );
+        } else {
+            assert!(flight.progress.contains("speed bonus expired"));
+        }
+        assert_eq!(ready.reward, if on_time { 72 } else { 65 });
+        let before = account(&session).credits;
+        let sale = session.catalog.item_specs["dispatch"].price.unwrap() * items.len() as f64;
+        if on_time {
+            session.mission_action(1, "COMPLETE", &job.id);
+        } else {
+            session.dock(1, DockAction::Sell { object_ids: items }, 1);
+        }
+        assert_eq!(
+            account(&session).credits,
+            before + sale + f64::from(ready.reward)
+        );
+        assert_eq!(log(&session).completed, 1);
+    }
 }
 
 #[test]
@@ -199,8 +329,14 @@ fn destroying_a_released_item_fails_only_its_contract() {
 #[test]
 fn only_the_recovered_diamond_completes_the_contract() {
     let mut session = fixture();
-    let (job, id) = wreck_courier(&mut session);
-    session.respawn(1);
+    relist(&mut session, 3);
+    let job = accept(&mut session, "delivery");
+    let id = release_first(&mut session);
+    let world = &session.sectors[account(&session).sector].running.world;
+    let cooldown = world.entity(id).unwrap().model.object().pickup_after - world.tick;
+    for _ in 0..cooldown {
+        session.tick(1);
+    }
     recover(&mut session, 1, id);
     let target = arrive(&mut session, &job);
     let Objective::Deliver { station, .. } = job.objective else {
@@ -310,7 +446,9 @@ async fn selling_salvage_after_restart_fails_only_the_offline_couriers_contract(
     dock(&mut session);
     let owner = account(&session).player_id.clone();
     let survey = accept(&mut session, "survey");
-    let (job, id) = wreck_courier(&mut session);
+    relist(&mut session, 3);
+    let job = accept(&mut session, "delivery");
+    let id = release_first(&mut session);
     let pilot = session.create_account(Instant::now()).unwrap();
     session.play(pilot);
     recover(&mut session, pilot, id);
@@ -359,4 +497,32 @@ async fn selling_salvage_after_restart_fails_only_the_offline_couriers_contract(
         .unwrap();
     drop(session);
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn death_and_stranded_respawn_fail_all_jobs_but_leave_recoverable_cargo() {
+    for stranded in [false, true] {
+        let mut session = fixture();
+        accept(&mut session, "survey");
+        let (job, id) = if stranded {
+            relist(&mut session, 3);
+            let job = accept(&mut session, "delivery");
+            let id = cargo_ids(&mut session)[0];
+            let pilot = ship(&mut session);
+            pilot.craft.docked_to = None;
+            pilot.craft.object.position = Vector::ZERO;
+            pilot.fuel = 0.0;
+            assert_eq!(log(&session).active.len(), 2);
+            (job, id)
+        } else {
+            wreck_courier(&mut session)
+        };
+        session.respawn(1);
+        assert!(log(&session).active.is_empty());
+        assert!(log(&session).notice.contains("2 missions failed"));
+        recover(&mut session, 1, id);
+        assert!(cargo_ids(&mut session).contains(&id));
+        session.mission_action(1, "COMPLETE", &job.id);
+        assert_eq!(log(&session).completed, 0);
+    }
 }

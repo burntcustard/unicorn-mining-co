@@ -431,6 +431,7 @@ export class NetworkClient {
   mapReady = false;
   traversedWormholeIds: ReadonlySet<number> = new Set();
   asteroidPositions: Vec.Value[] = [];
+  convoy?: { id: number; position: Vec.Value };
   readonly authenticated: Promise<void>;
   private resolveAuthenticated!: () => void;
   private pendingProfile?: { resolve(): void; reject(error: Error): void };
@@ -980,6 +981,7 @@ export class NetworkClient {
         missionState.offers = message.offers;
         const previous = missionState.active;
 
+        if (previous[0]?.id !== message.active[0]?.id) this.convoy = undefined;
         missionState.active = message.active;
 
         if (message.notice) {
@@ -1119,6 +1121,7 @@ export class NetworkClient {
       this.mapReady = false;
       this.traversedWormholeIds = new Set(message.traversedWormholeIds);
       this.asteroidPositions = [];
+      this.convoy = undefined;
       this.chatMessages = this.chatMessages.filter(
         ({ channel }) => channel === 1,
       );
@@ -1216,6 +1219,7 @@ export class NetworkClient {
     }
 
     this.snapshotReceivedAt = performance.now();
+    this.convoy = message.convoy;
 
     this.asteroidPositions = snapshotAsteroidPositions(
       message,

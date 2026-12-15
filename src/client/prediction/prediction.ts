@@ -240,6 +240,7 @@ const applyEntity = ({
     if (entity instanceof Ship && server instanceof Ship) {
       entity.fuel = server.fuel;
       entity.firing = server.firing;
+      entity.hostile = server.hostile;
       entity.npcState = server.npcState;
       entity.fly(server.thrust, server.turn);
     }
