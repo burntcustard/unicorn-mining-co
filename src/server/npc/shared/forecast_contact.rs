@@ -1025,14 +1025,21 @@ impl<'a> ContactForecast<'a> {
                 spin: 0.0,
             });
         }
-        let mut drills = self.drills.clone();
-        for drill in &mut drills {
+        let mut drills = SmallVec::new();
+        for drill in &self.drills {
+            // During a pickup a cooling tip can still make contact, but a
+            // tip below its activation threshold cannot become ready.
+            if !activate_drill && !drill.state.drill_ready(&drill.spec) {
+                continue;
+            }
+            let mut drill = drill.clone();
             drill.state.set_active(
                 &drill.spec,
                 drill.activated_health,
                 f64::from(activate_drill),
             );
             drill.target_activation = drill.state.active * drill.power;
+            drills.push(drill);
         }
         let mut listener = ForecastContacts {
             options: &self.options,
@@ -1068,6 +1075,8 @@ impl<'a> ContactForecast<'a> {
         let dt = rules.simulation_step;
         let substeps = rules.update_tiers["visible"].substeps;
         let drift_substeps = rules.update_tiers["drift"].substeps;
+        let visible_step = dt / f64::from(substeps);
+        let drift_step = dt / f64::from(drift_substeps);
         let interval =
             1.max((self.options.catalog.npc_movement.decision_interval / dt).round() as u64);
         let stations: SmallVec<[(usize, f64); 2]> = self
@@ -1178,22 +1187,23 @@ impl<'a> ContactForecast<'a> {
                 } else {
                     None
                 };
-                let steps = if !craft && object.velocity == Vector::ZERO {
-                    drift_substeps
+                let (steps, step) = if !craft && object.velocity == Vector::ZERO {
+                    (drift_substeps, drift_step)
                 } else {
-                    substeps
+                    (substeps, visible_step)
                 };
-                let step = dt / f64::from(steps);
                 for _ in 0..steps {
                     if let Some((motion, (thrust, turn))) = flight {
                         let turn_acceleration = motion.angular_acceleration * step;
                         object.spin += (turn * motion.maximum_turn_rate - object.spin)
                             .clamp(-turn_acceleration, turn_acceleration);
-                        object.velocity = move_point(
-                            object.velocity,
-                            object.rotation + object.spin * step,
-                            motion.acceleration * thrust * step,
-                        );
+                        if thrust != 0.0 {
+                            object.velocity = move_point(
+                                object.velocity,
+                                object.rotation + object.spin * step,
+                                motion.acceleration * thrust * step,
+                            );
+                        }
                     }
                     object.update(
                         step,
@@ -1229,7 +1239,9 @@ impl<'a> ContactForecast<'a> {
             listener.target_dead = bodies[1].object.dead;
             for drill in &mut listener.drills {
                 drill.contact = None;
-                let step = dt / f64::from(substeps);
+                if drill.state.activation_progress == drill.target_activation {
+                    continue;
+                }
                 let rate = drill
                     .state
                     .activation_rate(drill.target_activation, &drill.spec);
@@ -1237,7 +1249,7 @@ impl<'a> ContactForecast<'a> {
                     drill.state.activation_progress = approach(
                         drill.state.activation_progress,
                         drill.target_activation,
-                        rate * step,
+                        rate * visible_step,
                     );
                 }
             }
@@ -1249,23 +1261,22 @@ impl<'a> ContactForecast<'a> {
                 &mut listener,
             );
             let elapsed = (tick + 1) as f64 * dt;
-            if self.precise_pickup
-                && (listener.arrived && !arrived
-                    || self.rocks
-                        && catch
-                            .as_ref()
-                            .is_some_and(|(at, _, _)| elapsed <= at + 0.45))
-            {
-                let primary = self.target().id;
-                additional_catches.extend(
-                    listener
-                        .collecting
-                        .iter()
-                        .copied()
-                        .filter(|&item| item != primary),
-                );
+            // Either hatch can collect first. In open space the pilot can
+            // retarget immediately, so only credit items caught by arrival.
+            if !listener.collecting.is_empty() {
+                let count_catches = self.precise_pickup
+                    && (!arrived
+                        || self.rocks
+                            && catch
+                                .as_ref()
+                                .is_some_and(|(at, _, _)| elapsed <= at + 0.45));
+                for item in listener.collecting.drain(..) {
+                    if count_catches && item != self.target().id {
+                        additional_catches.push(item);
+                    }
+                    listener.collected.push(item);
+                }
             }
-            listener.collected.extend(listener.collecting.drain(..));
             for (future, source) in bodies.iter_mut().zip(&self.sources) {
                 if matches!(source.kind, ForecastKind::DecayingAsteroid) && future.object.dead {
                     continue;
@@ -1276,7 +1287,7 @@ impl<'a> ContactForecast<'a> {
                 future.object.velocity += body.linear_velocity - future.velocity;
                 future.object.spin += body.angular_velocity - future.spin;
             }
-            seconds = (tick + 1) as f64 * dt;
+            seconds = elapsed;
             if listener.ore_deflections.iter().any(|impact| {
                 if listener.collected.contains(&impact.item) {
                     return false;

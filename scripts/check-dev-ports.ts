@@ -18,6 +18,7 @@ const orders = [
 for (const tool of [
   'font-viewer',
   'game-object-viewer',
+  'mission-viewer',
   'sound-editor',
   'world-viewer',
 ]) {

@@ -5,47 +5,75 @@ type Difficulty = 'easy' | 'medium' | 'hard';
 
 export type CountRange = { min: number; max: number };
 
+type Difficulties<Options> = Record<
+  Difficulty,
+  Options & {
+    jumps: CountRange;
+    timeLimitMinutes: number;
+    reward: {
+      type: 'unicredits';
+      amount: number;
+      perJump: number;
+    };
+  }
+>;
+
+export type ShipmentSpec = {
+  item: Extract<ItemId, 'message' | 'diamond'>;
+  title: string;
+  purpose: string;
+  slots: CountRange;
+  bonus?: number;
+  riskPremium?: number;
+};
+
 export type MissionSpec = {
   title: string;
   shortDescription: string;
   longDescription: string[];
   faction: string;
-  difficulties: Difficulty[];
-  timeLimitMinutes: number;
-  reward: {
-    type: 'unicredits';
-    amount: number;
-    perJump: number;
-  };
 } & (
   | {
       kind: 'fetch';
-      minerals: {
-        item: Extract<ItemId, 'diamond' | 'amethyst' | 'gold' | 'opal'>;
-        adjacent?: boolean;
-        itemCount: Record<Difficulty, CountRange>;
-      }[];
+      difficulties: Difficulties<{
+        prospectDistance: number;
+        minerals: {
+          item: Extract<ItemId, 'diamond' | 'amethyst' | 'gold' | 'opal'>;
+          itemCount: CountRange;
+          jumps?: CountRange;
+        }[];
+      }>;
     }
   | {
       kind: 'bounty';
       pirates: string[];
-      ships: Record<Difficulty, ShipId>;
-      patrolDistance: Record<
-        Difficulty,
-        { min: number; max: number; fallbackMin: number }
-      >;
+      difficulties: Difficulties<{
+        ship: ShipId;
+        patrolDistance: CountRange & { fallbackMin: number };
+      }>;
     }
   | {
       kind: 'delivery';
-      shipments: {
-        item: Extract<ItemId, 'message' | 'diamond'>;
-        title: string;
-        purpose: string;
-        slots: CountRange;
-        bonus?: number;
-        riskPremium?: number;
-      }[];
+      difficulties: Difficulties<{
+        shipments: ShipmentSpec[];
+        destination: 'nearest' | 'any' | 'farthest';
+        pirateChance: number;
+      }>;
     }
-  | { kind: 'survey'; range: number; asteroidCount: CountRange }
-  | { kind: 'clear'; asteroidCount: number }
+  | {
+      kind: 'survey';
+      difficulties: Difficulties<{
+        range: number;
+        distance: CountRange;
+        asteroidCount: CountRange;
+        pirateChance: number;
+        rates: {
+          perKm: number;
+          perAsteroid: number;
+          perSide: number;
+          riskPremium: number;
+        };
+      }>;
+    }
+  | { kind: 'clear'; difficulties: Difficulties<{ maxAsteroids: number }> }
 );

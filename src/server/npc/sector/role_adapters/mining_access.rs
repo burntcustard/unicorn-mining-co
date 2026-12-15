@@ -17,6 +17,7 @@ use crate::npc::shared::perception::{physical_bounds, segment_distance_squared};
 use crate::npc::shared::pilot::direction_of;
 use crate::npc::shared::ship_status::as_ship;
 use crate::npc::shared::ship_status::as_station;
+use crate::objects::search_light::{Illumination, SearchBeam};
 use crate::objects::ship::{Ship, ShipLoadout};
 use crate::objects::station::Station;
 use crate::protocol::StationDescription;
@@ -241,6 +242,20 @@ impl MinerEnvironment for WorldAccess<'_, '_> {
         .is_none()
     }
 
+    fn sharing_field(&self, ship: i64, position: Vector) -> bool {
+        self.live().players().any(|pilot| {
+            pilot.ship_id != ship
+                && self.live_ship(pilot.ship_id).is_some_and(|other| {
+                    let object = &other.craft.object;
+                    !object.dead
+                        && !object.hostile
+                        && !other.craft.docked()
+                        && other.craft.transit_time == 0.0
+                        && object.position.distance_squared(position) < SIGHT_RANGE.powi(2)
+                })
+        })
+    }
+
     fn asteroids(&self) -> impl Iterator<Item = &Asteroid> {
         self.live()
             .entities()
@@ -265,6 +280,10 @@ impl MinerEnvironment for WorldAccess<'_, '_> {
                 matches!(&entity.model, EntityKind::Asteroid(rock)
                     if rock.source_id == source && !rock.object.dead && !rock.decaying())
             })
+    }
+
+    fn trace_light(&self, ship: &Ship, light: &SearchBeam) -> Illumination {
+        light.trace(ship, self.live())
     }
 
     fn clear_view(&self, from: Vector, to: Vector, id: i64) -> bool {
@@ -421,6 +440,30 @@ impl WorldAccess<'_, '_> {
             })
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_another_active_pilot_in_sight_shares_the_field() {
+    use crate::npc::sector::SectorNpcs;
+    use crate::npc::test_support::Fixture;
+    use crate::specs::Catalog;
+
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let mut fixture = Fixture::new(catalog);
+    let miner = fixture.new_player(Vector::ZERO);
+    let mut sharing = |fixture: &mut Fixture| {
+        WorldAccess::new(fixture.context(), &mut npcs.access).sharing_field(miner, Vector::ZERO)
+    };
+    assert!(!sharing(&mut fixture));
+    let other = fixture.new_player(Vector::new(150.0, 0.0));
+    assert!(sharing(&mut fixture));
+    fixture.ship_mut(other).craft.object.hostile = true;
+    assert!(!sharing(&mut fixture));
+    fixture.ship_mut(other).craft.object.hostile = false;
+    fixture.ship_mut(other).craft.object.position.x = SIGHT_RANGE * 2.0;
+    assert!(!sharing(&mut fixture));
 }
 
 #[cfg(test)]

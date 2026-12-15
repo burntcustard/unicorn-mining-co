@@ -55,13 +55,17 @@ fn offers(session: &AuthoritativeSession) -> &[Mission] {
     &session.sectors[pilot.sector].station_offers[&pilot.missions.station.unwrap()]
 }
 
-fn relist(session: &mut AuthoritativeSession, round: u64) {
+fn advance_to_round(session: &mut AuthoritativeSession, round: u64) {
     let tick = round * (600.0 / session.catalog.simulation.simulation_step).round() as u64;
     session.refresh_station_offers(tick);
     session.sectors.tick = tick;
     for sector in session.sectors.active_mut() {
         sector.running.world.tick = tick;
     }
+}
+
+fn relist(session: &mut AuthoritativeSession, round: u64) {
+    advance_to_round(session, round);
     session.mission_action(1, "LIST", "");
 }
 
@@ -142,6 +146,39 @@ fn check_reward(session: &mut AuthoritativeSession, job: &Mission) {
         pilot.missions.log.notice,
         format!("Mission complete +{}$", job.reward(&session.catalog))
     );
+}
+
+#[test]
+fn only_sectors_with_players_refresh_even_if_other_sectors_are_loaded() {
+    let mut session = fixture();
+    let start = session.sectors.start;
+    let other = dock(&mut session);
+    session.leave_world(other, Instant::now());
+    let job = accept(&mut session, "bounty");
+    let away = arrive(&mut session, &job);
+    assert_ne!(away, start);
+
+    advance_to_round(&mut session, 1);
+    assert_eq!(session.sectors[away].offer_round, 1);
+    assert_eq!(session.sectors[start].offer_round, 0);
+    let remaining = &session.sectors[start].station_offers[&job.origin];
+    assert_eq!(remaining.len(), 4);
+    let ids: Vec<_> = remaining.iter().map(|job| job.id.clone()).collect();
+
+    // Reopening a board after a cache miss still uses the last occupied round.
+    session.sectors[start].station_offers.clear();
+    session.play(other);
+    session.mission_action(other, "LIST", "");
+    assert!(
+        session.sectors[start].station_offers[&job.origin]
+            .iter()
+            .map(|job| &job.id)
+            .eq(&ids)
+    );
+    advance_to_round(&mut session, 2);
+    session.mission_action(other, "LIST", "");
+    assert_eq!(session.sectors[start].offer_round, 2);
+    assert_eq!(session.sectors[start].station_offers[&job.origin].len(), 5);
 }
 
 #[test]
@@ -306,7 +343,10 @@ fn boards_stay_within_the_station_profile_and_fit_the_wire_format() {
                 .map(|mission| {
                     let tier = mission.difficulty();
                     assert!(tiers.contains(&tier));
+                    let spec = mission.spec(&session.catalog);
+                    assert_eq!(spec.difficulty, tier);
                     let row = mission.offer(&session.sectors.map, &session.catalog, &[], None);
+                    assert_eq!(row.minutes_left, spec.time_limit_minutes);
                     assert!(!row.description.contains('{') && !row.short_description.contains('{'));
                     match &mission.objective {
                         Objective::Deliver { shipment, raid, .. } => {
@@ -339,8 +379,42 @@ fn boards_stay_within_the_station_profile_and_fit_the_wire_format() {
                                         * *required as u32
                             );
                         }
-                        Objective::Clear { .. } => {
-                            assert_eq!(row.jumps, tier.jumps());
+                        Objective::Survey {
+                            required,
+                            targets,
+                            positions,
+                            ore_targets,
+                            distance,
+                            arrival,
+                            risk,
+                            raid,
+                            ..
+                        } => {
+                            assert_eq!(
+                                mission.waypoint.unwrap().distance(*arrival).round() as u32,
+                                *distance
+                            );
+                            assert!(
+                                targets[..*required]
+                                    .iter()
+                                    .any(|id| ore_targets.contains(id))
+                            );
+                            assert!(ore_targets.iter().all(|id| targets.contains(id)));
+                            assert_eq!(positions.len(), targets.len());
+                            assert_eq!(risk, raid);
+                            assert_eq!(row.short_description.contains("Pirate risk"), *risk);
+                            assert_eq!(row.description.contains("Pirates"), *risk);
+                            let km =
+                                format!(", {}km from ", (f64::from(*distance) / 1_000.0).round());
+                            assert!(row.short_description.contains(&km));
+                            assert!(row.description.contains(&km));
+                        }
+                        Objective::Clear { required, .. } => {
+                            let Task::Clear { max_asteroids } = spec.task else {
+                                unreachable!()
+                            };
+                            assert!((1..=max_asteroids).contains(required));
+                            assert!((spec.jumps.min..=spec.jumps.max).contains(&row.jumps));
                             assert_eq!(row.reward, 200 + 60 * row.jumps as u32);
                         }
                         _ => {}
@@ -364,6 +438,95 @@ fn boards_stay_within_the_station_profile_and_fit_the_wire_format() {
 }
 
 #[test]
+fn a_missing_local_survey_field_uses_another_allowed_tier_before_repeating_a_job() {
+    let mut session = fixture();
+    for spec in &mut Arc::make_mut(&mut session.catalog).mission_specs {
+        if let Task::Survey { distance, .. } = &mut spec.task
+            && spec.difficulty == Difficulty::Easy
+        {
+            distance.min = 1;
+            distance.max = 1;
+        }
+    }
+    let origin = offer(&session, "survey").origin;
+    let start = session.sectors.start;
+    session.sectors.generate_station_offers(
+        start,
+        origin,
+        &session.catalog,
+        &[Difficulty::Easy, Difficulty::Medium],
+        true,
+        0,
+    );
+    let kinds: BTreeSet<_> = offers(&session)
+        .iter()
+        .map(|m| m.objective.kind())
+        .collect();
+    assert_eq!(kinds.len(), 5);
+    assert_eq!(offer(&session, "survey").difficulty(), Difficulty::Medium);
+}
+
+#[test]
+fn survey_difficulty_controls_the_sample_trip_and_pirate_chance() {
+    use Difficulty::*;
+    let mut session = fixture();
+    Arc::make_mut(&mut session.catalog)
+        .mission_specs
+        .retain(|spec| matches!(spec.task, Task::Survey { .. }));
+    let start = session.sectors.start;
+    let routes = board::routes(
+        &session.sectors.map,
+        start,
+        offer(&session, "survey").origin_position,
+    );
+    for (tier, max_count, distances, jumps, chance) in [
+        (Easy, 8, 15_000..=25_000, 0..=0, 0.0),
+        (Medium, 16, 15_000..=35_000, 0..=1, 0.5),
+        (Hard, 24, 25_000..=40_000, 1..=2, 1.0),
+    ] {
+        let mut counts = BTreeSet::new();
+        let mut fields = BTreeSet::new();
+        let mut trips = BTreeSet::new();
+        let mut risks = BTreeSet::new();
+        for round in 0..32 {
+            list_tier(&mut session, tier, round);
+            let job = offer(&session, "survey");
+            assert_eq!(job.difficulty(), tier);
+            let Task::Survey { pirate_chance, .. } = &job.spec(&session.catalog).task else {
+                unreachable!()
+            };
+            assert_eq!(*pirate_chance, chance);
+            let Objective::Survey {
+                required,
+                distance,
+                arrival,
+                risk,
+                raid,
+                ..
+            } = job.objective
+            else {
+                unreachable!()
+            };
+            let target = session.sectors.index_of(&job.destination).unwrap();
+            let route = routes[target].unwrap();
+            assert_eq!((route.jumps, route.arrival), (job.jumps, arrival));
+            assert!((3..=max_count).contains(&required));
+            assert!(distances.contains(&distance));
+            assert_eq!(risk, raid);
+            counts.insert(required);
+            fields.insert(distance);
+            trips.insert(job.jumps);
+            risks.insert(risk);
+        }
+        assert!(counts.len() > 3);
+        assert!(fields.len() > 1, "{tier:?} should vary the field");
+        assert_eq!(trips, jumps.collect());
+        assert_eq!(risks.contains(&true), tier != Easy);
+        assert_eq!(risks.contains(&false), tier != Hard);
+    }
+}
+
+#[test]
 fn offer_rotates_briefings_and_keeps_the_chosen_text_after_acceptance() {
     let mut session = fixture();
     let initial = offer(&session, "fetch");
@@ -371,7 +534,7 @@ fn offer_rotates_briefings_and_keeps_the_chosen_text_after_acceptance() {
     for completed in 0..8 {
         relist(&mut session, completed);
         let job = offer(&session, "fetch");
-        let spec = job.objective.spec(&session.catalog);
+        let spec = job.spec(&session.catalog);
         let text = job.brief.as_ref().unwrap();
         assert!(spec.long_description.contains(text));
         briefs.insert(text.clone());
@@ -623,7 +786,7 @@ fn mining_route_follows_the_next_leg_and_cancel_preserves_the_pilots_cargo() {
     let start = session.sectors.start;
     let survey = accept(&mut session, "survey");
     for spec in &mut Arc::make_mut(&mut session.catalog).mission_specs {
-        if let Task::Fetch { minerals } = &mut spec.task {
+        if let Task::Fetch { minerals, .. } = &mut spec.task {
             minerals.truncate(1);
         }
     }
@@ -815,19 +978,18 @@ fn quantities_are_seeded_and_specs_control_the_contract() {
     let spec = Arc::make_mut(&mut session.catalog)
         .mission_specs
         .iter_mut()
-        .find(|s| matches!(s.task, Task::Fetch { .. }))
+        .find(|s| s.difficulty == Difficulty::Hard && matches!(s.task, Task::Fetch { .. }))
         .unwrap();
-    spec.difficulties = vec![Difficulty::Hard];
     spec.reward = crate::specs::missions::Reward::Unicredits {
         amount: 123,
         per_jump: 2,
     };
-    let Task::Fetch { minerals } = &mut spec.task else {
+    let Task::Fetch { minerals, .. } = &mut spec.task else {
         unreachable!()
     };
     minerals.retain(|mineral| mineral.item == "opal");
-    minerals[0].item_count.hard.min = 7;
-    minerals[0].item_count.hard.max = 7;
+    minerals[0].item_count.min = 7;
+    minerals[0].item_count.max = 7;
     list_tier(&mut session, Difficulty::Hard, 0);
     let row = offer(&session, "fetch").offer(&session.sectors.map, &session.catalog, &[], None);
     assert_eq!(row.title, "Opal requisition");
@@ -905,6 +1067,223 @@ fn deliveries_require_every_issued_item_at_the_exact_station() {
     assert!(ship(&mut session).craft.cargo_contents.is_empty());
 }
 
+#[cfg(feature = "test-fixtures")]
+#[test]
+fn a_survey_prices_only_marked_rocks_and_keeps_its_terms_after_interception() {
+    let mut session = fixture();
+    list_tier(&mut session, Difficulty::Hard, 0);
+    let job = offer(&session, "survey");
+    let Objective::Survey {
+        required,
+        ref targets,
+        distance,
+        ..
+    } = job.objective
+    else {
+        unreachable!()
+    };
+    let site = job.waypoint.unwrap();
+    let map = &session.sectors.map;
+    let catalog = &session.catalog;
+    let index = map.sector_index(&job.destination).unwrap();
+    let sector = &map.sectors[index];
+    let offset = crate::game_session::sector_transit::sector_offset(index, &sector.id, catalog);
+    let mut regions =
+        crate::simulation::region_manager::RegionManager::new(sector.seed, catalog, Some(sector));
+    let field = regions
+        .fields(site, 1.0)
+        .into_iter()
+        .find(|f| f.position == site)
+        .unwrap();
+    let mut outlines = crate::simulation::asteroid_geometry::AsteroidOutlines::default();
+    let sides: usize = regions
+        .field_asteroids(&field)
+        .iter()
+        .filter_map(|rock| {
+            let id = offset + i64::from(rock.id);
+            targets[..required].contains(&id).then(|| {
+                crate::simulation::asteroid::Asteroid::from_generated(
+                    id,
+                    rock,
+                    catalog,
+                    &mut outlines,
+                )
+                .outline()
+                .points
+                .len()
+            })
+        })
+        .sum();
+    let price = job.spec(catalog).payout(job.jumps)
+        + (distance * 3 + 500) / 1_000
+        + (6 * required + sides) as u32
+        + 55;
+    let preview = job.offer(map, catalog, &[], None);
+    assert_eq!(preview.reward, price);
+    session.mission_action(1, "ACCEPT", &job.id);
+    assert_eq!(arrive(&mut session, &job), index);
+    let socket = crate::websocket::FixtureSocket::new();
+    session.accounts.get_mut(&1).unwrap().socket = Some(Client {
+        id: ClientId(1),
+        socket: socket.socket(),
+    });
+    session.prepare_npc_players(index);
+    assert_eq!(session.npc_players[0].mission_raid, Some(site));
+    session.run_npcs(index, NpcPhase::Dispatch);
+
+    let map = &session.sectors.map;
+    let mut board = MissionBoard::default();
+    let saved = serde_json::to_vec(log(&session)).unwrap();
+    board.restore(
+        serde_json::from_slice(&saved).unwrap(),
+        map,
+        &session.catalog,
+    );
+    assert_eq!(board.mission_raid(&job.destination, map, site), None);
+    let routes = board::routes(map, index, site);
+    let active = board.log.active[0].offer(map, &session.catalog, &routes, Some(Status::default()));
+    assert_eq!(active.description, preview.description);
+    assert_eq!(active.reward, price);
+}
+
+#[test]
+fn accepted_local_survey_keeps_its_medium_terms_after_a_spec_edit() {
+    use crate::specs::missions::Reward;
+
+    let mut catalog = Catalog::load().unwrap();
+    let medium = |catalog: &mut Catalog, risk: f64, count: usize, amount: u32, minutes: u32| {
+        let spec = catalog
+            .mission_specs
+            .iter_mut()
+            .find(|spec| {
+                spec.difficulty == Difficulty::Medium && matches!(spec.task, Task::Survey { .. })
+            })
+            .unwrap();
+        spec.jumps.max = 0;
+        spec.time_limit_minutes = minutes;
+        spec.reward = Reward::Unicredits {
+            amount,
+            per_jump: 0,
+        };
+        let Task::Survey {
+            asteroid_count,
+            pirate_chance,
+            ..
+        } = &mut spec.task
+        else {
+            unreachable!()
+        };
+        asteroid_count.min = count;
+        asteroid_count.max = count;
+        *pirate_chance = risk;
+    };
+    medium(&mut catalog, 1.0, 16, 900, 45);
+    let mut session = AuthoritativeSession::new(25.0, Arc::new(catalog)).unwrap();
+    dock(&mut session);
+    list_tier(&mut session, Difficulty::Medium, 0);
+    let job = accept(&mut session, "survey");
+    assert_eq!(job.jumps, 0);
+    assert!(matches!(
+        job.objective,
+        Objective::Survey {
+            required: 16,
+            risk: true,
+            raid: true,
+            ..
+        }
+    ));
+    let map = &session.sectors.map;
+    let preview = job.offer(map, &session.catalog, &[], None);
+    assert_eq!(preview.difficulty, "Medium");
+    assert!(preview.reward > 900);
+    assert_eq!(preview.minutes_left, 45);
+    let saved = serde_json::to_vec(log(&session)).unwrap();
+    let mut changed = (*session.catalog).clone();
+    medium(&mut changed, 0.0, 3, 10, 5);
+    let mut board = MissionBoard::default();
+    board.restore(serde_json::from_slice(&saved).unwrap(), map, &changed);
+    let restored = &board.log.active[0];
+    let sector = &session.sectors[session.sectors.start];
+    let status = restored.status(None, sector);
+    let routes = board::routes(map, session.sectors.start, job.origin_position);
+    let active = restored.offer(map, &changed, &routes, Some(status));
+    assert_eq!(active.difficulty, preview.difficulty);
+    assert_eq!(active.description, preview.description);
+    assert_eq!(active.minutes_left, preview.minutes_left);
+    assert_eq!(active.reward, preview.reward);
+    assert_eq!(
+        board.mission_raid(&job.destination, map, job.origin_position),
+        job.waypoint
+    );
+}
+
+#[test]
+fn survey_descriptions_round_half_kilometers_up() {
+    let session = fixture();
+    let mut job = offer(&session, "survey");
+    for (meters, expected) in [(1_499, "1km"), (1_500, "2km"), (24_500, "25km")] {
+        let Objective::Survey { distance, .. } = &mut job.objective else {
+            unreachable!()
+        };
+        *distance = meters;
+        let row = job.offer(&session.sectors.map, &session.catalog, &[], None);
+        let label = format!(", {expected} from ");
+        assert!(row.short_description.contains(&label));
+        assert!(row.description.contains(&label));
+    }
+}
+
+#[test]
+fn survey_briefs_explain_the_trip_the_sample_and_how_to_finish_a_scan() {
+    let mut session = fixture();
+    for (tier, trip, sample) in [
+        (
+            Difficulty::Easy,
+            "short flight",
+            "spot check of just 3 rocks",
+        ),
+        (Difficulty::Hard, "long trip", "full survey of 24 asteroids"),
+    ] {
+        // Pin the sample to the configured endpoint and narrow the search
+        // to real fields that qualify for the corresponding trip description.
+        let spec = Arc::make_mut(&mut session.catalog)
+            .mission_specs
+            .iter_mut()
+            .find(|spec| spec.difficulty == tier && matches!(spec.task, Task::Survey { .. }))
+            .unwrap();
+        let Task::Survey {
+            asteroid_count,
+            distance,
+            ..
+        } = &mut spec.task
+        else {
+            unreachable!()
+        };
+        if tier == Difficulty::Easy {
+            asteroid_count.max = asteroid_count.min;
+            distance.max = 20_000;
+        } else {
+            asteroid_count.min = asteroid_count.max;
+            distance.min = 30_000;
+        }
+        list_tier(&mut session, tier, 0);
+        let mut job = offer(&session, "survey");
+        for brief in &job.spec(&session.catalog).long_description {
+            job.brief = Some(brief.clone());
+            let row = job.offer(&session.sectors.map, &session.catalog, &[], None);
+            for detail in [
+                trip,
+                sample,
+                "Sweep your search light",
+                "100m",
+                &job.origin_name,
+            ] {
+                assert!(row.description.contains(detail), "{}", row.description);
+            }
+        }
+    }
+}
+
 #[test]
 fn survey_requires_the_center_then_scans_then_a_return_to_the_issuer() {
     let mut session = fixture();
@@ -912,7 +1291,7 @@ fn survey_requires_the_center_then_scans_then_a_return_to_the_issuer() {
     let site = survey.waypoint.unwrap();
     let target = arrive(&mut session, &survey);
     let credits = account(&session).credits;
-    assert!((28_000.0..=42_000.0).contains(&site.distance(survey.origin_position)));
+    assert!((15_000.0..=25_000.0).contains(&site.distance(survey.origin_position)));
     ship(&mut session).craft.object.position.x += 100.1;
     session.update_missions(target);
     assert!(matches!(
@@ -931,7 +1310,7 @@ fn survey_requires_the_center_then_scans_then_a_return_to_the_issuer() {
         Objective::Survey {
             arrived: true,
             scanned: 0,
-            required: 7..=9,
+            required: 3..=8,
             ..
         }
     ));
@@ -1018,6 +1397,36 @@ fn multiple_assignments_can_be_tracked_and_cancelled_away_from_home() {
 }
 
 #[test]
+fn older_field_surveys_keep_their_scans_and_remaining_targets() {
+    let session = fixture();
+    let job = offer(&session, "survey");
+    let mut saved = serde_json::to_value(&job).unwrap();
+    saved["objective"] = serde_json::json!({"FieldSurvey":{
+        "arrived": true, "required": 4, "scanned": 2, "targets": [123, 456]
+    }});
+    let mut restored: Mission = serde_json::from_value(saved).unwrap();
+    restored.restore_site(&session.sectors.map, &session.catalog);
+    assert_eq!(restored.waypoint, job.waypoint);
+    let Objective::Survey {
+        arrived,
+        scanned,
+        required,
+        targets,
+        distance,
+        coverage,
+        ..
+    } = restored.objective
+    else {
+        unreachable!()
+    };
+    assert!(arrived);
+    assert_eq!((scanned, required), (2, 4));
+    assert_eq!(targets, [123, 456]);
+    assert!(distance > 0);
+    assert_eq!(coverage.percent(), None);
+}
+
+#[test]
 fn old_dispatches_keep_their_cargo_and_old_surveys_get_a_field() {
     let session = fixture();
     let mut dispatch = serde_json::to_value(offer(&session, "delivery")).unwrap();
@@ -1045,7 +1454,7 @@ fn old_dispatches_keep_their_cargo_and_old_surveys_get_a_field() {
             .waypoint
             .unwrap()
             .distance(board.log.active[1].origin_position)
-            >= 28000.0
+            >= 15_000.0
     );
 }
 
@@ -1081,6 +1490,55 @@ fn previous_single_mission_and_empty_logs_load_in_the_new_format() {
 }
 
 #[tokio::test]
+async fn viewer_matches_the_station_during_play_and_after_shutdown() {
+    let mut catalog = Catalog::load().unwrap();
+    catalog.sector_generation.enabled_count = 3;
+    let catalog = Arc::new(catalog);
+    let path = std::env::temp_dir().join(format!("mission-viewer-{}", uuid::Uuid::new_v4()));
+    let db = path.join("world.sqlite");
+    let mut session = AuthoritativeSession::new(25.0, Arc::clone(&catalog)).unwrap();
+    session
+        .open_player_accounts(&db, path.join("backups"))
+        .unwrap();
+    let player = dock(&mut session);
+    session.set_name(player, "Prospector".into());
+    relist(&mut session, 2);
+    let job = accept(&mut session, "survey");
+    let expected: Vec<_> = offers(&session)
+        .iter()
+        .map(|m| m.offer(&session.sectors.map, &catalog, &[], None))
+        .collect();
+    let private_id = account(&session).player_id.clone();
+    let check = |live, players| {
+        let snapshot =
+            AuthoritativeSession::export_missions(&db, live, Arc::clone(&catalog)).unwrap();
+        assert!(!snapshot.to_string().contains(&private_id));
+        let boards = snapshot["boards"].as_array().unwrap();
+        let home = boards.iter().find(|b| b["id"] == job.origin).unwrap();
+        assert_eq!(home["offers"], serde_json::to_value(&expected).unwrap());
+        assert_eq!(home["active"].as_array().unwrap().len(), 1);
+        assert_eq!(home["active"][0]["id"], job.id);
+        assert_eq!(home["active"][0]["pilot"], "Prospector");
+        assert_eq!(home["round"], 2);
+        assert_eq!(home["players"], players);
+        assert!(boards.iter().any(|b| b["sector"] != home["sector"]
+            && b["round"] == 0
+            && !b["offers"].as_array().unwrap().is_empty()));
+    };
+    let live = session.mission_snapshot();
+    assert!(!live.to_string().contains(&private_id));
+    check(Some(live), 1);
+    assert_eq!(session.sectors.indices().count(), 1);
+    session
+        .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
+        .await
+        .unwrap();
+    drop(session);
+    check(None, 0);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[tokio::test]
 async fn assignments_survive_a_restart_and_sealed_cargo_fails_on_ship_loss() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let path = std::env::temp_dir().join(format!("unicorn-missions-{}", uuid::Uuid::new_v4()));
@@ -1103,6 +1561,9 @@ async fn assignments_survive_a_restart_and_sealed_cargo_fails_on_ship_loss() {
     };
     assert!(items.len() > 1);
     assert_eq!(items.len(), shipment.slots);
+    // The world clock advances while the station's round stays at 2.
+    session.leave_world(1, Instant::now());
+    advance_to_round(&mut session, 3);
     session
         .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
         .await
@@ -1155,8 +1616,10 @@ async fn assignments_survive_a_restart_and_sealed_cargo_fails_on_ship_loss() {
 fn bounty_waypoints_mark_distant_fields_even_for_legacy_assignments() {
     let mut session = fixture();
     let start = session.sectors.start;
-    for tier in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard] {
-        let jumps = tier.jumps();
+    for (jumps, tier) in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard]
+        .into_iter()
+        .enumerate()
+    {
         list_tier(&mut session, tier, jumps as u64);
         let mut mission = offer(&session, "bounty");
         assert_eq!(mission.jumps, jumps);
@@ -1278,7 +1741,11 @@ fn hard_delivery_raid_is_spent_at_the_intermediate_gate_even_after_reload() {
     session.mission_action(1, "ACCEPT", &job.id);
     let map = &session.sectors.map;
     let board = &account(&session).missions;
-    assert!(board.delivery_raid(&job.origin_sector, map).is_none());
+    assert!(
+        board
+            .mission_raid(&job.origin_sector, map, Vector::ZERO)
+            .is_none()
+    );
 
     let routes = board::routes(map, start, job.origin_position);
     let destination = map.sector_index(&job.destination).unwrap();
@@ -1292,7 +1759,7 @@ fn hard_delivery_raid_is_spent_at_the_intermediate_gate_even_after_reload() {
     let exit = board::routes(map, middle, Vector::ZERO)[destination]
         .unwrap()
         .first_gate;
-    assert_eq!(board.delivery_raid(sector, map), Some(exit));
+    assert_eq!(board.mission_raid(sector, map, Vector::ZERO), Some(exit));
 
     // Approach the onward gate. The fixture has no WebSocket.
     job.destination.clone_from(sector);
@@ -1301,7 +1768,7 @@ fn hard_delivery_raid_is_spent_at_the_intermediate_gate_even_after_reload() {
     session.prepare_npc_players(middle);
     let pilot = &mut session.npc_players[0];
     pilot.connected = true;
-    pilot.delivery_raid = Some(exit);
+    pilot.mission_raid = Some(exit);
     session.run_npcs(middle, NpcPhase::Dispatch);
 
     let board = &account(&session).missions;
@@ -1316,12 +1783,12 @@ fn hard_delivery_raid_is_spent_at_the_intermediate_gate_even_after_reload() {
     assert_eq!(restored.log.active[0].id, job.id);
     assert!(
         restored
-            .delivery_raid(&map.sectors[middle].id, map)
+            .mission_raid(&map.sectors[middle].id, map, Vector::ZERO)
             .is_none()
     );
     assert!(
         restored
-            .delivery_raid(&map.sectors[destination].id, map)
+            .mission_raid(&map.sectors[destination].id, map, Vector::ZERO)
             .is_none()
     );
 }

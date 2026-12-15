@@ -120,19 +120,6 @@ impl Controller {
         if fragments.is_empty() {
             return None;
         }
-        let priority = |rock: &Asteroid| {
-            let body = &rock.object;
-            let offset = body.position - ship.position;
-            let angle = crate::npc::shared::steering::heading_error(
-                offset.y.atan2(offset.x) - ship.rotation,
-            );
-            offset.length() - body.radius + angle.abs() * 22.0 + body.health * 0.38
-        };
-        fragments.sort_unstable_by(|a, b| {
-            priority(a)
-                .total_cmp(&priority(b))
-                .then_with(|| a.object.id.cmp(&b.object.id))
-        });
         let craft = environment.ship(self.ship_id)?;
         let active = cleanup
             .target
@@ -178,6 +165,19 @@ impl Controller {
         }
         cleanup.flank = None;
 
+        let priority = |rock: &Asteroid| {
+            let body = &rock.object;
+            let offset = body.position - ship.position;
+            let angle = crate::npc::shared::steering::heading_error(
+                offset.y.atan2(offset.x) - ship.rotation,
+            );
+            offset.length() - body.radius + angle.abs() * 22.0 + body.health * 0.38
+        };
+        fragments.sort_unstable_by(|a, b| {
+            priority(a)
+                .total_cmp(&priority(b))
+                .then_with(|| a.object.id.cmp(&b.object.id))
+        });
         // Keep working the current piece while its approach still makes
         // progress. Try a different face before moving on to another piece.
         for rock in active.into_iter().chain(

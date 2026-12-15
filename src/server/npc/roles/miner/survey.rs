@@ -121,6 +121,10 @@ pub(super) struct ScanApproach {
 }
 
 impl ScanApproach {
+    pub(super) fn has_aimed_at(&self, id: i64) -> bool {
+        self.target() == Some(id) && self.remaining != usize::MAX
+    }
+
     pub(super) fn target(&self) -> Option<i64> {
         (self.id != 0).then_some(self.id)
     }
@@ -228,23 +232,21 @@ impl Controller {
         environment: &impl MinerEnvironment,
         catalog: &Catalog,
     ) {
-        let object = &ship.craft.object;
         for light in search_beams(ship).filter(|light| light.active) {
-            let origin = object.position + rotate_point(light.offset, object.rotation);
-            for rock in environment
-                .asteroids()
-                .filter(|rock| light.in_range(origin, rock))
+            let beam = environment.trace_light(ship, &light);
+            for rock in beam
+                .rock_ids()
+                .filter_map(|id| environment.asteroid(id))
+                .filter(|rock| !rock.exposed_contents())
             {
-                for (local, part) in
-                    light.illuminated(origin, object.rotation, rock, catalog, |from, to, id| {
-                        environment.clear_view(from, to, id)
-                    })
-                {
-                    self.survey.record(
-                        rock,
-                        local,
-                        part.contents.iter().any(|&r| wanted(r, catalog)),
-                    );
+                if !self.already_surveyed(rock) {
+                    for (local, part) in beam.illuminated(rock, catalog) {
+                        self.survey.record(
+                            rock,
+                            local,
+                            part.contents.iter().any(|&r| wanted(r, catalog)),
+                        );
+                    }
                 }
                 self.remember_surveyed_asteroid(rock, ship.cargo_space, catalog);
             }
@@ -357,7 +359,10 @@ impl Controller {
                 let contents = if let Some(parts) = rock.segments() {
                     &parts
                         .iter()
-                        .find(|part| matches(center_of(&part.outline), &part.contents))?
+                        .find(|part| {
+                            !part.contents.is_empty()
+                                && matches(center_of(&part.outline), &part.contents)
+                        })?
                         .contents
                 } else if matches(center_of(rock.outline()), &rock.contents) {
                     &rock.contents

@@ -149,7 +149,8 @@ pub struct GalacticMap {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(serde::Deserialize))]
-#[cfg_attr(test, serde(rename_all = "camelCase"))]
+#[cfg_attr(any(test, feature = "mission-viewer"), derive(serde::Serialize))]
+#[cfg_attr(any(test, feature = "mission-viewer"), serde(rename_all = "camelCase"))]
 pub struct MissionOffer {
     pub id: String,
     pub kind: String,

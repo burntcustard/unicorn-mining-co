@@ -24,6 +24,7 @@ use tokio::time::timeout;
 pub enum Action {
     Reset,
     Resume,
+    Missions,
     CpuProfile(u8),
 }
 
@@ -194,7 +195,10 @@ async fn dispatch(
     sender: mpsc::Sender<Call>,
 ) -> Response {
     let path = request.uri().path();
-    if !matches!(path, "/reset-world" | "/resume-world" | "/cpu-profile") {
+    if !matches!(
+        path,
+        "/reset-world" | "/resume-world" | "/cpu-profile" | "/missions"
+    ) {
         return StatusCode::NOT_FOUND.into_response();
     }
     if request.method() != Method::POST {
@@ -215,6 +219,7 @@ async fn dispatch(
     let action = match path {
         "/reset-world" => Action::Reset,
         "/resume-world" => Action::Resume,
+        "/missions" => Action::Missions,
         _ => {
             let seconds = request.uri().query().and_then(|query| {
                 let value = query
@@ -246,6 +251,7 @@ pub async fn request(database: &Path, action: Action) -> crate::Result<()> {
     let path = match action {
         Action::Reset => "/reset-world".into(),
         Action::Resume => "/resume-world".into(),
+        Action::Missions => "/missions".into(),
         Action::CpuProfile(seconds) => format!("/cpu-profile?seconds={seconds}"),
     };
     let deadline = Duration::from_secs(if profiling { 90 } else { 20 });

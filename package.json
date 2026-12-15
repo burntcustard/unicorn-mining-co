@@ -51,6 +51,7 @@
     "test:server": "node scripts/test-server.ts",
     "test:ui": "node --import ./scripts/register-typescript.ts scripts/check-ui.ts",
     "tool:font-viewer": "vite --config src/tools/font-viewer/vite.config.ts",
+    "tool:mission-viewer": "vite --config src/tools/mission-viewer/vite.config.ts",
     "tool:module-viewer": "vite --config src/tools/module-viewer/vite.config.ts",
     "tool:object-viewer": "vite --config src/tools/game-object-viewer/vite.config.ts",
     "tool:sound-editor": "vite --config src/tools/sound-editor/vite.config.ts",

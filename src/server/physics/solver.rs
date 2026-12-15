@@ -23,7 +23,6 @@ pub(super) struct Solver {
     stack: Vec<BodyId>,
     bodies: Vec<BodyId>,
     contacts: Vec<ContactId>,
-    isolated: Vec<BodyId>,
 }
 
 impl Solver {
@@ -34,7 +33,6 @@ impl Solver {
     }
 
     pub fn solve_world<T>(&mut self, world: &mut World<T>, step: TimeStep) {
-        self.isolated.clear();
         for index in (0..world.active_bodies.len()).rev() {
             let seed = world.active_bodies[index];
             let body = world.bodies.get_mut(&seed).expect("active body is live");
@@ -43,7 +41,10 @@ impl Solver {
             }
             body.island = true;
             if body.solver_contacts.is_empty() {
-                self.isolated.push(seed);
+                // No constraint in another island can affect this body.
+                prepare_body(body, false);
+                integrate(body, step.dt, world.rules);
+                finish_body(body);
                 continue;
             }
             self.clear();
@@ -73,12 +74,6 @@ impl Solver {
             self.solve_island(world, step);
         }
         self.clear();
-        for id in self.isolated.drain(..) {
-            let body = world.bodies.get_mut(&id).expect("isolated body is live");
-            prepare_body(body, false);
-            integrate(body, step.dt, world.rules);
-            finish_body(body);
-        }
     }
 
     fn prepare_island<T>(&self, world: &mut World<T>, toi: bool) {
@@ -178,12 +173,10 @@ impl Solver {
         world.toi_unsorted = false;
         world.toi_pending.clear();
         world.toi_ready.clear();
-        world.collecting_toi = true;
-        for id in world.active_bodies.iter().rev() {
-            let body = world.bodies.get_mut(id).expect("active body is live");
-            body.island = false;
-            body.sweep.alpha0 = 0.0;
+        if world.contacts.len() == 0 {
+            return;
         }
+        world.collecting_toi = true;
         world.start_toi_candidates();
         loop {
             self.evaluate_toi_candidates(world);
@@ -280,11 +273,6 @@ impl Solver {
             self.solve_island_toi(world, substep, seed);
             world.toi_revision += 1;
             for &body in &self.bodies {
-                world
-                    .bodies
-                    .get_mut(&body)
-                    .expect("TOI body is live")
-                    .island = false;
                 world.synchronize_fixtures(body);
                 for index in (0..world.bodies[&body].contacts.len()).rev() {
                     let id = world.bodies[&body].contacts[index];
@@ -395,6 +383,7 @@ impl Solver {
 
 fn prepare_body(body: &mut Body, toi: bool) {
     if !toi {
+        body.sweep.alpha0 = 0.0;
         body.sweep.c0 = body.sweep.c;
         body.sweep.a0 = body.sweep.a;
     }

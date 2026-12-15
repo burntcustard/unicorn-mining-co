@@ -27,6 +27,7 @@ import { mustang } from '${process.cwd()}/src/specs/ships/mustang.ts';
 import { flight } from '${process.cwd()}/src/specs/control-ship.ts';
 import { fitsOf, cargoMenuEntriesOf, readyDelivery, tradeName, isMissionCargo } from '${process.cwd()}/src/client/ui/docked-model.ts';
 import { tradeKey, missionTime } from '${process.cwd()}/src/client/ui/components/dock/format.ts';
+import { MissionPanel } from '${process.cwd()}/src/client/ui/components/dock/mission-panel.tsx';
 import { missionState } from '${process.cwd()}/src/client/network/mission-actions.ts';
 import { applyCraftAction } from '${process.cwd()}/src/client/network/craft-actions.ts';
 
@@ -282,6 +283,15 @@ assert(applyCraftAction(carrier,{action:'sell',objectIds:[92]}), 'unassigned dia
 assert.deepEqual(carrier.cargoContents.map(item=>item.id), [91,93]);
 assert.deepEqual([1,60,105].map(missionTime), ['1 min','1h','1h 45min']);
 missionState.active = [];
+const mission = {cargoSlots: 2, minutesLeft: 45, reward: 180};
+const preview = MissionPanel({mission, preview: 'offer'});
+assert.match(preview, /<button[^>]* disabled[^>]*>Accept mission</);
+assert.match(preview, />2 required</);
+assert.match(preview, />Time limit</);
+assert.match(preview, />180[$]</);
+const accepted = MissionPanel({mission, preview: 'accepted'});
+assert.match(accepted, />Time remaining</);
+assert.doesNotMatch(accepted, /<button/);
 assert.deepEqual(cargoMenuEntriesOf(carrier),[[diamondSpec,2]], 'a recovered diamond from another pilot is ordinary cargo');
 const beforeSale=player.credits;
 applyCraftAction(ship,{action:'sell',objectIds:[bought.id]});

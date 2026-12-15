@@ -1089,6 +1089,11 @@ litRock.position = Vec.add(
   remotePose.position,
   Vec.create(Math.cos(remotePose.rotation) * 100, Math.sin(remotePose.rotation) * 100),
 );
+litRock.renderContents[0].position = litRock.position;
+litRock.renderContents.push({
+  position: Vec.add(litRock.position, Vec.create(0, 18)),
+  render() { assert.fail('this item is wholly outside the illuminated slice'); },
+});
 const unlitRock = {
   ...litRock,
   id: 12346,

@@ -90,6 +90,10 @@ impl WorkEnvironment for WorldAccess<'_, '_> {
             && pilot.careful()
             && self.share_planning(id);
         let context = self.state.flight_context(running, id, movement);
+        let target = running.world.entity(movement.ignore_id)?.model.object();
+        if !pilot.pickup_search_due(context, target, shared) {
+            return None;
+        }
         let mut forecast = pickup_forecast(running, context.ship, id, movement.ignore_id, true)?;
         forecast.shared_search = shared;
         verify_pickup(pilot, context, &mut forecast, movement, requirement)

@@ -4,7 +4,7 @@ use super::*;
 
 impl Mission {
     pub(super) fn start_timer(&mut self, world: &World) {
-        let minutes = self.objective.spec(&world.catalog).time_limit_minutes;
+        let minutes = self.spec(&world.catalog).time_limit_minutes;
         let step = world.catalog.simulation.simulation_step;
         self.expires_at = world.tick + (f64::from(minutes) * 60.0 / step).ceil() as u64;
     }
@@ -74,8 +74,15 @@ impl Mission {
                 }
             }
             Objective::Survey {
-                required, scanned, ..
+                required,
+                scanned,
+                coverage,
+                ..
             } => Status {
+                // Save every advance, but avoid resending the mission log for every sample.
+                sweep: coverage
+                    .current()
+                    .zip(coverage.percent().map(|percent| percent / 5)),
                 ready: scanned >= required && at_origin,
                 ..status
             },
@@ -241,6 +248,7 @@ impl Account {
             if m.destination != sector.sector.id {
                 continue;
             }
+            let difficulty = m.difficulty();
             match &mut m.objective {
                 Objective::Fetch { mined, .. } => {
                     if let Some(current) = entity {
@@ -269,31 +277,54 @@ impl Account {
                     targets,
                     required,
                     scanned,
+                    coverage,
+                    positions,
+                    ore_targets,
+                    distance,
+                    arrival,
+                    ..
                 } => {
                     let remaining = required.saturating_sub(*scanned);
                     if remaining == 0 {
                         continue;
                     }
-                    let before = (*arrived, targets.len());
                     if targets.len() < remaining {
-                        let origin = m.waypoint.unwrap_or(m.origin_position);
-                        if periodic
-                            && let Some((site, ids)) =
-                                survey::replacement(sector, origin, remaining)
-                        {
-                            *arrived = false;
-                            *targets = ids;
-                            m.waypoint = Some(site);
+                        if !periodic {
+                            continue;
                         }
+                        let Some(site) = survey::replacement(
+                            sector,
+                            survey::Search {
+                                arrival: *arrival,
+                                previous: m.waypoint,
+                                required: remaining,
+                                difficulty,
+                            },
+                        ) else {
+                            continue;
+                        };
+                        *arrived = false;
+                        *targets = site.targets;
+                        *positions = site.positions;
+                        *ore_targets = site.ore_targets;
+                        *distance = site.distance;
+                        *coverage = Default::default();
+                        m.waypoint = Some(site.center);
                     } else if let Some(site) = m.waypoint {
                         if *arrived {
-                            *scanned +=
-                                survey::scan(sector, self.ship_id, site, targets, remaining);
+                            let before = targets.len();
+                            changed |= survey::scan(sector, self.ship_id, site, &mut m.objective);
+                            if let Objective::Survey { targets, .. } = &m.objective
+                                && targets.len() == before
+                            {
+                                continue;
+                            }
+                        } else if survey::reached(sector, self.ship_id, site, difficulty) {
+                            *arrived = true;
                         } else {
-                            *arrived = survey::reached(sector, self.ship_id, site);
+                            continue;
                         }
-                    }
-                    if before == (*arrived, targets.len()) {
+                    } else {
                         continue;
                     }
                 }

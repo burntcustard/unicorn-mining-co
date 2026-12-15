@@ -102,7 +102,7 @@ pub struct PilotView {
     pub connected: bool,
     pub encounter_after: u64,
     pub bounty: Option<Bounty>,
-    pub delivery_raid: Option<Vector>,
+    pub mission_raid: Option<Vector>,
     pub ship: ShipView,
 }
 

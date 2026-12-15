@@ -3075,9 +3075,40 @@ checkUi: try {
       'tooltip',
       'map',
     ].entries()) {
+      if (mode === 2) {
+        await check(`fixture.applyMissionAction('ACCEPT', 'survey-1')`);
+      }
+
       await check(`fixture.showHudLayout(${mode})`);
       await check('document.fonts.ready.then(() => true)');
       await pause(300);
+
+      if (mode === 2) {
+        assert(
+          await check(`(() => {
+            const chat = document.querySelector('.chat-panel');
+            const log = chat.querySelector('.chat-log');
+            const mission = document.querySelector('.hud-mission');
+            const gap = parseFloat(getComputedStyle(chat.parentElement).rowGap);
+            const belowChat = () => {
+              const panel = mission.getBoundingClientRect();
+              const box = chat.getBoundingClientRect();
+              return panel.height > 0 && panel.left === box.left && panel.width === box.width &&
+                Math.abs(panel.top - box.bottom - gap) < 0.1;
+            };
+            log.hidden = true;
+            const empty = belowChat();
+            log.hidden = false;
+            const message = log.firstElementChild;
+            const single = belowChat();
+            log.append(...Array.from({length: 10}, () => message.cloneNode(true)));
+            const full = log.scrollHeight > log.clientHeight && belowChat();
+            log.replaceChildren(message);
+            return empty && single && full;
+          })()`),
+          'the tracked mission stays directly below the left edge of chat as messages arrive',
+        );
+      }
 
       if (mode === 3) {
         assert(
@@ -3394,6 +3425,10 @@ checkUi: try {
       }
 
       await check('fixture.hideHudLayout()');
+
+      if (mode === 2) {
+        await check(`fixture.applyMissionAction('ABANDON', 'survey-1')`);
+      }
     }
 
     console.log(
@@ -4213,7 +4248,7 @@ checkUi: try {
           && row.textContent.includes(['Easy', 'Medium', 'Medium', 'Hard', 'Easy'][i])
           && row.textContent.includes(['Axius', 'Mentor', 'Mentor', 'Dolon', 'Axius'][i])
           && row.querySelector('.text-xs.text-muted').textContent === ['Local','1 jump','1 jump','2 jumps','Local'][i]
-          && row.textContent.includes('1h limit')
+          && !row.textContent.includes('limit')
           && row.querySelector('.dock-mission-description').textContent
           && row.scrollWidth <= row.clientWidth)
         && rows[0].textContent.includes('300$');
@@ -4256,7 +4291,7 @@ checkUi: try {
         && panel.querySelector('[data-location]').textContent === 'Unicorn Mining Co.'
         && panel.querySelector('[data-category]').textContent === 'Medium'
         && panel.textContent.includes('Time limit') && panel.textContent.includes('1h')
-        && icon.getAttribute('data-mission-icon') === '${bounty.ships.medium}'
+        && icon.getAttribute('data-mission-icon') === '${bounty.difficulties.medium.ship}'
         && panel.querySelector('[data-description]').textContent.includes('Silas Rook patrols the marked asteroid field in Mentor')
         && icon.clientWidth > 100 && icon.getContext('2d').getImageData(0, 0, icon.width, icon.height).data.some(value => value);
     })()`,

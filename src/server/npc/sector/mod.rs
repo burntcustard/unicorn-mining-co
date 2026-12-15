@@ -44,7 +44,7 @@ pub struct NpcPlayer {
     pub encounter_after: u64,
     pub in_sector: bool,
     pub bounty: Option<Bounty>,
-    pub delivery_raid: Option<Vector>,
+    pub mission_raid: Option<Vector>,
 }
 
 pub struct NpcMessage {
@@ -117,7 +117,7 @@ impl SectorNpcs {
         self.access.launch_miners = enabled;
     }
 
-    /// Return couriers intercepted this tick so their contracts can record the encounter.
+    /// Return pilots intercepted this tick so their contracts can record the encounter.
     pub fn dispatch(&mut self, world: NpcWorld<'_>) -> Vec<i64> {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut access = WorldAccess::new(world, &mut self.access);

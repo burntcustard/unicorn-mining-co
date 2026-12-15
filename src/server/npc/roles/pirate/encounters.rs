@@ -50,11 +50,11 @@ impl Manager {
             .pilots()
             .filter(|player| player.connected && player.ship.available())
             .filter_map(|mut player| {
-                player.delivery_raid = player.delivery_raid.filter(|destination| {
+                player.mission_raid = player.mission_raid.filter(|destination| {
                     !player.ship.launching
                         && player.ship.motion.position.distance(*destination) <= 4000.0
                 });
-                (player.delivery_raid.is_some()
+                (player.mission_raid.is_some()
                     || player.bounty.is_some()
                     || player.ship.mined_cargo_value > rules.cargo_value_threshold
                         && tick >= player.encounter_after)
@@ -62,9 +62,9 @@ impl Manager {
             })
             .collect();
         for player in players {
-            // The delivery contract records its own one-off raid. Don't let an
+            // Each contract records its own one-off raid. Don't let an
             // unrelated patrol or mined-cargo encounter prevent interception.
-            let raid = player.delivery_raid;
+            let raid = player.mission_raid;
             let target = player.bounty.as_ref().filter(|_| raid.is_none());
             if raid.is_none()
                 && self.pirates.iter().any(|npc| {

@@ -6,7 +6,7 @@ import { simulationStep } from '../../../specs/simulation';
 import { MissionList, difficultyColors } from '../components/dock/mission-list';
 import { MissionPanel } from '../components/dock/mission-panel';
 import { MissionIcon } from '../components/dock/mission-icon';
-import { drawMissionAsteroids } from './mission-asteroids';
+import { drawMissionIcon, showroomShip } from './showroom';
 import { ShipStats } from '../components/dock/ship-stats';
 import { ShipRow } from '../components/dock/ship-row';
 import { OwnedShips } from '../components/dock/owned-ships';
@@ -61,7 +61,6 @@ import {
   type ModuleCategory,
 } from '../../../specs/modules/categories';
 import type { ItemSpec } from '../../../specs/items/types';
-import { itemIds, itemTypes } from '../../../specs/items';
 import { type Shades } from '../../types';
 import { reconcileRows } from '../../utilities/reconcile-rows';
 import { playNavigationSound } from '../../audio/sound-loader';
@@ -75,7 +74,6 @@ import type { MissionAction, MissionOffer } from '../../protocol/network';
 import { Ship } from '../../objects/ship';
 import { Item } from '../../objects/item';
 import { shipSpecsById, type ShipId } from '../../../specs/ships';
-import { moduleTypesById } from '../../objects/modules';
 
 const tabContent = new Map([
   [
@@ -165,23 +163,6 @@ const createDocked = () => {
   const saleDialog = query<HTMLDialogElement>('#ship-sale-dialog');
   const renameDialog = query<HTMLDialogElement>('#rename-dialog');
   const renameInput = query<HTMLInputElement>('#ship-name');
-  const showroom = new Map<ShipId, Ship>();
-
-  const showroomShip = (id: ShipId) => {
-    let ship = showroom.get(id);
-
-    if (!ship) {
-      ship = new Ship({ shipType: id });
-      shipSpecsById
-        .get(id)
-        .initialLoadout.forEach(({ mount, module }) =>
-          ship.fit(new (moduleTypesById.get(module))(), ship.mounts[mount]),
-        );
-      showroom.set(id, ship);
-    }
-
-    return ship;
-  };
 
   const selectedHangarShip = () =>
     player.ships.find((ship) => selection.key === `owned:${ship.id}`);
@@ -291,21 +272,7 @@ const createDocked = () => {
     if (selection.tab === 'missions') {
       root
         .querySelectorAll<HTMLCanvasElement>('[data-mission-icon]')
-        .forEach((canvas) => {
-          const icon = canvas.getAttribute('data-mission-icon');
-
-          if (shipSpecsById.has(icon as ShipId)) {
-            shipPreview.shipThumbnail(canvas, showroomShip(icon as ShipId), {
-              zoom: icon === 'courser' ? 1.55 : 1.15,
-            });
-          } else if (icon === 'survey' || icon === 'clear') {
-            drawMissionAsteroids(canvas, icon);
-          } else {
-            const item = itemTypes[itemIds.findIndex((id) => id === icon)];
-
-            if (item) shipPreview.itemThumbnail(canvas, item);
-          }
-        });
+        .forEach(drawMissionIcon);
     }
 
     root
@@ -314,7 +281,7 @@ const createDocked = () => {
         const key = element.closest('button').value;
         const ship = key.startsWith('owned:')
           ? player.ships.find((ship) => key === `owned:${ship.id}`)
-          : showroom.get(key.slice('offer:'.length) as ShipId);
+          : showroomShip(key.slice('offer:'.length) as ShipId);
 
         if (ship) shipPreview.shipThumbnail(element, ship);
       });
@@ -399,8 +366,6 @@ const createDocked = () => {
       offers
         .map((offer) => {
           const name = shipSpecsById.get(offer.ship).name;
-
-          showroomShip(offer.ship);
 
           return ShipRow({
             id: `offer:${offer.ship}`,

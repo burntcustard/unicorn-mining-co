@@ -236,6 +236,10 @@ impl RegionManager {
         self.removed.contains(&id)
     }
 
+    pub(crate) fn removed_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.removed.iter().copied()
+    }
+
     /// Pick a prospecting waypoint inside a nearby field, even when its rocks
     /// are beyond the observer's streaming range.
     pub(crate) fn mining_field(

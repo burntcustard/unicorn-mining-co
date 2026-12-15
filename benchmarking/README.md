@@ -33,7 +33,8 @@ local, one-jump and two-jump clearance jobs.
 
 Each case starts a fresh seed-25 session at the nearest station. The fixture
 uses the normal offer generator with the case’s difficulty and cargo variant
-so it can also exercise hard jobs at the starting station. It equips a Mustang
+so it can also exercise hard jobs at the starting station. Survey cases
+pin the jump count within that difficulty’s allowed range. It equips a Mustang
 with a 2A power plant and laser turret. On deliveries the pilot uses the
 turret to defend the ship while flying the route. For bounties it swaps
 the cargo hatches for two fixed lasers and follows the field marker until

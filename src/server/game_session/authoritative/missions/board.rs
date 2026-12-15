@@ -62,11 +62,11 @@ fn duration(seconds: u64) -> String {
 }
 
 impl MissionSpec {
-    pub(super) fn bounty_ship(&self, difficulty: Difficulty) -> &str {
-        let Task::Bounty { ships, .. } = &self.task else {
+    pub(super) fn bounty_ship(&self) -> &str {
+        let Task::Bounty { ship, .. } = &self.task else {
             unreachable!()
         };
-        ships.get(difficulty)
+        ship
     }
 
     pub(super) fn payout(&self, jumps: usize) -> u32 {
@@ -86,29 +86,31 @@ impl Objective {
             Self::Clear { .. } => "clear",
         }
     }
+}
 
+impl Mission {
     pub(super) fn spec<'a>(&self, catalog: &'a Catalog) -> &'a MissionSpec {
+        let difficulty = self.difficulty();
         catalog
             .mission_specs
             .iter()
             .find(|spec| {
-                matches!(
-                    (self, &spec.task),
-                    (Self::Fetch { .. }, Task::Fetch { .. })
-                        | (Self::Bounty { .. }, Task::Bounty { .. })
-                        | (Self::Deliver { .. }, Task::Delivery { .. })
-                        | (
-                            Self::Survey { .. } | Self::LegacySurvey,
-                            Task::Survey { .. }
-                        )
-                        | (Self::Clear { .. }, Task::Clear { .. })
-                )
+                spec.difficulty == difficulty
+                    && matches!(
+                        (&self.objective, &spec.task),
+                        (Objective::Fetch { .. }, Task::Fetch { .. })
+                            | (Objective::Bounty { .. }, Task::Bounty { .. })
+                            | (Objective::Deliver { .. }, Task::Delivery { .. })
+                            | (
+                                Objective::Survey { .. } | Objective::LegacySurvey,
+                                Task::Survey { .. }
+                            )
+                            | (Objective::Clear { .. }, Task::Clear { .. })
+                    )
             })
             .expect("catalog includes every mission type")
     }
-}
 
-impl Mission {
     pub(super) fn difficulty(&self) -> Difficulty {
         self.difficulty.unwrap_or(match self.jumps {
             0 => Difficulty::Easy,
@@ -119,7 +121,7 @@ impl Mission {
 
     pub(super) fn reward(&self, catalog: &Catalog) -> u32 {
         self.reward
-            .unwrap_or_else(|| self.objective.spec(catalog).payout(self.jumps))
+            .unwrap_or_else(|| self.spec(catalog).payout(self.jumps))
     }
 
     pub(super) fn offer(
@@ -138,8 +140,9 @@ impl Mission {
             bonus_left,
             bonus,
             unload,
+            ..
         } = status;
-        let spec = self.objective.spec(catalog);
+        let spec = self.spec(catalog);
         let sector = &map.sector(&self.destination).unwrap().name;
         let home = &map.sector(&self.origin_sector).unwrap().name;
         let origin = if self.origin_name.is_empty() {
@@ -198,7 +201,7 @@ impl Mission {
                 }
             }
             Objective::Bounty { pirate, loadout } => {
-                let hull = spec.bounty_ship(self.difficulty());
+                let hull = spec.bounty_ship();
                 let name = &catalog.ship_specs[hull].name;
                 let article = if name.starts_with(['A', 'E', 'I', 'O', 'U']) {
                     "an"
@@ -269,13 +272,50 @@ impl Mission {
                 required,
                 scanned,
                 arrived,
+                distance,
+                risk,
+                coverage,
                 ..
             } => {
                 let Task::Survey { range, .. } = spec.task else {
                     unreachable!()
                 };
+                let from = if self.jumps == 0 {
+                    origin
+                } else {
+                    "the arrival gate"
+                };
+                let sample = match *required {
+                    3 => "a spot check of just 3 rocks".into(),
+                    18.. => format!("a full survey of {required} asteroids"),
+                    _ => format!("scans of {required} asteroids"),
+                };
+                let scope = match *distance {
+                    1..=20_000 => format!("It’s a short flight. We need {sample}."),
+                    30_000.. => format!("It’s a long trip out there for {sample}."),
+                    _ => format!("We need {sample}."),
+                };
+                let distance = if *distance == 0 {
+                    // Older accepted surveys did not record their outbound leg.
+                    String::new()
+                } else {
+                    let km = (u64::from(*distance) + 500) / 1_000;
+                    format!(", {km}km from {from}")
+                };
+                let (risk, warning) = if *risk {
+                    (
+                        " Pirate risk.",
+                        " Pirates may intercept you at the field. Hazard pay included.",
+                    )
+                } else {
+                    ("", "")
+                };
                 values.extend([
                     ("{range}", range.to_string()),
+                    ("{scope}", scope),
+                    ("{distance}", distance),
+                    ("{risk}", risk.into()),
+                    ("{warning}", warning.into()),
                     ("{asteroidCount}", required.to_string()),
                 ]);
                 if scanned >= required {
@@ -283,7 +323,13 @@ impl Mission {
                     waypoint = Some(self.origin_position);
                     format!("Return the survey to {origin} in {home}")
                 } else if *arrived {
-                    format!("Reveal marked asteroids with your search light ({scanned}/{required})")
+                    let mut progress = format!(
+                        "Scan marked asteroids with your search light ({scanned}/{required})"
+                    );
+                    if let Some(percent) = coverage.percent() {
+                        progress.push_str(&format!(" - current scan {percent}%"));
+                    }
+                    progress
                 } else {
                     format!("Fly within {range}m of the field center in {sector}")
                 }

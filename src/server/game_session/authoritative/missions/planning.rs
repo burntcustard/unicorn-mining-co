@@ -2,13 +2,32 @@
 
 use crate::game_session::sector_transit::sector_offset;
 use crate::simulation::region_manager::RegionManager;
-use crate::specs::missions::{CountRange, MissionSpec, Shipment};
+use crate::specs::missions::{CountRange, Destination, MissionSpec, Shipment};
 
 use super::board::{Route, routes};
 use super::*;
 
 fn count(range: &CountRange, random: &mut SeededRandom) -> usize {
     range.min + (random.next_float() * (range.max - range.min + 1) as f64) as usize
+}
+
+impl survey::Site {
+    fn assignment(self, required: usize, risk: bool) -> Objective {
+        Objective::Survey {
+            required,
+            scanned: 0,
+            arrived: false,
+            targets: self.targets,
+            positions: self.positions,
+            ore_targets: self.ore_targets,
+            found_ore: false,
+            arrival: self.arrival,
+            distance: self.distance,
+            risk,
+            raid: risk,
+            coverage: Default::default(),
+        }
+    }
 }
 
 // Diamond and opal are inclusions in mixed fields. Check the generated contents
@@ -18,8 +37,9 @@ fn prospect(
     arrival: Vector,
     resource: i32,
     required: usize,
+    distance: f64,
 ) -> Option<Vector> {
-    let mut fields = regions.fields(arrival, 32_000.0);
+    let mut fields = regions.fields(arrival, distance);
     fields.retain(|f| f.resource == resource || f.resource > 3);
     fields.sort_by_key(|f| {
         (
@@ -51,7 +71,6 @@ pub(super) fn profile(seed: u32) -> &'static [Difficulty] {
 
 struct Plan<'a> {
     spec: &'a MissionSpec,
-    difficulty: Difficulty,
     variant: usize,
 }
 
@@ -89,7 +108,7 @@ impl Sectors {
             catalog,
             tiers,
             starter,
-            offer_round(self.tick, catalog),
+            self[index].offer_round,
         );
     }
 
@@ -102,18 +121,35 @@ impl Sectors {
         starter: bool,
         round: u64,
     ) {
-        let start = &self[index];
-        let station = start.running.world.entity(origin).unwrap().model.object();
+        let start = &mut self[index];
+        let offset = start.regions.id_offset;
+        let (name, position) = if let Some(entity) = start.running.world.entity(origin) {
+            let station = entity.model.object();
+            (station.name.clone(), station.position)
+        } else {
+            // A viewer can inspect the board before anyone streams the station.
+            let marker = start
+                .regions
+                .procedural
+                .map_stations()
+                .iter()
+                .find(|station| station.id + offset == origin)
+                .expect("known issuing station");
+            (
+                catalog.station_specs[&marker.definition_id].name.clone(),
+                marker.position,
+            )
+        };
         let seed = start.sector.seed ^ origin as u32 ^ (round as u32).wrapping_mul(0x9e37_79b9);
         let mut random = SeededRandom::new(f64::from(seed));
         let issuer = Issuer {
             id: origin,
             index,
-            name: station.name.clone(),
-            position: station.position,
-            offset: start.regions.id_offset,
+            name,
+            position,
+            offset,
             round,
-            routes: routes(&self.map, index, station.position)
+            routes: routes(&self.map, index, position)
                 .into_iter()
                 .enumerate()
                 .filter_map(|(i, route)| route.map(|route| (i, route)))
@@ -123,49 +159,51 @@ impl Sectors {
         let mut fallback = Vec::new();
         let rotation = round as usize;
         for spec in &catalog.mission_specs {
+            if !tiers.contains(&spec.difficulty) {
+                continue;
+            }
             let variants = match &spec.task {
-                Task::Fetch { minerals } => minerals.len(),
+                Task::Fetch { minerals, .. } => minerals.len(),
                 Task::Delivery { shipments, .. } => shipments.len(),
                 _ => 1,
             };
-            for &difficulty in tiers {
-                if !spec.difficulties.contains(&difficulty) {
-                    continue;
-                }
-                for variant in 0..variants {
-                    let plan = Plan {
-                        spec,
-                        difficulty,
-                        variant,
-                    };
-                    if !starter || plan.at_start(rotation, variants) {
-                        plans.push(plan);
-                    } else if difficulty == Difficulty::Easy {
-                        fallback.push(plan);
-                    }
+            for variant in 0..variants {
+                let plan = Plan { spec, variant };
+                if !starter || plan.at_start(rotation, variants) {
+                    plans.push(plan);
+                } else if spec.difficulty == Difficulty::Easy
+                    || matches!(spec.task, Task::Survey { .. })
+                {
+                    fallback.push(plan);
                 }
             }
         }
         plans.extend(fallback);
         if !starter {
-            // Keep the first job of each type ahead of repeats in the shuffled pool.
             for i in (1..plans.len()).rev() {
                 let j = (random.next_float() * (i + 1) as f64) as usize;
                 plans.swap(i, j);
             }
-            let mut seen = std::collections::HashSet::new();
-            let (mut first, extras): (Vec<_>, Vec<_>) = plans
-                .into_iter()
-                .partition(|plan| seen.insert(std::mem::discriminant(&plan.spec.task)));
-            first.extend(extras);
-            plans = first;
         }
-        let mut offers: Vec<_> = plans
-            .into_iter()
-            .enumerate()
-            .filter_map(|(slot, plan)| issuer.generate(self, catalog, plan, slot, &mut random))
-            .take(5)
-            .collect();
+        // Only count a kind once a real contract exists. A station without a
+        // suitable local field can still offer a survey at another difficulty.
+        let mut seen = SmallVec::<[_; 5]>::new();
+        let mut offers = Vec::with_capacity(5);
+        for slot in 0..plans.len() {
+            let index = plans
+                .iter()
+                .position(|plan| !seen.contains(&std::mem::discriminant(&plan.spec.task)))
+                .unwrap_or(0);
+            let plan = plans.remove(index);
+            let kind = std::mem::discriminant(&plan.spec.task);
+            if let Some(job) = issuer.generate(self, catalog, plan, slot, &mut random) {
+                seen.push(kind);
+                offers.push(job);
+                if offers.len() == 5 {
+                    break;
+                }
+            }
+        }
         // Rebuild the same five slots after a restart before removing claimed jobs.
         let sector = &mut self[index];
         offers.retain(|m| !sector.claimed_missions.contains(&m.id));
@@ -192,7 +230,7 @@ impl Plan<'_> {
         } else {
             Difficulty::Easy
         };
-        self.variant == variant && self.difficulty == tier
+        self.variant == variant && self.spec.difficulty == tier
     }
 }
 
@@ -205,21 +243,37 @@ impl Issuer {
         slot: usize,
         random: &mut SeededRandom,
     ) -> Option<Mission> {
-        let Plan {
-            spec,
-            difficulty,
-            variant,
-        } = plan;
-        let jumps = match &spec.task {
-            Task::Fetch { minerals } if minerals[variant].adjacent => difficulty.jumps().max(1),
-            _ => difficulty.jumps(),
+        let Plan { spec, variant } = plan;
+        let range = match &spec.task {
+            Task::Fetch { minerals, .. } => minerals[variant].jumps.unwrap_or(spec.jumps),
+            _ => spec.jumps,
+        };
+        // Sample a jump count first so distant sectors do not outweigh local trips.
+        let preferred = if range.min == range.max {
+            range.min
+        } else {
+            count(&range, random)
         };
         let rotation = self.id as usize + self.round as usize + slot;
-        let (before, after) = self.routes.split_at(rotation % self.routes.len());
-        for &(target, route) in after.iter().chain(before) {
-            if route.jumps != jumps {
-                continue;
-            }
+        // Rotate surveys among reachable fields' sectors. Starting from an
+        // arbitrary map index heavily favors the first sector after a gap.
+        let first = if matches!(spec.task, Task::Survey { .. }) {
+            let mut stops = (0..self.routes.len()).filter(|&i| self.routes[i].1.jumps == preferred);
+            rotation
+                .checked_rem(stops.clone().count())
+                .and_then(|i| stops.nth(i))
+                .unwrap_or(0)
+        } else {
+            rotation % self.routes.len()
+        };
+        let (before, after) = self.routes.split_at(first);
+        let routes = after.iter().chain(before);
+        let primary = routes.clone().filter(|(_, route)| route.jumps == preferred);
+        let fallback = routes.filter(|(_, route)| {
+            route.jumps != preferred && (range.min..=range.max).contains(&route.jumps)
+        });
+        for &(target, route) in primary.chain(fallback) {
+            let jumps = route.jumps;
             let sector = &sectors.map.sectors[target];
             let offset = sector_offset(target, &sector.id, catalog);
             let mut generated;
@@ -231,12 +285,20 @@ impl Issuer {
             };
             let mut reward = spec.payout(jumps);
             let (waypoint, objective) = match &spec.task {
-                Task::Fetch { minerals } => {
+                Task::Fetch {
+                    minerals,
+                    prospect_distance,
+                } => {
                     let mineral = &minerals[variant];
                     let resource = catalog.item_specs[&mineral.item].resource;
-                    let required = count(mineral.item_count.get(difficulty), random);
-                    let Some(position) = prospect(regions, route.arrival, resource, required)
-                    else {
+                    let required = count(&mineral.item_count, random);
+                    let Some(position) = prospect(
+                        regions,
+                        route.arrival,
+                        resource,
+                        required,
+                        *prospect_distance,
+                    ) else {
                         continue;
                     };
                     (
@@ -251,14 +313,14 @@ impl Issuer {
                 }
                 Task::Bounty {
                     pirates,
-                    ships,
+                    ship,
                     patrol_distance,
                 } => {
                     let Some(field) = bounty::field(
                         regions,
                         sector,
                         route.arrival,
-                        patrol_distance.get(difficulty),
+                        patrol_distance,
                         random,
                         catalog,
                     ) else {
@@ -268,11 +330,15 @@ impl Issuer {
                         field,
                         Objective::Bounty {
                             pirate: pirates[rotation % pirates.len()].clone(),
-                            loadout: bounty::roll_loadout(ships.get(difficulty), random, catalog),
+                            loadout: bounty::roll_loadout(ship, random, catalog),
                         },
                     )
                 }
-                Task::Delivery { shipments, .. } => {
+                Task::Delivery {
+                    shipments,
+                    destination,
+                    pirate_chance,
+                } => {
                     let mut stations: Vec<_> = regions
                         .map_stations()
                         .iter()
@@ -282,10 +348,10 @@ impl Issuer {
                     if stations.is_empty() {
                         continue;
                     }
-                    let station = match difficulty {
-                        Difficulty::Easy => stations[0],
-                        Difficulty::Medium => stations[rotation % stations.len()],
-                        Difficulty::Hard => stations[stations.len() - 1],
+                    let station = match destination {
+                        Destination::Nearest => stations[0],
+                        Destination::Any => stations[rotation % stations.len()],
+                        Destination::Farthest => stations[stations.len() - 1],
                     };
                     // Roll once for the offer. The saved contract keeps this exact load.
                     let template = &shipments[variant];
@@ -295,10 +361,13 @@ impl Issuer {
                         purpose: template.purpose.clone(),
                         slots: count(&template.slots, random),
                         bonus: template.bonus,
-                        risk_premium: if difficulty == Difficulty::Easy {
-                            0
-                        } else {
+                        risk_premium: if jumps > 0
+                            && template.risk_premium > 0
+                            && random.next_float() < *pirate_chance
+                        {
                             template.risk_premium
+                        } else {
+                            0
                         },
                     };
                     let distance = route.distance + route.arrival.distance(station.position);
@@ -320,34 +389,45 @@ impl Issuer {
                         },
                     )
                 }
-                Task::Survey { asteroid_count, .. } => {
+                Task::Survey {
+                    asteroid_count,
+                    pirate_chance,
+                    rates,
+                    ..
+                } => {
                     let required = count(asteroid_count, random);
-                    let Some((site, targets)) =
-                        survey::select(regions, offset, route.arrival, required, random, catalog)
-                    else {
+                    let Some(site) = survey::select(
+                        regions,
+                        offset,
+                        survey::Search {
+                            arrival: route.arrival,
+                            previous: None,
+                            required,
+                            difficulty: spec.difficulty,
+                        },
+                        random,
+                        catalog,
+                    ) else {
                         continue;
                     };
-                    (
-                        site,
-                        Objective::Survey {
-                            required,
-                            scanned: 0,
-                            arrived: false,
-                            targets,
-                        },
-                    )
+                    let risk = random.next_float() < *pirate_chance;
+                    reward += (site.distance * rates.per_km + 500) / 1_000
+                        + required as u32 * rates.per_asteroid
+                        + site.sides * rates.per_side
+                        + if risk { rates.risk_premium } else { 0 };
+                    (site.center, site.assignment(required, risk))
                 }
-                Task::Clear { asteroid_count } => {
+                Task::Clear { max_asteroids } => {
                     let lane = if target == self.index {
                         let local = sectors.runtimes[target].as_mut().unwrap();
-                        lanes::select(local, self.id, *asteroid_count)
+                        lanes::select(local, self.id, *max_asteroids)
                     } else {
                         lanes::distant(
                             regions,
                             &sectors.map,
                             &sector.id,
                             random,
-                            *asteroid_count,
+                            *max_asteroids,
                             catalog,
                         )
                     };
@@ -378,7 +458,7 @@ impl Issuer {
                 destination: sector.id.clone(),
                 waypoint: Some(waypoint),
                 jumps,
-                difficulty: Some(difficulty),
+                difficulty: Some(spec.difficulty),
                 objective,
                 reward: Some(reward),
             });
@@ -389,7 +469,8 @@ impl Issuer {
 
 impl Mission {
     pub(super) fn restore_site(&mut self, map: &SectorMap, catalog: &Catalog) {
-        let task = &self.objective.spec(catalog).task;
+        let spec = self.spec(catalog);
+        let task = &spec.task;
         match &mut self.objective {
             Objective::Clear {
                 required,
@@ -399,10 +480,10 @@ impl Mission {
             } => {
                 // Old contracts counted fragments or targeted an entire field.
                 if *required == 0 {
-                    let Task::Clear { asteroid_count } = task else {
+                    let Task::Clear { max_asteroids } = task else {
                         unreachable!()
                     };
-                    *required = *asteroid_count;
+                    *required = *max_asteroids;
                     *destroyed = 0;
                 }
                 if targets.len() > required.saturating_sub(*destroyed) {
@@ -411,7 +492,7 @@ impl Mission {
                 }
                 return;
             }
-            Objective::LegacySurvey => {}
+            Objective::LegacySurvey | Objective::Survey { distance: 0, .. } => {}
             Objective::Bounty { .. } if self.waypoint.is_none() => {}
             _ => return,
         }
@@ -424,27 +505,44 @@ impl Mission {
         let sector = &map.sectors[target];
         let arrival = routes(map, origin, self.origin_position)[target]
             .map_or(Vector::ZERO, |route| route.arrival);
+        // Older field surveys already have a contracted site and count.
+        // Preserve both and reconstruct the origin of the outbound leg.
+        if let Objective::Survey {
+            arrival: from,
+            distance,
+            ..
+        } = &mut self.objective
+        {
+            *from = arrival;
+            if let Some(center) = self.waypoint {
+                *distance = center.distance(arrival).round() as u32;
+            }
+            return;
+        }
         let mut regions = RegionManager::new(sector.seed, catalog, Some(sector));
         let mut random = SeededRandom::new(f64::from(sector.seed ^ self.origin as u32));
         if let Task::Survey { asteroid_count, .. } = task {
-            let required = count(asteroid_count, &mut random);
+            let required = asteroid_count.min;
             let offset = sector_offset(target, &sector.id, catalog);
             let site = survey::select(
                 &mut regions,
                 offset,
-                arrival,
-                required,
+                survey::Search {
+                    arrival,
+                    previous: None,
+                    required,
+                    difficulty: spec.difficulty,
+                },
                 &mut random,
                 catalog,
             );
-            self.waypoint = site.as_ref().map(|(center, _)| *center);
-            let targets = site.map(|(_, ids)| ids).unwrap_or_default();
-            self.objective = Objective::Survey {
-                required,
-                scanned: 0,
-                arrived: false,
-                targets,
-            };
+            self.waypoint = site.as_ref().map(|site| site.center);
+            self.objective = site
+                .unwrap_or(survey::Site {
+                    arrival,
+                    ..Default::default()
+                })
+                .assignment(required, false);
         } else if let Task::Bounty {
             patrol_distance, ..
         } = task
@@ -453,7 +551,7 @@ impl Mission {
                 &mut regions,
                 sector,
                 arrival,
-                patrol_distance.get(self.difficulty()),
+                patrol_distance,
                 &mut random,
                 catalog,
             );

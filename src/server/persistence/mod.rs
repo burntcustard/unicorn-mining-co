@@ -71,6 +71,8 @@ pub struct SectorState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub miner_launches: BTreeMap<i64, u64>,
     pub pirate_cooldowns: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_round: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub claimed_missions: BTreeSet<String>,
     pub npcs: Vec<SavedNpc>,

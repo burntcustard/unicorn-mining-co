@@ -9,6 +9,8 @@ import { Station } from '../../src/client/objects/station';
 import { diamond } from '../../src/specs/items';
 import * as Vec from '../../src/client/utilities/vector';
 
+export { applyMissionAction } from '../../src/client/network/mission-actions';
+
 let clear = () => {};
 
 let completeMap = () => {};
@@ -199,6 +201,7 @@ export const hudLayoutBounds = () =>
     '.chat-tabs',
     '.chat-log',
     '.chat-panel input',
+    '.hud-mission',
     '.hud-telemetry',
     '.telemetry-player',
     '.telemetry-target',

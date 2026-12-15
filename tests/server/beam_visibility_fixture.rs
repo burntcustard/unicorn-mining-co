@@ -2,12 +2,15 @@ use std::{error::Error, io, sync::Arc};
 
 use serde_json::json;
 use unicorn_mining_server::objects::craft::{CargoObject, InstalledModule};
+use unicorn_mining_server::objects::item::Item;
 use unicorn_mining_server::objects::modules::WeaponTarget;
 use unicorn_mining_server::objects::ship::Ship;
+use unicorn_mining_server::simulation::asteroid::{Asteroid, AsteroidProperties};
 use unicorn_mining_server::simulation::game_object::ObjectProperties;
+use unicorn_mining_server::simulation::geometry::rotate_point;
 use unicorn_mining_server::simulation::world::{EntityKind, World};
 use unicorn_mining_server::test_fixtures::{
-    FixtureReplication, load_example_catalog, update_ship_modules,
+    FixtureReplication, illuminated_segments, load_example_catalog, update_ship_modules,
 };
 use unicorn_mining_server::utilities::vector::Vector;
 
@@ -82,10 +85,89 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.tick += 1;
     packets.push(replica.packet(&mut world, observer, false)?);
 
+    let mut scans = Vec::new();
+    let rock_id = world.ids.entity();
+    let rock = Asteroid::new(
+        rock_id,
+        AsteroidProperties {
+            object: ObjectProperties {
+                radius: Some(54.0),
+                ..Default::default()
+            },
+            contents: vec![0, 1, 2, 0, 2],
+            ..Default::default()
+        },
+        &catalog,
+        &mut Default::default(),
+    );
+    world.add_entity(EntityKind::Asteroid(Box::new(rock)), false);
+    let position = ship(&mut world, remote_id).craft.object.position;
+    ship(&mut world, remote_id)
+        .craft
+        .set_module_active("searchLight", true);
+    update_ship_modules(ship(&mut world, remote_id), 1.0);
+    for (i, blocker) in [
+        "clear",
+        "diamond",
+        "amethyst",
+        "hull-shadow",
+        "partial",
+        "clear",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let angle = 0.37 * i as f64;
+        let at = |x, y| position + rotate_point(Vector::new(x, y), angle);
+        ship(&mut world, remote_id).craft.object.rotation = angle;
+        ship(&mut world, observer).craft.object.position = if blocker == "hull-shadow" {
+            at(82.0, 0.0)
+        } else {
+            at(-92.0, 0.0)
+        };
+        let object = world.entity_mut(rock_id).unwrap().model.object_mut();
+        object.position = at(273.0, if i == 5 { 39.0 } else { 0.0 });
+        object.rotation = -0.29 * i as f64;
+        let item_id = world.ids.entity();
+        if matches!(blocker, "diamond" | "amethyst" | "partial") {
+            let item = Item::new(
+                item_id,
+                if blocker == "amethyst" {
+                    "amethyst"
+                } else {
+                    "diamond"
+                },
+                ObjectProperties {
+                    position: if blocker == "partial" {
+                        at(132.0, 3.0)
+                    } else {
+                        at(39.0, 0.0)
+                    },
+                    rotation: angle,
+                    ..Default::default()
+                },
+                &catalog,
+            )
+            .unwrap();
+            world.add_entity(EntityKind::Item(Box::new(item)), false);
+        }
+        world.tick += 1;
+        let EntityKind::Ship(source) = &world.entity(remote_id).unwrap().model else {
+            unreachable!()
+        };
+        let EntityKind::Asteroid(rock) = &world.entity(rock_id).unwrap().model else {
+            unreachable!()
+        };
+        let visible = illuminated_segments(&world, source, rock);
+        let packet = FixtureReplication::new().packet(&mut world, observer, true)?;
+        scans.push(json!([blocker, packet, visible]));
+        world.remove_entity(item_id);
+    }
+
     serde_json::to_writer(
         io::stdout().lock(),
         &json!({
-            "packets": packets, "join": join, "observerId": observer, "remoteId": remote_id,
+            "scans": scans, "rockId": rock_id, "packets": packets, "join": join, "observerId": observer, "remoteId": remote_id,
         }),
     )?;
     Ok(())

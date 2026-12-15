@@ -57,9 +57,19 @@ autogun turret (20%). Hard targets fly an Arrow with two autoguns. The
 Mustang carries 400 rounds for either autogun, and the Arrow carries 600.
 
 For a survey, fly within 100m of the marked field center. Sweep your search
-light across the 7–9 highlighted asteroids to reveal their contents. Once
-you have scanned them all, return to the issuing station and select
-**Complete mission**.
+light across the full interior of each highlighted asteroid. Return to the
+issuing station and select **Complete mission**.
+
+| Survey | Asteroids | Field distance | Jumps | Chance of a high-risk offer |
+| ------ | --------- | -------------- | ----- | --------------------------- |
+| Easy   | 3–8       | 15–25 km       | 0     | 0%                          |
+| Medium | 3–16      | 15–35 km       | 0–1   | 50%                         |
+| Hard   | 3–24      | 25–40 km       | 1–2   | 100%                        |
+
+Field distance starts at the issuing station for local jobs and at the
+arrival gate for trips to another sector. Check the offer for pirate risk
+before accepting. High-risk surveys include hazard pay for a pirate
+interception near the field. Carrying mined ore can attract pirates separately.
 
 To clear a shipping lane, destroy the marked obstructions between a station
 and another station or a working Jump Gate. Orange markers follow the pieces.
@@ -93,16 +103,27 @@ To try the production build locally, run `npm run build`, start
 
 ## Development tools
 
-These tools run without the game server. Open the URL Vite prints, starting
-at port 3100.
+Open the URL Vite prints, starting at port 3100. The tools also work with
+the game server stopped.
 
-| Tool                 | Command                      |
-| -------------------- | ---------------------------- |
-| GameObject Viewer    | `npm run tool:object-viewer` |
-| Module Viewer        | `npm run tool:module-viewer` |
-| World Viewer         | `npm run tool:world-viewer`  |
-| Sound Editor         | `npm run tool:sound-editor`  |
-| Gemetric Font Viewer | `npm run tool:font-viewer`   |
+| Tool                 | Command                       |
+| -------------------- | ----------------------------- |
+| GameObject Viewer    | `npm run tool:object-viewer`  |
+| Mission Viewer       | `npm run tool:mission-viewer` |
+| Module Viewer        | `npm run tool:module-viewer`  |
+| World Viewer         | `npm run tool:world-viewer`   |
+| Sound Editor         | `npm run tool:sound-editor`   |
+| Gemetric Font Viewer | `npm run tool:font-viewer`    |
+
+The Mission Viewer shows available and accepted missions at every station
+in enabled sectors. Select a row to inspect the briefing, preview, time and
+reward. The viewer is read-only. **Local world**
+uses the running development server or the last save in `.data/world.sqlite`.
+The world menu also lists reset archives and periodic backups. Set
+`DATABASE_PATH` and `BACKUP_DIRECTORY` to inspect other local saves.
+The first snapshot builds the Rust exporter. **Auto-refresh** checks for
+changes every five seconds while the tab is visible. Only sectors with
+players rotate their boards at the ten-minute refresh.
 
 See the [content-authoring workflow](.agents/skills/codebase-workflow/references/content-authoring.md) for
 the object, module, and world viewers, and the [font guide](font/README.md) for glyph editing.

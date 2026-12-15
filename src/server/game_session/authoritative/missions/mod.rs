@@ -9,6 +9,7 @@ mod lanes;
 mod planning;
 mod progress;
 mod survey;
+mod viewer;
 
 use crate::objects::item::Item;
 use crate::objects::mission::{Mission, MissionLog, Objective};
@@ -22,6 +23,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Status {
     collected: usize,
+    sweep: Option<(i64, usize)>,
     ready: bool,
     minutes_left: u32,
     bonus_left: u64,
@@ -85,7 +87,7 @@ impl MissionBoard {
             if m.destination != sector {
                 return None;
             }
-            let hull = m.objective.spec(catalog).bounty_ship(m.difficulty());
+            let hull = m.spec(catalog).bounty_ship();
             Some((pirate.as_str(), hull, m.waypoint?, *loadout))
         })
     }
@@ -101,26 +103,61 @@ impl MissionBoard {
             .copied()
     }
 
-    fn pending_raid(&self, sector: &str) -> Option<usize> {
-        self.log.active.iter().position(|m| {
-            matches!(m.objective, Objective::Deliver { raid: true, .. })
-                && m.difficulty() != Difficulty::Easy
-                && m.origin_sector != sector
-        })
+    // Several contracts can be active together. Dispatch for the closest
+    // eligible approach and spend only that raid after a successful spawn.
+    fn pending_raid(
+        &self,
+        sector: &str,
+        map: &SectorMap,
+        position: Vector,
+    ) -> Option<(usize, Vector)> {
+        let mut routes = None;
+        self.log
+            .active
+            .iter()
+            .enumerate()
+            .filter_map(|(index, m)| {
+                let point = match m.objective {
+                    Objective::Survey {
+                        raid: true,
+                        scanned,
+                        required,
+                        ..
+                    } if m.destination == sector && scanned < required => m.waypoint?,
+                    Objective::Deliver { raid: true, .. } if m.origin_sector != sector => {
+                        if m.destination == sector {
+                            m.waypoint?
+                        } else {
+                            let start = map.sector_index(sector)?;
+                            let routes = routes
+                                .get_or_insert_with(|| board::routes(map, start, Vector::ZERO));
+                            routes[map.sector_index(&m.destination)?]?.first_gate
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((index, point))
+            })
+            .min_by(|(_, a), (_, b)| {
+                a.distance_squared(position)
+                    .total_cmp(&b.distance_squared(position))
+            })
     }
 
-    pub(super) fn delivery_raid(&self, sector: &str, map: &SectorMap) -> Option<Vector> {
-        let mission = &self.log.active[self.pending_raid(sector)?];
-        if mission.destination == sector {
-            return mission.waypoint;
-        }
-        let routes = board::routes(map, map.sector_index(sector)?, Vector::ZERO);
-        Some(routes[map.sector_index(&mission.destination)?]?.first_gate)
+    pub(super) fn mission_raid(
+        &self,
+        sector: &str,
+        map: &SectorMap,
+        position: Vector,
+    ) -> Option<Vector> {
+        self.pending_raid(sector, map, position)
+            .map(|(_, point)| point)
     }
 
-    pub(super) fn mark_raided(&mut self, sector: &str) {
-        if let Some(i) = self.pending_raid(sector)
-            && let Objective::Deliver { raid, .. } = &mut self.log.active[i].objective
+    pub(super) fn mark_raided(&mut self, sector: &str, map: &SectorMap, position: Vector) {
+        if let Some((i, _)) = self.pending_raid(sector, map, position)
+            && let Objective::Deliver { raid, .. } | Objective::Survey { raid, .. } =
+                &mut self.log.active[i].objective
         {
             *raid = false;
         }
@@ -211,10 +248,35 @@ impl MissionBoard {
                     targets,
                     required,
                     scanned,
+                    positions,
+                    coverage,
+                    ..
                 } => {
-                    active[0]
-                        .targets
-                        .extend(targets.iter().take(required.saturating_sub(*scanned)));
+                    let marked = required.saturating_sub(*scanned);
+                    active[0].targets.extend(targets.iter().take(marked));
+                    if let Some(ship) = ship
+                        && let Some((_, point)) = targets
+                            .iter()
+                            .take(marked)
+                            .enumerate()
+                            .filter_map(|(i, &id)| {
+                                let point = sector
+                                    .running
+                                    .world
+                                    .entity(id)
+                                    .map(|e| e.model.object().position)
+                                    .or_else(|| positions.get(i).copied())?;
+                                Some((id, point))
+                            })
+                            .min_by_key(|(id, point)| {
+                                (
+                                    Some(*id) != coverage.current(),
+                                    point.distance_squared(ship.craft.object.position) as u64,
+                                )
+                            })
+                    {
+                        active[0].waypoint = Some(point);
+                    }
                 }
                 _ => {}
             }
@@ -368,16 +430,26 @@ fn offer_round(tick: u64, catalog: &Catalog) -> u64 {
     tick / (600.0 / catalog.simulation.simulation_step).round() as u64
 }
 
+pub(super) fn saved_offer_round(state: &crate::persistence::SectorState, catalog: &Catalog) -> u64 {
+    // Older saves rotated all boards together, even in empty sectors.
+    state
+        .offer_round
+        .unwrap_or_else(|| offer_round(state.tick, catalog))
+}
+
 impl AuthoritativeSession {
     pub(super) fn refresh_station_offers(&mut self, end_tick: u64) {
-        if offer_round(self.sectors.tick, &self.catalog) == offer_round(end_tick, &self.catalog) {
+        let round = offer_round(end_tick, &self.catalog);
+        if offer_round(self.sectors.tick, &self.catalog) == round {
             return;
         }
-        for sector in self.sectors.active_mut() {
-            sector.station_offers.clear();
-            sector.claimed_missions.clear();
-        }
-        for account in self.accounts.values_mut() {
+        for account in self.accounts.values_mut().filter(|a| a.playing) {
+            let sector = &mut self.sectors[account.sector];
+            if sector.offer_round != round {
+                sector.offer_round = round;
+                sector.station_offers.clear();
+                sector.claimed_missions.clear();
+            }
             if account.missions.station.is_some() {
                 account.missions.pending.get_or_insert("");
             }

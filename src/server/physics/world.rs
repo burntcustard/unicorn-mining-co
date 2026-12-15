@@ -234,7 +234,11 @@ impl<T> World<T> {
             return;
         };
         body.set_transform(position, angle);
-        if !body.parked {
+        // A forecast usually resumes at the solver's last pose. New fixtures
+        // invalidate the margin and still require synchronization.
+        if !body.parked
+            && (body.proxy_motion >= body.proxy_margin || body.proxy_transform != body.xf)
+        {
             let transform = body.xf;
             Self::synchronize_proxies(
                 body,
@@ -282,9 +286,15 @@ impl<T> World<T> {
                 pair.sweep_revision = 0;
             }
         }
+        let was_unbounded = body.proxy_radius == f64::INFINITY;
         body.proxy_radius = radius;
         body.proxy_motion = 0.0;
         body.proxy_margin = 0.0;
+        // Fixtures start with no margin and only cache one for finite motion.
+        // Adding each fixture to a new body needn't revisit all earlier ones.
+        if was_unbounded {
+            return;
+        }
         for fixture in &body.fixtures {
             self.fixtures
                 .get_mut(fixture)
@@ -344,6 +354,7 @@ impl<T> World<T> {
 
     pub(super) fn synchronize_fixtures(&mut self, id: BodyId) {
         let body = self.bodies.get_mut(&id).expect("synchronized body is live");
+        body.island = false;
         let from = body.sweep.transform(0.0);
         let to = body.xf;
         Self::synchronize_proxies(body, &mut self.fixtures, &mut self.broad_phase, from, to);
@@ -425,7 +436,7 @@ impl<T> World<T> {
             self.solver = solver;
         }
         self.locked = false;
-        if dt > 0.0 {
+        if dt > 0.0 && self.contacts.len() != 0 {
             self.recover_overlaps(listener);
         }
     }

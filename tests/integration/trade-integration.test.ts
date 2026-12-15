@@ -87,6 +87,20 @@ for (const offer of board.offers) {
   assert(offer.shortDescription && offer.description.length > offer.shortDescription.length);
   assert(![offer.title, offer.shortDescription, offer.description].some(text => text.includes('{')), 'mission placeholders are resolved');
   assert.equal(offer.canComplete, false);
+  if (offer.kind === 'survey') {
+    const risk = offer.shortDescription.includes('Pirate risk');
+    if (offer.difficulty === 'Easy') {
+      assert.equal(offer.jumps, 0);
+      assert(!risk);
+    } else if (offer.difficulty === 'Hard') {
+      assert([1, 2].includes(offer.jumps));
+      assert(risk);
+    } else {
+      assert.equal(offer.difficulty, 'Medium');
+      assert([0, 1].includes(offer.jumps));
+    }
+    continue;
+  }
   const singleDiamond = offer.kind === 'fetch' && offer.shortDescription.startsWith('Mine 1 diamond ');
   assert.equal(offer.difficulty, singleDiamond ? 'Easy' : ['Easy', 'Medium', 'Hard'][Math.min(2, offer.jumps)]);
 }

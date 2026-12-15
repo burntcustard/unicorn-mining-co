@@ -82,6 +82,7 @@ impl AuthoritativeSession {
                 self.sectors.load(index, now, state.tick)?;
                 let sector = &mut self.sectors[index];
                 WorldCheckpoint::restore_sector_state(&mut sector.running.world, state);
+                sector.offer_round = super::missions::saved_offer_round(state, &self.catalog);
                 sector.claimed_missions.clone_from(&state.claimed_missions);
                 sector.pirate_cooldowns = state.pirate_cooldowns.clone();
                 sector
@@ -468,6 +469,7 @@ impl AuthoritativeSession {
             self.prepare_npc_players(index);
             let sector = &mut self.sectors[index];
             let mut state = WorldCheckpoint::sector_state(&sector.running.world);
+            state.offer_round = Some(sector.offer_round);
             state.claimed_missions.clone_from(&sector.claimed_missions);
             sector
                 .pirate_cooldowns

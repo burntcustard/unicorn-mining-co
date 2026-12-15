@@ -7,7 +7,8 @@ pub struct MissionSpec {
     pub short_description: String,
     pub long_description: Vec<String>,
     pub faction: String,
-    pub difficulties: Vec<Difficulty>,
+    pub difficulty: Difficulty,
+    pub jumps: CountRange,
     pub time_limit_minutes: u32,
     pub reward: Reward,
     #[serde(flatten)]
@@ -20,16 +21,6 @@ pub enum Difficulty {
     Easy,
     Medium,
     Hard,
-}
-
-impl Difficulty {
-    pub fn jumps(self) -> usize {
-        match self {
-            Self::Easy => 0,
-            Self::Medium => 1,
-            Self::Hard => 2,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -51,45 +42,51 @@ pub enum Reward {
 pub enum Task {
     Fetch {
         minerals: Vec<Mineral>,
+        prospect_distance: f64,
     },
     Bounty {
         pirates: Vec<String>,
-        ships: ByDifficulty<String>,
-        patrol_distance: ByDifficulty<PatrolDistance>,
+        ship: String,
+        patrol_distance: PatrolDistance,
     },
     Delivery {
         shipments: Vec<Shipment<CountRange>>,
+        destination: Destination,
+        pirate_chance: f64,
     },
     Survey {
         range: u32,
+        distance: CountRange,
         asteroid_count: CountRange,
+        pirate_chance: f64,
+        rates: SurveyRates,
     },
     Clear {
-        asteroid_count: usize,
+        max_asteroids: usize,
     },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurveyRates {
+    pub per_km: u32,
+    pub per_asteroid: u32,
+    pub per_side: u32,
+    pub risk_premium: u32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct CountRange {
     pub min: usize,
     pub max: usize,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ByDifficulty<T> {
-    pub easy: T,
-    pub medium: T,
-    pub hard: T,
-}
-
-impl<T> ByDifficulty<T> {
-    pub fn get(&self, difficulty: Difficulty) -> &T {
-        match difficulty {
-            Difficulty::Easy => &self.easy,
-            Difficulty::Medium => &self.medium,
-            Difficulty::Hard => &self.hard,
-        }
-    }
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Destination {
+    Nearest,
+    Any,
+    Farthest,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -104,9 +101,8 @@ pub struct PatrolDistance {
 #[serde(rename_all = "camelCase")]
 pub struct Mineral {
     pub item: String,
-    #[serde(default)]
-    pub adjacent: bool,
-    pub item_count: ByDifficulty<CountRange>,
+    pub item_count: CountRange,
+    pub jumps: Option<CountRange>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

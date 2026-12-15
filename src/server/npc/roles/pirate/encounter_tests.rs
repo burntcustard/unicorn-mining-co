@@ -236,7 +236,7 @@ fn host(catalog: &Catalog) -> Host<'_> {
             connected: true,
             encounter_after: 0,
             bounty: None,
-            delivery_raid: None,
+            mission_raid: None,
             ship,
         },
         pirate: None,

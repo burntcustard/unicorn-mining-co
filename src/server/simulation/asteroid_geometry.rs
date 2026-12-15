@@ -285,11 +285,16 @@ pub fn center_of(outline: &ShapeOutline) -> Vector {
     Vector::new(x / (area * 3.0), y / (area * 3.0))
 }
 
+pub fn buried_item_rotation(outline: &ShapeOutline, index: usize) -> f64 {
+    let points = &outline.points;
+    (points[1][1] - points[0][1]).atan2(points[1][0] - points[0][0]) + index as f64
+}
+
 pub fn item_fits(outline: &ShapeOutline, resource: usize, index: usize, catalog: &Catalog) -> bool {
     let item = &catalog.item_specs[&catalog.item_ids[resource]];
     let center = center_of(outline);
     let points = &outline.points;
-    let rotation = (points[1][1] - points[0][1]).atan2(points[1][0] - points[0][0]) + index as f64;
+    let rotation = buried_item_rotation(outline, index);
     let item_points: Vec<_> = item
         .points
         .as_deref()

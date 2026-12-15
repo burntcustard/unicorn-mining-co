@@ -501,13 +501,13 @@ mod tests {
             sectors.generate_station_offers(start, origin, &catalog, &[tier], false, 0);
             sectors[start].station_offers[&origin][0].clone()
         };
-        for tier in [Difficulty::Medium, Difficulty::Hard] {
+        for (tier, jumps) in [(Difficulty::Medium, 1), (Difficulty::Hard, 2)] {
             let job = offer(&mut session.sectors, tier);
             let target = session.sectors.index_of(&job.destination).unwrap();
             let route = routes[target].unwrap();
-            assert_eq!(route.jumps, tier.jumps());
+            assert_eq!(route.jumps, jumps);
             assert_eq!(job.jumps, route.jumps);
-            assert_eq!(job.reward(&catalog), 200 + 60 * tier.jumps() as u32);
+            assert_eq!(job.reward(&catalog), 200 + 60 * jumps as u32);
             assert!(session.sectors.runtimes[target].is_none());
             let row = job.offer(
                 &session.sectors.map,

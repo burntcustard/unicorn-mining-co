@@ -52,15 +52,19 @@ accepts older saves with a single assignment or no mission log. An undated
 assignment gets its full time limit when the pilot returns. Previously
 sealed diamonds stay sealed so existing contracts can still be handed in.
 
-Station boards share a ten-minute cycle on the world clock. Each station
-generates up to five offers per cycle. The sector saves claimed offer IDs
-so restarting the server or canceling a job cannot reopen a slot. Each
-cycle clears those IDs and replaces all unclaimed offers. Active assignments
-stay with their pilots.
+Every ten minutes on the world clock, station boards refresh in sectors
+with players. Each station generates up to five offers. Empty sectors
+keep their offers until a player is present at a refresh. Each sector saves
+its last refresh round and claimed offer IDs so restarting the server or
+canceling a job cannot reopen a slot. Active assignments stay with their pilots.
 
 Edit the [mission specs](../src/specs/missions) to change future offers.
-Each station draws from the job's `difficulties` array within its own
-difficulty range. Write alternatives in `longDescription`, using the same
+Each mission type groups its settings under `difficulties.easy`,
+`difficulties.medium` and `difficulties.hard`. Each entry sets the jump
+range, time limit, reward and task details. The station profile limits
+which entries can appear. All ranges include both endpoints.
+
+Write alternatives in `longDescription`, using the same
 placeholders as the existing templates. Each rendered description supports
 up to 2,048 characters including paragraph breaks. The station, current
 cycle and offer slot determine which variant appears. The chosen
@@ -72,15 +76,23 @@ a pilot is away. A stopped world pauses all timers. Delivery speed bonuses
 have their own earlier cutoff. On expiry, the server removes only the
 issued cargo still in the courier’s hold, with no credit or completion.
 
-The station and cycle vary quantities, cargo and routes.
-Requisition `itemCount` and delivery `slots` ranges include both endpoints.
-Accepted jobs save the exact quantity and reward. An easy mineral marked
-`adjacent` requires one jump. Shipping lanes are local on easy contracts,
-one jump away on medium and two jumps away on hard.
-The original route determines `perJump` pay. Deliveries also pay for flight
-distance, cargo space and any advertised risk. A shipment’s `bonus` is
-optional speed pay. A `riskPremium` always triggers a single interception
-on medium and hard jobs. Easy jobs skip both the risk and the premium.
+The station and cycle seed quantities, cargo, routes and pirate risk.
+Accepted jobs save their difficulty, exact quantity and reward. The original
+route determines `perJump` pay, even when the pilot takes a shortcut.
+
+- Requisitions set `itemCount` per mineral. A mineral can override the
+  jump range, as with the single diamond from a neighboring sector.
+- Bounties specify a ship and patrol distances in meters. Sparse sectors
+  can use a closer field down to `fallbackMin`.
+- Deliveries select the nearest, farthest or any other station. Cargo
+  space, flight distance and hazard pay affect the reward. Only intersector
+  shipments with a `riskPremium` roll `pirateChance`. A shipment's `bonus`
+  is optional speed pay.
+- Surveys select a field within `distance` of the issuer or arrival gate,
+  with enough intact targets for `asteroidCount` and at least one ore-bearing
+  asteroid. The reward includes distance, marked rocks, their sides and any
+  hazard pay. A high-risk offer keeps its warning after the one interception.
+- Clearances mark up to `maxAsteroids` on a single stretch of a shipping lane.
 
 ## Changes to content and saves
 

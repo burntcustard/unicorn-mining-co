@@ -13,7 +13,7 @@ import {
 import { colors } from '../../specs/colors';
 import { Craft } from '../objects/craft';
 import { type GameObject } from '../objects/game-object';
-import { insidePath, insideBounds, traceBeam } from './prism';
+import { revealsItem, insidePath, insideBounds, traceBeam } from './prism';
 import { pointBetween as mix, rotatePoint } from './geometry';
 import * as Vec from './vector';
 import { game } from '../game';
@@ -506,7 +506,7 @@ export const revealBuriedItems = ({
 
   if (!asteroids.length) return;
 
-  const { ctx, scale } = game;
+  const { ctx } = game;
 
   sprites.forEach((sprite) => {
     if (!(sprite instanceof Craft) || sprite.dead || sprite.decay) return;
@@ -537,26 +537,23 @@ export const revealBuriedItems = ({
               (object: GameObject) => object.id === asteroid.id,
             ),
         )
-        .flatMap((asteroid) => asteroid.renderContents as GameObject[])
-        .filter((item) => {
-          if (!item.position || !item.radius) return true;
-          const at = Vec.subtract(
-            rotatePoint(
-              Vec.subtract(item.position, pose.position),
-              -pose.rotation,
+        .flatMap((asteroid) =>
+          (asteroid.renderContents as GameObject[]).filter((item) =>
+            revealsItem(
+              beam,
+              asteroid.id,
+              Vec.subtract(
+                rotatePoint(
+                  Vec.subtract(item.position, pose.position),
+                  -pose.rotation,
+                ),
+                lamp.localPosition,
+              ),
+              item.resource,
+              item.rotation - pose.rotation,
             ),
-            lamp.localPosition,
-          );
-          // Include strokes and glints, which can extend past an item's body.
-          const radius = item.radius * 2 + 2 + 1 / scale;
-
-          return (
-            at.x + radius >= bounds.left &&
-            at.x - radius <= bounds.right &&
-            at.y + radius >= bounds.top &&
-            at.y - radius <= bounds.bottom
-          );
-        });
+          ),
+        );
 
       if (!items.length) return;
 

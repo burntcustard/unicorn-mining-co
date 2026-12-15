@@ -2,9 +2,9 @@ import type { MissionOffer } from '../../../protocol/network';
 import { bounty } from '../../../../specs/missions/bounty';
 
 const bountyShips = new Map([
-  ['Easy', bounty.ships.easy],
-  ['Medium', bounty.ships.medium],
-  ['Hard', bounty.ships.hard],
+  ['Easy', bounty.difficulties.easy.ship],
+  ['Medium', bounty.difficulties.medium.ship],
+  ['Hard', bounty.difficulties.hard.ship],
 ]);
 
 export const MissionIcon = ({ mission }: { mission: MissionOffer }) => {

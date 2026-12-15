@@ -4,16 +4,24 @@ import type { MissionAction, MissionOffer } from '../../../protocol/network';
 import { escapeText } from '../element';
 import { missionTime, money } from './format';
 
-export const MissionPanel = ({ mission }: { mission?: MissionOffer }) => {
+export const MissionPanel = ({
+  mission,
+  preview,
+}: {
+  mission?: MissionOffer;
+  preview?: 'offer' | 'accepted';
+}) => {
   const { ship, ships } = player;
-  const freeSlots = Math.max(0, ship.cargoSpace - ship.cargoContents.length);
+  const freeSlots = preview
+    ? undefined
+    : Math.max(0, ship.cargoSpace - ship.cargoContents.length);
   const { active, busy, error } = missionState;
-  const current = active.includes(mission);
-  const needsShip = !current && !ships.length;
+  const current = preview ? preview === 'accepted' : active.includes(mission);
+  const needsShip = !preview && !current && !ships.length;
   const slots = mission?.cargoSlots ?? 0;
-  const needsSpace = !current && slots > freeSlots;
+  const needsSpace = !current && freeSlots !== undefined && slots > freeSlots;
   const status =
-    error ||
+    (!preview && error) ||
     (needsShip ? 'You need a ship to accept a mission.' : mission?.progress);
   const action = (command: MissionAction['command'], label: string) => (
     <button
@@ -21,7 +29,7 @@ export const MissionPanel = ({ mission }: { mission?: MissionOffer }) => {
       command={`--${command.toLowerCase()}`}
       value={command}
       class="ui-button"
-      disabled={busy || needsShip || needsSpace}
+      disabled={!!preview || busy || needsShip || needsSpace}
     >
       {label}
     </button>
@@ -40,7 +48,9 @@ export const MissionPanel = ({ mission }: { mission?: MissionOffer }) => {
             <div class="flex justify-between items-center text-sm uppercase">
               <span>Cargo slots</span>
               <span class={needsSpace ? 'text-orange' : ''}>
-                {`${slots} required, ${freeSlots} free`}
+                {preview
+                  ? `${slots} required`
+                  : `${slots} required, ${freeSlots} free`}
               </span>
             </div>
           )}
@@ -54,15 +64,14 @@ export const MissionPanel = ({ mission }: { mission?: MissionOffer }) => {
             <span class="text-sm">Reward</span>
             <span class="text-violet">{money(mission.reward)}</span>
           </div>
-          {current ? (
+          {current && !preview && (
             <>
               {mission.canComplete && action('COMPLETE', 'Complete mission')}
               {mission !== active[0] && action('TRACK', 'Track mission')}
               {action('ABANDON', 'Cancel mission')}
             </>
-          ) : (
-            action('ACCEPT', 'Accept mission')
           )}
+          {!current && action('ACCEPT', 'Accept mission')}
         </div>
       )}
     </>

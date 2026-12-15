@@ -59,7 +59,15 @@ fn start(
     let mut specs = (*session.catalog).clone();
     for spec in &mut specs.mission_specs {
         match &mut spec.task {
-            Task::Fetch { minerals } if kind == "fetch" => minerals.retain(|m| m.item == "gold"),
+            Task::Fetch { minerals, .. } if kind == "fetch" => {
+                minerals.retain(|m| m.item == "gold")
+            }
+            Task::Survey { .. } if kind == "survey" && spec.difficulty == tier => {
+                // The benchmark measures a specific trip length inside the tier.
+                assert!((spec.jumps.min..=spec.jumps.max).contains(&jumps));
+                spec.jumps.min = jumps;
+                spec.jumps.max = jumps;
+            }
             Task::Delivery { shipments, .. } if kind == "delivery" => {
                 let choice = completed as usize % shipments.len();
                 *shipments = vec![shipments[choice].clone()];
@@ -171,6 +179,7 @@ pub fn run_mission(
     let mut pilot = Pilot::miner();
     let mut guide = DockingGuide::default();
     let mut miner = mining::Miner::default();
+    let mut surveyor = survey::Surveyor::default();
     let mut progress = String::new();
 
     for tick in 0..contract.expires_at {
@@ -284,7 +293,7 @@ pub fn run_mission(
             return Err("missing gate".into());
         } else if matches!(mission.objective, Objective::Survey {required,scanned,..} if scanned < required)
         {
-            survey::steer(sector, id, mission, &mut pilot)
+            surveyor.steer(sector, id, mission, &mut pilot)
         } else if mining {
             miner.input(sector, id, mission)
         } else if let Objective::Bounty { pirate, .. } = &mission.objective

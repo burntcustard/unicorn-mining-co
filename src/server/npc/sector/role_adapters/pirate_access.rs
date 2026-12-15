@@ -346,7 +346,7 @@ impl WorldAccess<'_, '_> {
             connected: true,
             encounter_after: miner.state.encounter_after,
             bounty: None,
-            delivery_raid: None,
+            mission_raid: None,
             ship: pirate_ship(ship, &self.live().catalog, true),
         })
     }
@@ -378,7 +378,7 @@ pub(in crate::npc) fn pirate_player(world: &World, player: &NpcPlayer) -> pirate
         connected: player.connected,
         encounter_after: player.encounter_after,
         bounty: player.bounty.clone(),
-        delivery_raid: player.delivery_raid,
+        mission_raid: player.mission_raid,
         ship,
     }
 }

@@ -1,0 +1,71 @@
+#search {
+  width: 100%;
+  padding: 0.5rem;
+}
+
+#status {
+  color: #bbc;
+}
+
+#status[data-error] {
+  color: #f88;
+}
+
+body {
+  grid-template-columns: 15rem minmax(0, 1fr);
+}
+
+.viewer-controls,
+main.content {
+  padding: 1rem;
+}
+
+main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+#summary nav {
+  white-space: nowrap;
+}
+
+#workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(20rem, 100% - 43rem, 30rem);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1rem;
+  --ui-accent: #3f7;
+
+  & h2 {
+    background: transparent;
+    padding: 0;
+  }
+
+  /* Let the dock styles size the previews and controls inside the viewer. */
+  & canvas {
+    width: revert-layer;
+    height: revert-layer;
+  }
+
+  & .ui-button {
+    padding: revert-layer;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    text-transform: uppercase;
+  }
+}
+
+#boards {
+  container-type: inline-size;
+
+  & article > header {
+    padding: 0.75rem 1rem;
+    background: #324;
+  }
+}
+
+#detail {
+  align-self: start;
+}

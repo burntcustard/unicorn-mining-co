@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::search_light::coverage::SurveyCoverage;
 use crate::specs::missions::{Difficulty, Shipment};
 use crate::utilities::vector::Vector;
 
@@ -89,6 +90,22 @@ pub enum Objective {
         scanned: usize,
         arrived: bool,
         targets: Vec<i64>,
+        #[serde(default)]
+        positions: Vec<Vector>,
+        #[serde(default)]
+        ore_targets: Vec<i64>,
+        #[serde(default)]
+        found_ore: bool,
+        #[serde(default)]
+        distance: u32,
+        #[serde(default)]
+        arrival: Vector,
+        #[serde(default)]
+        risk: bool,
+        #[serde(default)]
+        raid: bool,
+        #[serde(default)]
+        coverage: SurveyCoverage,
     },
     Clear {
         destroyed: usize,

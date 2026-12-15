@@ -615,6 +615,10 @@ impl Session for AuthoritativeSession {
         self.disconnect_with_reason(client.id, "closed");
     }
 
+    fn mission_snapshot(&self) -> serde_json::Value {
+        self.mission_view()
+    }
+
     fn tick(&mut self, ticks: u64) {
         let start = self.load.as_ref().map(|_| Instant::now());
         let ticks = ticks.max(1);

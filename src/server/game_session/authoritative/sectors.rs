@@ -43,6 +43,7 @@ pub(super) struct SectorRuntime {
     #[cfg(feature = "benchmark-fixtures")]
     pub(super) miner_watch: Option<(i64, Simulation)>,
     pub(super) pirate_cooldowns: BTreeMap<String, u64>,
+    pub(super) offer_round: u64,
     pub(super) station_offers: HashMap<i64, Vec<Mission>>,
     pub(super) claimed_missions: BTreeSet<String>,
     traffic: PortalTraffic,
@@ -87,6 +88,7 @@ impl SectorRuntime {
             #[cfg(feature = "benchmark-fixtures")]
             miner_watch: None,
             pirate_cooldowns: BTreeMap::new(),
+            offer_round: 0,
             station_offers: HashMap::new(),
             claimed_missions: BTreeSet::new(),
             traffic: PortalTraffic::default(),
@@ -320,8 +322,19 @@ impl AuthoritativeSession {
             player.encounter_after = account.encounter_after;
             player.in_sector = account.sector == sector;
             let active = player.in_sector && account.playing && player.connected;
-            player.delivery_raid = (active && dispatch)
-                .then(|| account.missions.delivery_raid(sector_id, &self.sectors.map))
+            player.mission_raid = (active && dispatch)
+                .then(|| {
+                    let position = runtime
+                        .running
+                        .world
+                        .entity(account.ship_id)?
+                        .model
+                        .object()
+                        .position;
+                    account
+                        .missions
+                        .mission_raid(sector_id, &self.sectors.map, position)
+                })
                 .flatten();
             let bounty = active
                 .then(|| account.missions.bounty(sector_id, &self.catalog))
@@ -399,8 +412,19 @@ impl AuthoritativeSession {
             }
         }
         for observer in intercepted {
-            let account = self.accounts.get_mut(&observer).expect("active courier");
-            account.missions.mark_raided(&self.sectors[index].sector.id);
+            let account = self.accounts.get_mut(&observer).expect("active pilot");
+            let sector = &self.sectors[index];
+            let position = sector
+                .running
+                .world
+                .entity(account.ship_id)
+                .expect("intercepted ship")
+                .model
+                .object()
+                .position;
+            account
+                .missions
+                .mark_raided(&sector.sector.id, &self.sectors.map, position);
             self.mark_dirty(observer, true);
         }
     }

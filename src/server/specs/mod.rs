@@ -42,6 +42,12 @@ pub use constants::*;
 
 pub type Point = [f64; 2];
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ItemSilhouette {
+    pub points: Vec<Point>,
+    pub radius: f64,
+}
+
 const CATALOG_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/catalog.json"));
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -68,6 +74,7 @@ pub struct Catalog {
     pub starting_credits: f64,
     pub colors: HashMap<String, Vec<String>>,
     pub paint_colors: Vec<Vec<String>>,
+    pub item_silhouettes: Vec<ItemSilhouette>,
     pub item_defaults: HashMap<String, f64>,
     pub item_ids: Vec<String>,
     pub item_specs: HashMap<String, Item>,

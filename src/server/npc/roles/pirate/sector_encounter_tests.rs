@@ -345,7 +345,7 @@ fn a_delivery_raid_cuts_across_the_gate_approach_and_attacks_without_a_cargo_dem
     npcs.set_benchmark_miners(false);
     fixture.players[0].encounter_after = u64::MAX;
     let gate = start + Vector::new(5000.0, 0.0);
-    fixture.players[0].delivery_raid = Some(gate);
+    fixture.players[0].mission_raid = Some(gate);
     assert!(npcs.dispatch(fixture.context()).is_empty());
 
     let approach = gate - Vector::new(3800.0, 0.0);
@@ -354,19 +354,19 @@ fn a_delivery_raid_cuts_across_the_gate_approach_and_attacks_without_a_cargo_dem
     fixture.running.world.tick = npcs.pirates.dispatch_at;
     assert!(npcs.dispatch(fixture.context()).is_empty());
     fixture.ship_mut(courier).craft.transit_time = 0.0;
-    fixture.players[0].delivery_raid = None;
+    fixture.players[0].mission_raid = None;
     fixture.running.world.tick = npcs.pirates.dispatch_at;
     assert!(npcs.dispatch(fixture.context()).is_empty());
     assert!(npcs.pirates.pirates.is_empty());
 
-    fixture.players[0].delivery_raid = Some(gate);
+    fixture.players[0].mission_raid = Some(gate);
     fixture.ship_mut(courier).craft.object.velocity = Vector::new(255.0, 0.0);
     let observer = fixture.players[0].observer_id;
     fixture.inputs.entry(observer).or_default().input.thrust = 1.0;
     fixture.running.world.tick = npcs.pirates.dispatch_at;
     let intercepted = npcs.dispatch(fixture.context());
     assert_eq!(intercepted, [observer]);
-    fixture.players[0].delivery_raid = None;
+    fixture.players[0].mission_raid = None;
     let pirate = npcs.pirates.ship_ids().next().unwrap();
     let craft = &fixture.ship(pirate).craft;
     assert!(craft.docked_to.is_none() && craft.launching == 0.0);
@@ -410,7 +410,7 @@ fn a_delivery_raid_can_intercept_between_gates_without_a_station_to_launch_from(
     let courier = fixture.new_player(approach);
     let mut npcs = SectorNpcs::new(0, &catalog);
     npcs.set_benchmark_miners(false);
-    fixture.players[0].delivery_raid = Some(gate);
+    fixture.players[0].mission_raid = Some(gate);
     assert_eq!(
         npcs.dispatch(fixture.context()),
         [fixture.players[0].observer_id]

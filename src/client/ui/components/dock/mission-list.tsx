@@ -10,8 +10,14 @@ export const difficultyColors = new Map([
   ['Hard', 'dock-hard'],
 ]);
 
-export const MissionList = ({ selected }: { selected: string }) => {
-  const { offers, active, busy } = missionState;
+export const MissionList = ({
+  selected,
+  board = missionState,
+}: {
+  selected: string;
+  board?: Pick<typeof missionState, 'offers' | 'active' | 'busy'>;
+}) => {
+  const { offers, active, busy } = board;
   const group = (missions: MissionOffer[], heading: string) => (
     <section>
       <div class="dock-mission-heading dock-mission-grid text-muted uppercase text-sm px-4">
@@ -53,9 +59,9 @@ export const MissionList = ({ selected }: { selected: string }) => {
                 <span class={difficultyColors.get(mission.difficulty) || ''}>
                   {escapeText(mission.difficulty)}
                 </span>
-                {mission.minutesLeft && (
+                {missions === active && mission.minutesLeft && (
                   <span class="text-xs text-muted">
-                    {`${missionTime(mission.minutesLeft)} ${missions === active ? 'left' : 'limit'}`}
+                    {`${missionTime(mission.minutesLeft)} left`}
                   </span>
                 )}
               </span>
