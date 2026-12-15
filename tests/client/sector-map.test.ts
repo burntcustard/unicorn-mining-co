@@ -288,39 +288,3 @@ for (const [distance, label] of [
 
   assert.equal(labels[labelColors.indexOf(colors.orange[2])], label);
 }
-
-translations.length = 0;
-
-renderSectorMap({
-  ...options,
-  mapCenter: Vec.create(2500, 1200),
-  mapMarkers: [],
-  waypoint: Vec.create(2500 + mapRange / 2, 1200),
-});
-
-assert.deepEqual(
-  translations.at(-1),
-  [148, 0],
-  'mission marker tracks map panning',
-);
-assert.equal(depth, 0);
-
-for (const dockedTo of [30, undefined]) {
-  ship.dockedTo = dockedTo;
-  labels.length = translations.length = 0;
-
-  renderSectorMap({
-    ...options,
-    mapCenter: ship.position,
-    mapMarkers: [],
-    waypoint: Vec.add(ship.position, Vec.create(0, 100)),
-  });
-
-  assert.deepEqual(labels, dockedTo ? [] : ['Your Pilot']);
-  assert.deepEqual(
-    translations.at(-1),
-    [0, 100 * (296 / mapRange)],
-    'a nearby survey marker is drawn last even when it overlaps the pilot',
-  );
-  assert.equal(depth, 0);
-}

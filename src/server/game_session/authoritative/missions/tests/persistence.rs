@@ -1,6 +1,6 @@
 use super::*;
 
-fn open_session(path: &std::path::Path, catalog: &Arc<Catalog>) -> AuthoritativeSession {
+pub(super) fn open_session(path: &std::path::Path, catalog: &Arc<Catalog>) -> AuthoritativeSession {
     let mut session = AuthoritativeSession::new(25.0, Arc::clone(catalog)).unwrap();
     session
         .open_player_accounts(path.join("world.sqlite"), path.join("backups"))
@@ -8,7 +8,13 @@ fn open_session(path: &std::path::Path, catalog: &Arc<Catalog>) -> Authoritative
     session
 }
 
-async fn shutdown(mut session: AuthoritativeSession) {
+pub(super) fn resume(session: &mut AuthoritativeSession, id: &str) -> i64 {
+    let pilot = session.load_account(id, Instant::now()).unwrap().unwrap();
+    session.play(pilot);
+    pilot
+}
+
+pub(super) async fn shutdown(mut session: AuthoritativeSession) {
     session
         .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
         .await
@@ -71,7 +77,7 @@ async fn restarting_preserves_the_ordered_offers_and_empty_boards() {
     assert!(session.sectors[start].station_offers[&empty].is_empty());
     relist(&mut session, 1);
     assert!(!session.sectors[start].station_offers.contains_key(&empty));
-    assert_eq!(offers(&session).len(), 7);
+    assert_eq!(offers(&session).len(), BOARD_SIZE);
     shutdown(session).await;
     std::fs::remove_dir_all(path).unwrap();
 }
@@ -136,11 +142,7 @@ async fn mining_before_restart_preserves_the_board_and_acceptance_uses_surviving
     shutdown(session).await;
 
     let mut session = open_session(&path, &catalog);
-    let player = session
-        .load_account(&pilot, Instant::now())
-        .unwrap()
-        .unwrap();
-    session.play(player);
+    resume(&mut session, &pilot);
     assert_eq!(
         serde_json::to_value(&log(&session).active[0]).unwrap(),
         serde_json::to_value(accepted).unwrap()

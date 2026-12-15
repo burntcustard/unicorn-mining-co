@@ -174,7 +174,7 @@ for(const active of [[], [{kind:'escort'}]]){
   const ctx={globalAlpha:0,save(){},restore(){},scale(){},translate(){},strokeText(){textAlphas.push(this.globalAlpha);},fillText(text){labels.push(text);textAlphas.push(this.globalAlpha);}};
   renderUI({ctx,uiVisible:false,uiWidth:800,uiHeight:600,uiScale:1},{shipDestroyed:false,shipStranded:true});
   assert(textAlphas.length>0&&textAlphas.every(alpha=>alpha===1),'a stranded ship gets a visible respawn hint even with a hidden HUD');
-  assert.equal(labels.some(text=>text.includes('ALL ACTIVE MISSIONS')),active.length>0,'stranded pilots are warned about their current contracts');
+  assert.equal(labels.some(text=>/mission/i.test(text)),active.length>0,'stranded pilots are warned about their current contracts');
 }
 console.log('${server} ship destruction snapshots hydrate in production');`;
 

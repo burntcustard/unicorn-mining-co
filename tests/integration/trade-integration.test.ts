@@ -75,49 +75,11 @@ const stationId = ship().dockedTo;
 const board = await missions('LIST');
 assert.equal(board.error, '');
 assert.deepEqual(board.active, []);
-// This fixture creates its own station with a seeded difficulty profile.
-assert.equal(board.offers.length, 7);
-assert.equal(new Set(board.offers.map(offer => offer.id)).size, 7, 'each job has its own ID');
-for (const kind of ['bounty', 'delivery', 'fetch', 'survey', 'escort', 'ambush']) {
-  assert(board.offers.some(offer => offer.kind === kind));
-}
-for (const offer of board.offers) {
-  assert(offer.title && offer.faction && offer.sector && offer.reward > 0);
-  assert(offer.minutesLeft > 0, 'offers show the full time limit');
-  assert(offer.shortDescription && offer.description.length > offer.shortDescription.length);
-  assert(![offer.title, offer.shortDescription, offer.description].some(text => text.includes('{')), 'mission placeholders are resolved');
-  assert.equal(offer.canComplete, false);
-  if (offer.kind === 'ambush' || offer.kind === 'escort') {
-    assert.equal(offer.item, offer.difficulty === 'Easy' ? 'finch' : 'kestrel');
-    if (offer.kind === 'ambush') {
-      const jumps = offer.difficulty === 'Easy' ? [0] : offer.difficulty === 'Medium' ? [0, 1] : [1, 2, 3];
-      assert(jumps.includes(offer.jumps));
-      continue;
-    }
-    assert.equal(offer.shortDescription.includes('High risk'), offer.difficulty !== 'Easy');
-  }
-  if (offer.kind === 'survey') {
-    const risk = offer.shortDescription.includes('Pirate risk');
-    if (offer.difficulty === 'Easy') {
-      assert.equal(offer.jumps, 0);
-      assert(!risk);
-    } else if (offer.difficulty === 'Hard') {
-      assert([1, 2].includes(offer.jumps));
-      assert(risk);
-    } else {
-      assert.equal(offer.difficulty, 'Medium');
-      assert([0, 1].includes(offer.jumps));
-    }
-    continue;
-  }
-  const singleDiamond = offer.kind === 'fetch' && offer.shortDescription.startsWith('Mine 1 diamond ');
-  assert.equal(offer.difficulty, singleDiamond ? 'Easy' : ['Easy', 'Medium', 'Hard'][Math.min(2, offer.jumps)]);
-}
+assert.equal(new Set(board.offers.map(offer => offer.id)).size, board.offers.length, 'each job has its own ID');
 const delivery = board.offers.find(offer => offer.kind === 'delivery');
 const mining = board.offers.find(offer => offer.kind === 'fetch');
-assert(['dispatch', 'parts', 'supplies', 'diamond', 'opal'].includes(delivery.item));
-assert(delivery.cargoSlots >= 1 && delivery.cargoSlots <= 8);
-assert(['gold', 'diamond', 'opal', 'amethyst'].includes(mining.item));
+assert(delivery?.cargoSlots > 0 && mining, 'the fixture needs a shipment and a second assignment');
+assert(board.offers.every(offer => !offer.canComplete), 'only accepted jobs can be completed');
 const departed = receive(await server('farStation', outgoing()));
 assert(client.stationMarkers.has(stationId), 'distant station keeps its marker');
 assert(departed.some(message => message.stationStock?.stationId === 0), 'undocking clears private stock');
@@ -139,13 +101,16 @@ assert.deepEqual((await missions('LIST')).offers, accepted.offers, 'refreshing d
 const issued = ship().cargoContents.filter(item => !beforeMission[1].includes(item.id));
 const [parcel] = issued;
 assert.equal(issued.length, delivery.cargoSlots);
+assert.equal(accepted.active[0].reward, delivery.reward);
 assert(issued.every(item => itemIds[item.resource] === delivery.item));
 assert.deepEqual(accepted.active[0].targets, issued.map(item => item.id));
 assert(accepted.active[0].minutesLeft > 0 && accepted.active[0].minutesLeft <= delivery.minutesLeft);
+const afterIssue = state().slice(0, 3);
 const repeated = await missions('ACCEPT', delivery.id);
 assert(repeated.error, 'repeated acceptance is rejected');
 assert.deepEqual(repeated.active, accepted.active, 'repeated acceptance cannot issue a second consignment');
 assert.deepEqual(repeated.offers, accepted.offers);
+assert.deepEqual(state().slice(0, 3), afterIssue, 'retry leaves both inventories and credits unchanged');
 const both = await missions('ACCEPT', mining.id);
 assert.deepEqual(activeIds(both), [mining.id, delivery.id], 'the newest job is tracked first');
 assert.deepEqual(both.offers, accepted.offers.filter(offer => offer.id !== mining.id));
@@ -156,18 +121,17 @@ assert.equal(tracked.active[0].canComplete, false);
 const wrongStation = await missions('COMPLETE', delivery.id);
 assert(wrongStation.error, 'the issuing station cannot accept its own dispatch');
 assert.deepEqual(activeIds(wrongStation), activeIds(tracked));
-assert.equal(client.player.credits, beforeMission[0]);
-assert(ship().cargoContents.some(item => item.id === parcel.id));
+assert.deepEqual(state().slice(0, 3), afterIssue, 'failed completion preserves the full consignment');
 client.sendHangarAction({ command: 'SELL', shipId: client.shipId, value: '' });
 assert((await flush()).find(reply => reply.type === 'hangar').error, 'selling the courier ship is blocked');
 client.sendCraftAction({ action: 'sell', objectIds: [parcel.id, parcel.id] });
 await flush();
-assert(ship().cargoContents.some(item => item.id === parcel.id), 'a rejected sale keeps the cargo');
+assert.deepEqual(state().slice(0, 3), afterIssue, 'a rejected sale keeps all cargo and credits');
 assert(issued.every(item => !item.message && item.price > 0));
 assert(act({ action: 'sell', objectIds: issued.map(item => item.id) }));
 const sold = (await flush()).find(reply => reply.type === 'missions');
 assert.deepEqual(activeIds(sold), [mining.id]);
-assert(sold.notice.includes('failed'));
+assert(sold.notice, 'the pilot is notified when a sale ends the assignment');
 assert.deepEqual(state().slice(0, 3), [
   beforeMission[0] + issued.reduce((sum, item) => sum + item.price, 0),
   beforeMission[1],

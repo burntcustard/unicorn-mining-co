@@ -343,7 +343,13 @@ pub(super) fn trace_beam(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::specs::{Catalog, Point};
+    use crate::specs::{Catalog, ItemSilhouette, Point};
+
+    #[derive(serde::Deserialize)]
+    struct Item {
+        shape: ItemSilhouette,
+        cases: Vec<(Point, f64, bool)>,
+    }
 
     #[derive(serde::Deserialize)]
     struct Sample {
@@ -351,6 +357,8 @@ mod tests {
         outline: Vec<Point>,
         blocker: Option<Vec<Point>>,
         front: Option<Vec<Point>>,
+        #[serde(default)]
+        items: Vec<Item>,
         rows: Vec<String>,
     }
 
@@ -402,19 +410,20 @@ mod tests {
                 polygons.push(polygon(front, Surface::Asteroid(2)));
             }
             let interior = trace_beam(&polygons, 100.0, 20.0, &catalog.simulation).slices;
-            if sample.name == "square" {
-                let lit = |y, resource: usize, angle| {
-                    let point = Vector::new(65.0, y);
-                    let shape = &catalog.item_silhouettes[resource];
-                    let outline = super::super::transform(&shape.points, point, angle);
-                    interior
+            for Item { shape, cases } in sample.items {
+                for ([x, y], degrees, lit) in cases {
+                    let point = Vector::new(x, y);
+                    let outline =
+                        super::super::transform(&shape.points, point, degrees.to_radians());
+                    let overlaps = interior
                         .iter()
-                        .any(|slice| slice.overlaps(point, shape.radius, || &outline))
-                };
-                assert!(lit(19.1, 3, 0.0));
-                assert!(!lit(20.0, 3, 0.0));
-                assert!(!lit(19.1, 2, 0.0));
-                assert!(lit(19.1, 2, std::f64::consts::FRAC_PI_2));
+                        .any(|slice| slice.overlaps(point, shape.radius, || &outline));
+                    assert_eq!(
+                        overlaps, lit,
+                        "{} at {x},{y} rotated {degrees}",
+                        sample.name
+                    );
+                }
             }
             if two_rocks {
                 assert!(

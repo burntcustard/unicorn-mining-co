@@ -13,6 +13,7 @@ import type {
   ServerMessage,
 } from '../../src/client/protocol/network';
 import * as Vec from '../../src/client/utilities/vector';
+import { mission } from '../support/mission-board';
 import { maxPredictionTicks } from '../../src/specs/prediction';
 import { simulationStep } from '../../src/specs/simulation';
 import { testBuildPlugin } from '../support/build-plugin.ts';
@@ -210,8 +211,8 @@ const bundle = await rolldown({
       load: (id) => {
         if (id === notificationModule) {
           return `export const notifications = [];
-                  export const showNotification = ({heading, description, type, centered, surtitle, creditChange}) =>
-                    notifications.push([heading, description, type, centered, surtitle, creditChange]);`;
+                  export const showNotification = ({heading, description, type, centered, creditChange}) =>
+                    notifications.push([heading, description, type, centered, creditChange]);`;
         }
 
         return id === entry
@@ -358,7 +359,7 @@ assert.equal(status.textContent, 'CONNECTING TO GAME...');
 sockets.at(-1)!.close(4002);
 assert.equal(status.hidden, true);
 assert.deepEqual(built.notifications, [
-  ['AWAY TOO LONG', 'Reload to reconnect', 'alert', true, undefined, undefined],
+  ['AWAY TOO LONG', 'Reload to reconnect', 'alert', true, undefined],
 ]);
 const idleSocketCount = sockets.length;
 
@@ -772,11 +773,9 @@ try {
 }
 
 const missionSocket: TestWebSocket = built.gameSocket();
+const { applyMissionAction, confirmDock, boardListed, inspectMissions } = built;
 
-const expectMissionCommand = (
-  command: MissionAction['command'],
-  missionId: string,
-) => {
+const expectCommand = (command: MissionAction['command'], missionId = '') => {
   assert.deepEqual(decodeClientMessage(missionSocket.sent.at(-1)!), {
     type: 'missions',
     command,
@@ -798,42 +797,11 @@ const sendBoard = (
   });
 
 const offer: MissionOffer = {
-  id: 'dock-100',
+  ...mission,
   kind: 'delivery',
   title: 'Delivery',
-  faction: 'Unicorn Mining Co.',
-  shortDescription: 'Deliver a message.',
-  description: 'Deliver supplies.',
-  sector: 'Dolon',
-  jumps: 2,
-  item: 'message',
-  difficulty: 'Hard',
-  reward: 3000,
-  progress: '',
-  canComplete: false,
+  item: 'supplies',
 };
-
-missionSocket.onopen!();
-missionSocket.onmessage!(welcome);
-const missionReady = built.startPlaying(built.network);
-
-missionSocket.onmessage!(loadSnapshot(1));
-await missionReady;
-const sent = missionSocket.sent.length;
-
-built.applyMissionAction('LIST');
-assert.equal(missionSocket.sent.length, sent, 'wait for confirmed docking');
-built.confirmDock();
-
-expectMissionCommand('LIST', '');
-
-sendBoard({ offers: [offer] });
-assert.deepEqual(built.inspectMissions(), [false, '', [offer.id], []]);
-built.applyMissionAction('ACCEPT', offer.id);
-built.applyMissionAction('ACCEPT', offer.id);
-assert.equal(missionSocket.sent.length, sent + 2, 'ignore repeat requests');
-
-expectMissionCommand('ACCEPT', offer.id);
 
 const delivery = {
   ...offer,
@@ -844,110 +812,108 @@ const delivery = {
 const ready = {
   ...offer,
   id: 'dock-200',
+  title: 'Mining supplies',
   progress: 'Ready to complete',
   canComplete: true,
 };
+
+const pending = [delivery.id, delivery.progress, -500, false];
+const complete = [ready.id, ready.progress, undefined, true];
+
+missionSocket.onopen!();
+missionSocket.onmessage!(welcome);
+const missionReady = built.startPlaying(built.network);
+
+missionSocket.onmessage!(loadSnapshot(1));
+await missionReady;
+
+const queuedList = (tick: number) => {
+  const before = missionSocket.sent.length;
+
+  applyMissionAction('LIST');
+  assert.equal(missionSocket.sent.length, before, 'wait for confirmed docking');
+  confirmDock(tick);
+  assert.equal(missionSocket.sent.length, before + 1);
+  expectCommand('LIST');
+  assert(boardListed(), 'a queued list uses the confirmed round');
+};
+
+queuedList(2);
+sendBoard({ offers: [offer] });
+assert.deepEqual(inspectMissions(), [false, '', [offer.id], []]);
+const sent = missionSocket.sent.length;
+
+applyMissionAction('ACCEPT', offer.id);
+applyMissionAction('ACCEPT', offer.id);
+assert.equal(missionSocket.sent.length, sent + 1, 'ignore repeat requests');
+expectCommand('ACCEPT', offer.id);
 
 sendBoard({ active: [delivery, ready] });
 const nextRound = Math.round(600 / simulationStep);
 const beforeRefresh = missionSocket.sent.length;
 
 built.setWorldTick(built.network, nextRound);
-built.confirmDock(nextRound - 1);
-assert.equal(
-  built.boardListed(),
-  true,
-  'prediction cannot refresh the board early',
-);
-built.confirmDock(nextRound + 1);
-assert.equal(
-  built.boardListed(),
-  false,
-  'a skipped boundary invalidates the board',
-);
+confirmDock(nextRound - 1);
+assert(boardListed(), 'prediction cannot refresh the board early');
+confirmDock(nextRound + 1);
+assert(!boardListed(), 'a skipped boundary invalidates the board');
 assert.equal(
   missionSocket.sent.length,
   beforeRefresh,
   'wait for the Missions tab',
 );
-assert.deepEqual(
-  built.inspectMissions()[3].map(([id]: [string]) => id),
-  [delivery.id, ready.id],
-);
-built.applyMissionAction('LIST');
-expectMissionCommand('LIST', '');
+assert.deepEqual(inspectMissions()[3], [pending, complete]);
+
+applyMissionAction('LIST');
+expectCommand('LIST');
 sendBoard({ active: [delivery, ready] });
-built.confirmDock(nextRound + 2);
+confirmDock(nextRound + 2);
 built.applyDock();
-assert.equal(built.boardListed(), true, 'batched snapshots refresh only once');
-built.applyMissionAction('TRACK', ready.id);
-
-expectMissionCommand('TRACK', ready.id);
-
+assert(boardListed(), 'batched snapshots refresh only once');
+applyMissionAction('TRACK', ready.id);
+expectCommand('TRACK', ready.id);
 sendBoard({ active: [ready, delivery] });
-assert.deepEqual(built.inspectMissions(), [
-  false,
-  '',
-  [],
-  [
-    [ready.id, ready.progress, undefined, true],
-    [delivery.id, delivery.progress, -500, false],
-  ],
-]);
-built.applyMissionAction('COMPLETE', ready.id);
+assert.deepEqual(inspectMissions(), [false, '', [], [complete, pending]]);
 
-expectMissionCommand('COMPLETE', ready.id);
-
+applyMissionAction('COMPLETE', ready.id);
+expectCommand('COMPLETE', ready.id);
 sendBoard({ active: [delivery], notice: 'Mission complete +3030$' });
 assert.deepEqual(built.notifications.at(-1), [
   ready.title,
   undefined,
   'success',
   undefined,
-  'Mission complete',
   3030,
 ]);
-assert.deepEqual(built.inspectMissions()[3], [
-  [delivery.id, delivery.progress, -500, false],
-]);
-built.applyMissionAction('ABANDON', offer.id);
-expectMissionCommand('ABANDON', offer.id);
-assert.equal(built.inspectMissions()[0], true);
+assert.deepEqual(inspectMissions()[3], [pending]);
+applyMissionAction('ABANDON', offer.id);
+expectCommand('ABANDON', offer.id);
+assert(inspectMissions()[0]);
 sendBoard({ active: [delivery], error: 'Dock at a station first.' });
-assert.equal(built.inspectMissions()[1], 'Dock at a station first.');
+assert.deepEqual(inspectMissions(), [
+  false,
+  'Dock at a station first.',
+  [],
+  [pending],
+]);
 
 missionSocket.onmessage!({
   data: encodeServerControl({ type: 'respawn', shipId: 8 }),
 });
 
-built.confirmDock(nextRound + 3);
-assert.equal(
-  built.boardListed(),
-  true,
-  'switching ships keeps the station board',
-);
-built.confirmDock(nextRound + 4, 200);
-assert.equal(built.boardListed(), false, 'another station needs its own list');
-built.applyMissionAction('LIST');
-expectMissionCommand('LIST', '');
+confirmDock(nextRound + 3);
+assert(boardListed(), 'switching ships keeps the station board');
+confirmDock(nextRound + 4, 200);
+assert(!boardListed(), 'another station needs its own list');
+applyMissionAction('LIST');
+expectCommand('LIST');
 sendBoard({ offers: [offer] });
 missionSocket.onmessage!(welcome);
 missionSocket.onmessage!(loadSnapshot(1));
-assert.equal(
-  built.boardListed(),
-  false,
-  'a reconnect invalidates the previous board',
-);
-built.applyMissionAction('LIST');
-built.confirmDock(nextRound);
-expectMissionCommand('LIST', '');
-assert.equal(
-  built.boardListed(),
-  true,
-  'a queued list uses the confirmed round',
-);
+assert(!boardListed(), 'a reconnect invalidates the previous board');
+queuedList(nextRound);
 missionSocket.close(4001);
-assert.deepEqual(built.inspectMissions(), [false, '', [], []]);
+assert.deepEqual(inspectMissions(), [false, '', [], []]);
 
 Object.assign(globalThis, {
   setTimeout: originalSetTimeout,

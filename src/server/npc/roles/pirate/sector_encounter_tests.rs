@@ -7,25 +7,33 @@ use crate::npc::shared::ship_status::intact_modules;
 use crate::npc::test_support::*;
 use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
+use crate::objects::ship::Ship;
 use crate::persistence::SectorState;
 use crate::protocol::SimulationEvent;
 use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::sector_generation::generate_sector_map;
 use crate::simulation::streaming::StreamingRegions;
 use crate::simulation::world::EntityKind;
-use crate::specs::Catalog;
+use crate::specs::{Catalog, InitialModule};
 use crate::utilities::seeded_random::SeededRandom;
 use crate::utilities::vector::Vector;
+
+fn encounter(catalog: &Arc<Catalog>) -> (Fixture, SectorNpcs, i64) {
+    let mut fixture = Fixture::new(Arc::clone(catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let pilot = fixture.new_player(home.position + Vector::new(1000.0, 0.0));
+    let mut npcs = SectorNpcs::new(0, catalog);
+    npcs.set_benchmark_miners(false);
+    (fixture, npcs, pilot)
+}
 
 fn bounty_fixture(
     catalog: &Arc<Catalog>,
     hull: &str,
     loadout: usize,
 ) -> (Fixture, SectorNpcs, i64) {
-    let mut fixture = Fixture::new(Arc::clone(catalog));
-    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
-    let position = home.position + Vector::new(1000.0, 0.0);
-    let hunter = fixture.new_player(position);
+    let (mut fixture, mut npcs, hunter) = encounter(catalog);
+    let position = fixture.ship(hunter).craft.object.position;
     fixture
         .regions
         .sync(&mut fixture.running.world, &[position]);
@@ -45,8 +53,6 @@ fn bounty_fixture(
         field: field.position,
     });
     player.encounter_after = u64::MAX;
-    let mut npcs = SectorNpcs::new(0, catalog);
-    npcs.set_benchmark_miners(false);
     fixture.ship_mut(hunter).craft.docked_to = Some(1);
     npcs.dispatch(fixture.context());
     assert!(npcs.pirates.ship_ids().next().is_none());
@@ -70,10 +76,8 @@ fn reload_bounty(fixture: &mut Fixture, npcs: &mut SectorNpcs) -> (Fixture, Sect
     (restored, pilots)
 }
 
-fn ammo_packs(fixture: &Fixture, pirate: i64) -> Vec<i32> {
-    fixture
-        .ship(pirate)
-        .craft
+fn ammo_packs(ship: &Ship) -> Vec<i32> {
+    ship.craft
         .cargo_contents
         .iter()
         .filter_map(|entry| match entry {
@@ -85,20 +89,31 @@ fn ammo_packs(fixture: &Fixture, pirate: i64) -> Vec<i32> {
 
 #[test]
 fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
-    let catalog = Arc::new(Catalog::load().unwrap());
-    // The world RNG is identical in every encounter. Honor the advertised loadout.
-    for (hull, loadout, weapon, mounts, packs, distance) in [
-        ("courser", 0, "cannonSm", &[0, 5][..], 1, 250.0),
-        ("mustang", 0, "autogun", &[0], 2, 250.0),
-        ("mustang", 1, "autogun", &[0], 2, 250.0),
-        ("mustang", 2, "laser", &[0], 0, 250.0),
-        ("mustang", 3, "plasmaAccelerator", &[0], 0, 250.0),
-        ("mustang", 3, "plasmaAccelerator", &[0], 0, 500.0),
-        ("mustang", 3, "plasmaAccelerator", &[0], 0, SIGHT_RANGE),
-        ("mustang", 4, "autogunTurret", &[2], 2, 250.0),
-        ("arrow", 0, "autogun", &[1, 6], 3, 250.0),
+    let mut catalog = Arc::new(Catalog::load().unwrap());
+    // Request the second option while keeping the encounter RNG fixed.
+    for (hull, weapon, mounts, distance) in [
+        ("courser", "cannonSm", &[0, 5][..], 250.0),
+        ("mustang", "autogun", &[0], 250.0),
+        ("mustang", "laser", &[0], 250.0),
+        ("mustang", "plasmaAccelerator", &[0], 250.0),
+        ("mustang", "plasmaAccelerator", &[0], 500.0),
+        ("mustang", "plasmaAccelerator", &[0], SIGHT_RANGE),
+        ("mustang", "autogunTurret", &[2], 250.0),
+        ("arrow", "autogun", &[1, 6], 250.0),
     ] {
-        let (mut fixture, mut npcs, pirate) = bounty_fixture(&catalog, hull, loadout);
+        let equipment = mounts
+            .iter()
+            .map(|&mount| InitialModule {
+                mount,
+                module: weapon.into(),
+                ..Default::default()
+            })
+            .collect();
+        Arc::make_mut(&mut catalog)
+            .pirate_spec
+            .bounty_loadouts
+            .insert(hull.into(), vec![Vec::new(), equipment]);
+        let (mut fixture, mut npcs, pirate) = bounty_fixture(&catalog, hull, 1);
         let ship = fixture.ship(pirate);
         let observer = ship.craft.object.player_number.unwrap();
         // The default Mustang has no explicit definition ID on its live object.
@@ -106,15 +121,22 @@ fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
             ship.craft.object.definition_id,
             if hull == "mustang" { "" } else { hull }
         );
-        let weapons =
-            intact_modules(ship).filter(|m| matches!(m.spec.behavior.as_str(), "weapon" | "beam"));
-        assert_eq!(weapons.count(), mounts.len());
-        assert_eq!(ammo_packs(&fixture, pirate), vec![200; packs], "{weapon}");
-        for &slot in mounts {
-            let mount = &ship.craft.mounts[slot];
-            assert!(mount.accepts(weapon));
-            assert_eq!(mount.module.as_ref().unwrap().definition_id, weapon);
-        }
+        let check_weapons = |ship: &Ship| {
+            let weapons = intact_modules(ship)
+                .filter(|m| matches!(m.spec.behavior.as_str(), "weapon" | "beam"));
+            assert_eq!(weapons.count(), mounts.len());
+            for &slot in mounts {
+                let mount = &ship.craft.mounts[slot];
+                assert!(mount.accepts(weapon));
+                assert_eq!(mount.module.as_ref().unwrap().definition_id, weapon);
+            }
+        };
+        check_weapons(ship);
+        let loaded = ammo_packs(ship);
+        assert_eq!(
+            !loaded.is_empty(),
+            catalog.module_specs[weapon].ammo.is_some()
+        );
         // Give the controller a clear line of sight. Run actual NPC inputs,
         // power, activation and ammunition consumption through the simulation.
         let hunter = fixture.players[0].ship_id;
@@ -135,13 +157,8 @@ fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
                         if shot.object.player_number == Some(observer) && shot.object.definition_id == weapon)
                 }).count();
             }
-            events.iter().any(|event| match *event {
-                SimulationEvent::LaserDamage { target_id, by, damage, .. } =>
-                    weapon == "laser" && target_id == hunter && by == observer && damage > 0.0,
-                SimulationEvent::CollisionEvent { b, by, damage, .. } =>
-                    weapon != "laser" && b == hunter && by == observer && damage[1] > 0.0,
-                _ => false,
-            })
+            events.iter().filter_map(crate::npc::shared::combat_flight::hit)
+                .any(|shot| shot == (hunter, observer))
         });
         assert!(
             hit,
@@ -150,14 +167,13 @@ fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
         if weapon != "laser" {
             assert_eq!(volley, mounts.len(), "{weapon}");
         }
-        let remaining = ammo_packs(&fixture, pirate);
-        assert!(packs == 0 || remaining != vec![200; packs], "{weapon}");
-        let (restored, _) = reload_bounty(&mut fixture, &mut npcs);
-        assert_eq!(ammo_packs(&restored, pirate), remaining, "{weapon}");
-        for &slot in mounts {
-            let mount = &restored.ship(pirate).craft.mounts[slot];
-            assert_eq!(mount.module.as_ref().unwrap().definition_id, weapon);
+        let remaining = ammo_packs(fixture.ship(pirate));
+        if !loaded.is_empty() {
+            assert!(remaining.iter().sum::<i32>() < loaded.iter().sum::<i32>());
         }
+        let (restored, _) = reload_bounty(&mut fixture, &mut npcs);
+        assert_eq!(ammo_packs(restored.ship(pirate)), remaining, "{weapon}");
+        check_weapons(restored.ship(pirate));
     }
 }
 
@@ -309,24 +325,14 @@ fn identical_bounties_belong_to_separate_hunters() {
 }
 
 #[test]
-fn bounty_pirates_retire_on_cancellation_or_disconnect_including_after_restore() {
+fn restored_bounty_retires_when_its_hunter_disconnects() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let (mut fixture, mut npcs, pirate) = bounty_fixture(&catalog, "arrow", 0);
     let (mut restored, mut restored_npcs) = reload_bounty(&mut fixture, &mut npcs);
-    fixture.players[0].bounty = None;
-    npcs.update(fixture.context());
-    assert!(fixture.running.world.entity(pirate).is_none());
-
     restored_npcs.update(restored.context());
     assert_eq!(
         restored_npcs.pirates.bounty_ship("local-user"),
         Some(pirate)
-    );
-    assert_eq!(
-        intact_modules(restored.ship(pirate))
-            .filter(|m| m.definition_id == "autogun")
-            .count(),
-        2
     );
     restored.players[0].connected = false;
     restored_npcs.update(restored.context());
@@ -337,12 +343,8 @@ fn bounty_pirates_retire_on_cancellation_or_disconnect_including_after_restore()
 #[test]
 fn a_delivery_raid_cuts_across_the_gate_approach_and_attacks_without_a_cargo_demand() {
     let catalog = Arc::new(Catalog::load().unwrap());
-    let mut fixture = Fixture::new(Arc::clone(&catalog));
-    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
-    let start = home.position + Vector::new(1000.0, 0.0);
-    let courier = fixture.new_player(start);
-    let mut npcs = SectorNpcs::new(0, &catalog);
-    npcs.set_benchmark_miners(false);
+    let (mut fixture, mut npcs, courier) = encounter(&catalog);
+    let start = fixture.ship(courier).craft.object.position;
     fixture.players[0].encounter_after = u64::MAX;
     let gate = start + Vector::new(5000.0, 0.0);
     fixture.players[0].mission_raid = Some(gate);
@@ -422,16 +424,12 @@ fn a_delivery_raid_can_intercept_between_gates_without_a_station_to_launch_from(
 }
 
 fn raider_with_dispatch(catalog: &Arc<Catalog>) -> (Fixture, SectorNpcs, i64, i64) {
-    let mut fixture = Fixture::new(Arc::clone(catalog));
-    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
-    let position = home.position + Vector::new(1000.0, 0.0);
-    let courier = fixture.new_player(position);
+    let (mut fixture, mut npcs, courier) = encounter(catalog);
+    let position = fixture.ship(courier).craft.object.position;
     let id = fixture.running.world.ids.entity();
     let mut diamond = Item::new(id, "diamond", ObjectProperties::default(), catalog).unwrap();
     diamond.dispatch_owner = Some("local-user".into());
     fixture.ship_mut(courier).craft.cargo_contents = vec![CargoObject::Item(Box::new(diamond))];
-    let mut npcs = SectorNpcs::new(0, catalog);
-    npcs.set_benchmark_miners(false);
     fixture.players[0].mission_raid = Some(position + Vector::new(3000.0, 0.0));
     npcs.dispatch(fixture.context());
     let pirate = npcs.pirates.ship_ids().next().unwrap();

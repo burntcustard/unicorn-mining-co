@@ -17,6 +17,11 @@ import type {
   MissionOffer,
 } from '../../src/client/protocol/network';
 import * as Vec from '../../src/client/utilities/vector';
+import {
+  mission,
+  missionBoard,
+  missionCommands,
+} from '../support/mission-board';
 
 const playerId = '12345678-9abc-4def-8012-3456789abcde';
 
@@ -36,11 +41,7 @@ for (const bytes of [
 }
 
 const controls: ClientMessage[] = [
-  { type: 'missions', command: 'LIST', missionId: '' },
-  { type: 'missions', command: 'ACCEPT', missionId: '35184372088833-survey' },
-  { type: 'missions', command: 'TRACK', missionId: '35184372088833-survey' },
-  { type: 'missions', command: 'COMPLETE', missionId: '35184372088833-survey' },
-  { type: 'missions', command: 'ABANDON', missionId: '35184372088833-survey' },
+  ...missionCommands,
   { type: 'galacticMap' },
   { type: 'sectorMap', position: { x: -12500.25, y: 62000.5 } },
   { type: 'gateAccess', gateId: 2 ** 45 },
@@ -485,53 +486,15 @@ const changed = (packet: Uint8Array, index: number, value: number) => {
   return copy;
 };
 
-const mission: MissionOffer = {
-  id: 'sample',
-  kind: 'fetch',
-  title: 'Return cargo',
-  faction: 'Unicorn Mining Co.',
-  shortDescription: 'Mine two gold.',
-  description: 'Bring two items back to the station.',
-  sector: 'Axius',
-  jumps: 0,
-  item: 'gold',
-  difficulty: 'Easy',
-  progress: '',
-  canComplete: false,
-  reward: 300,
-};
-
+// Exercise the cross-language cases with a long log and a maximum-length Unicode brief.
 const board = {
-  type: 'missions' as const,
+  ...missionBoard,
+  error: '',
   offers: [{ ...mission, minutesLeft: 240, description: '🦄'.repeat(2048) }],
   active: Array.from({ length: 16 }, (_, index) => ({
-    ...mission,
+    ...missionBoard.active[index % missionBoard.active.length],
     id: `sample-${index}`,
-    canComplete: !index,
-    ...(index === 1 && {
-      kind: 'survey' as const,
-      targets: [-42, 2 ** 46, Number.MAX_SAFE_INTEGER],
-    }),
-    ...(index === 2 && {
-      kind: 'delivery' as const,
-      cargoSlots: 2,
-      targets: [45, 46],
-      minutesLeft: 1,
-    }),
-    ...(index === 3 && {
-      kind: 'escort' as const,
-      escortRadius: 500,
-      escortPilot: 'Rae Quinn',
-      targets: [112],
-    }),
-    ...(index === 4 && {
-      kind: 'ambush' as const,
-      route: [Vec.create(0, 1), Vec.create(33, -53), Vec.create(-12500.25, 38)],
-    }),
-    progress: '1/2 collected',
-    waypoint: Vec.create(0.25, -250),
   })),
-  error: '',
 };
 
 const boardPacket = encodeServerControl(board);
@@ -555,37 +518,33 @@ for (const invalid of [
   );
 }
 
+const activePacket = (fields: Partial<MissionOffer> = {}) =>
+  encodeServerControl({
+    ...board,
+    offers: [],
+    active: [{ ...mission, ...fields }],
+  });
+
+// A single plain mission ends at its flags byte and cannot fit 127 rows.
+const single = activePacket();
+const flags = single.length - 1;
+
+for (const index of [6, 7]) {
+  assert.throws(
+    () => decodeServerControl(changed(single, index, 127)),
+    /Invalid mission board/,
+  );
+}
+
 for (const invalid of [
-  changed(boardPacket, 6, 127), // excessive offer count
-  changed(boardPacket, 7, 127), // excessive active count
-  changed(boardPacket, 8, 255), // unknown mission kind
-  changed(boardPacket, boardPacket.length - 17, 128), // unknown flag
-  encodeServerControl({
-    ...board,
-    active: [
-      { ...mission, kind: 'ambush', route: [Vec.create(), Vec.create(10, 5)] },
-    ],
-  }),
-  encodeServerControl({
-    ...board,
-    active: [
-      {
-        ...mission,
-        kind: 'escort',
-        escortRadius: -1,
-        escortPilot: 'Rae Quinn',
-      },
-    ],
-  }),
-  encodeServerControl({
-    ...board,
-    active: [
-      { ...mission, kind: 'escort', escortRadius: 500, escortPilot: '' },
-    ],
-  }),
-  Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 5), 127]), // truncated targets
-  Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 9), 0]), // empty cargo
-  Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 17), 0]), // empty duration
+  changed(single, 8, 255), // unknown mission kind
+  changed(single, flags, 128), // unknown flag
+  activePacket({ kind: 'ambush', route: [Vec.create(), Vec.create(10, 5)] }),
+  activePacket({ kind: 'escort', escortRadius: -1, escortPilot: 'Rae Quinn' }),
+  activePacket({ kind: 'escort', escortRadius: 500, escortPilot: '' }),
+  Uint8Array.from([...changed(single, flags, 4), 127]), // truncated targets
+  Uint8Array.from([...changed(single, flags, 8), 0]), // empty cargo
+  Uint8Array.from([...changed(single, flags, 16), 0]), // empty duration
   boardPacket.slice(0, -1),
   Uint8Array.from([...boardPacket, 0]),
 ]) {
