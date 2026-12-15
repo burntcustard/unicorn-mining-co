@@ -9,7 +9,7 @@ use crate::utilities::vector::Vector;
 
 use super::craft::{CargoObject, InstalledModule};
 use super::item::Item;
-use super::mission::MissionLog;
+use super::mission::{MissionLog, Objective};
 use super::ship::Ship;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -72,6 +72,36 @@ pub enum SavedCargo {
 }
 
 impl SavedShip {
+    // Migrate only the courier's original placeholders. Ordinary collectible
+    // messages and other pilots' recovered cargo keep their own identities.
+    pub(crate) fn restore_dispatches(&mut self, owner: &str) {
+        let Some(log) = &self.missions else { return };
+        for mission in &log.active {
+            let Objective::Deliver {
+                items, shipment, ..
+            } = &mission.objective
+            else {
+                continue;
+            };
+            for cargo in &mut self.cargo {
+                if let SavedCargo::Item {
+                    id,
+                    definition,
+                    message,
+                    dispatch_owner,
+                    ..
+                } = cargo
+                    && definition == "message"
+                    && items.contains(id)
+                {
+                    definition.clone_from(&shipment.item);
+                    *message = None;
+                    *dispatch_owner = Some(owner.into());
+                }
+            }
+        }
+    }
+
     pub fn capture(ship: &Ship, catalog: &Catalog) -> Self {
         let object = &ship.craft.object;
         let definition = if object.definition_id.is_empty() {

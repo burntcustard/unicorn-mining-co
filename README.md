@@ -34,18 +34,20 @@ or use **Complete mission** there. Either way, you earn the sale price plus
 the reward. Look for diamonds and opals in mixed asteroid fields. A single
 diamond from a neighboring sector can be an easy assignment.
 
-Check the board for the space each shipment needs. Hand in the entire load
-through **Trade** or **Missions** at the destination. Priority dispatches
-offer a speed bonus. If you miss the bonus window, you can still earn the
-base pay before the mission expires. **High risk** means a pirate will
-intercept you on approach to the next gate or the destination station.
+Check the board for the space each shipment needs. Sell the original items
+at the destination through **Trade** or **Missions**. You earn the sale
+price for each item and the mission reward when you deliver the last one.
+Priority dispatches offer a speed bonus. If you miss the bonus window, you
+can still earn the base pay before the mission expires. **High risk** means
+a pirate will intercept you near the next gate or the destination station.
 Easy jobs never dispatch a pirate.
 
-A courier diamond occupies one slot. The assay office will only accept the
-exact stone you were given. If your ship is destroyed, you can salvage the
-diamond and finish the job. If another pilot sells it first, they earn the
-normal diamond price and your delivery fails. Sealed shipments, including
-void opals, are lost with the ship.
+**Release cargo** ejects everything in hold order, including mission items.
+You can recover the original cargo from space or a wreck and still finish
+the job. If a pirate takes it, intercept them before they reach a station.
+Selling at the wrong station pays the regular price and fails the delivery.
+The mission also fails if another pilot sells any of the shipment or an
+item is destroyed.
 
 For a bounty, follow the green diamond to the marked asteroid field. The
 pirate patrols between the rocks until they spot you. Destroy their ship

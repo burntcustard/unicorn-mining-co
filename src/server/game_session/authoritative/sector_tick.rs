@@ -91,12 +91,12 @@ impl AuthoritativeSession {
         self.run_npcs(index, NpcPhase::AfterTick);
         let sales = self.sectors[index].npcs.take_sold_dispatches();
         self.sold_dispatches(sales);
+        let lost = std::mem::take(&mut self.sectors[index].running.world.lost_dispatches);
+        self.fail_dispatches(lost, "Delivery failed. The cargo was destroyed.");
         #[cfg(feature = "benchmark-fixtures")]
         self.record_benchmarks(index, ticks);
         self.sectors.commit_ids(index);
-        self.update_missions(index);
-        self.finish_portals(index);
-
+        // Commit removals before a survey or clearance looks for spares.
         for event in &self.events {
             let removed = match event {
                 SimulationEvent::AsteroidDestroyed { asteroid_id, .. }
@@ -110,6 +110,8 @@ impl AuthoritativeSession {
                 self.sectors[index].regions.removed(id);
             }
         }
+        self.update_missions(index);
+        self.finish_portals(index);
         self.apply_progress(index);
         self.sectors[index].begin_replication();
         let committed = self.committed_sequence();

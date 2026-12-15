@@ -320,6 +320,25 @@ fn surrender_during_countdown_pauses_before_collection() {
 }
 
 #[test]
+fn a_pirate_flies_home_when_its_encounter_expires() {
+    let catalog = Catalog::load().unwrap();
+    let mut host = host(&catalog);
+    let mut manager = Manager::default();
+    manager.dispatch(&catalog, &mut host);
+    manager.update(&catalog, &mut host);
+    host.tick =
+        (catalog.pirate_spec.encounter_duration / catalog.simulation.simulation_step) as u64 + 1;
+    manager.update(&catalog, &mut host);
+    assert_eq!(manager.pirates[0].state.activity, Activity::Returning);
+    assert!(host.pirate.is_some());
+    assert!(!host.input.cargo_hatch);
+    assert_eq!(
+        host.demands.last(),
+        Some(&(host.player.identity.clone(), false))
+    );
+}
+
+#[test]
 fn saved_encounters_restore_account_ids_and_outlive_retired_miners() {
     let catalog = Catalog::load().unwrap();
     let mut host = host(&catalog);

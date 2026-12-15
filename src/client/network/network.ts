@@ -71,6 +71,7 @@ const stationRecords = new WeakMap<Station, ReplicatedEntity>();
 const stationPoseTicks = new WeakMap<ReplicatedEntity, number>();
 const stockItems = new WeakMap<StationStockEntry, GameObject>();
 const connectionStatusDelay = 1000;
+const missionRoundTicks = Math.round(600 / simulationStep);
 
 type StationRequest = Extract<ClientMessage, { type: 'hangar' | 'missions' }>;
 
@@ -1203,12 +1204,11 @@ export class NetworkClient {
     const previousDockSequence =
       this.pendingSnapshot?.acknowledgedDockSequence ??
       this.acknowledgedDockSequence;
+    const previousTick = this.pendingSnapshot?.serverTick ?? this.serverTick;
     const { acknowledgedDockSequence } = message;
 
     if (
-      (message.type === 'snapshot' &&
-        message.serverTick <
-          (this.pendingSnapshot?.serverTick ?? this.serverTick)) ||
+      (message.type === 'snapshot' && message.serverTick < previousTick) ||
       (acknowledgedDockSequence !== undefined &&
         acknowledgedDockSequence < previousDockSequence)
     ) {
@@ -1329,6 +1329,21 @@ export class NetworkClient {
     }
 
     message.entityIds ??= [...this.entityRecords.keys()];
+
+    // Only an open Missions tab requests the next board. Use confirmed ticks
+    // so prediction cannot request it before the server has rotated the offers.
+    if (
+      this.player === player &&
+      missionState.listed &&
+      !this.pendingLists.has('missions') &&
+      (Math.floor(previousTick / missionRoundTicks) !==
+        Math.floor(message.serverTick / missionRoundTicks) ||
+        (previousOwnShip?.dockedTo &&
+          previousOwnShip.dockedTo !==
+            this.entityRecords.get(this.shipId!)?.dockedTo))
+    ) {
+      missionState.listed = false;
+    }
 
     if (message.stationStock) {
       const { stationId, replace, removedIds, entries } = message.stationStock;

@@ -43,9 +43,9 @@ import { moduleTypes, SearchLight } from '../../objects/modules';
 import {
   fitsOf,
   cargoMenuEntriesOf,
-  isMissionCargo,
   readyDelivery,
   tradeName,
+  tradePrice,
   type TradeEntry,
 } from '../docked-model';
 import {
@@ -70,7 +70,7 @@ import {
   deliveryFor,
   missionState,
 } from '../../network/mission-actions';
-import type { MissionAction, MissionOffer } from '../../protocol/network';
+import type { MissionAction } from '../../protocol/network';
 import { Ship } from '../../objects/ship';
 import { Item } from '../../objects/item';
 import { shipSpecsById, type ShipId } from '../../../specs/ships';
@@ -95,7 +95,7 @@ const tabContent = new Map([
     {
       title: 'Trade',
       description:
-        'Click a row to buy or sell one item. Mission cargo is delivered one shipment at a time.',
+        'Click a row to buy or sell one item. Selling mission cargo at the wrong station fails the mission.',
     },
   ],
   [
@@ -143,7 +143,7 @@ const createDocked = () => {
   let previousView = '';
   let structure = '';
   let currentItem: Module | typeof Module | ItemSpec;
-  let delivery: MissionOffer | undefined;
+  let tradeEntry: TradeEntry | undefined;
   let currentKey = '';
   let hangarPaint = false;
 
@@ -551,7 +551,7 @@ const createDocked = () => {
     const trading = selection.tab === 'trade';
     const missions = selection.tab === 'missions';
 
-    // The station can stay open while a reconnect clears the previous board.
+    // A reconnect or round change can invalidate the board while it is open.
     if (missions && !missionState.listed) applyMissionAction('LIST');
     const mission = missions && selection.key ? selectedMission() : undefined;
 
@@ -611,7 +611,7 @@ const createDocked = () => {
 
     previousView = view;
 
-    let tradeEntry: TradeEntry | undefined;
+    tradeEntry = undefined;
 
     if (trading) {
       const rows = new Map<string, TradeEntry>();
@@ -846,10 +846,8 @@ const createDocked = () => {
     let title = '';
     let description = '';
 
-    const missionCargo = tradeEntry && isMissionCargo(tradeEntry);
-
-    delivery =
-      missionCargo && kind === 'cargo' ? readyDelivery(tradeEntry) : undefined;
+    const contract = tradeEntry?.[2];
+    const delivery = tradeEntry && readyDelivery(tradeEntry);
 
     if (missions) {
       const count = missionState.offers.length;
@@ -870,14 +868,11 @@ const createDocked = () => {
       title = item.name;
       description = item.description || '';
 
-      if (missionCargo) {
-        const contract = tradeEntry[2];
-
+      if (contract) {
         title = tradeName(tradeEntry);
         description = delivery
-          ? 'Click this row to deliver the entire shipment and collect the reward.'
-          : contract?.progress ||
-            'Check Missions for the destination of this sealed cargo.';
+          ? `Sell the shipment and collect a ${money(delivery.reward)} mission reward.`
+          : `${contract.progress}\n\nSelling at the wrong station fails this mission.`;
       }
 
       if (selection.tab === 'outfitting' && module?.ammo) {
@@ -1009,12 +1004,14 @@ const createDocked = () => {
     text('[data-price]', money(item?.price || 0));
     text('[data-ammo-price]', money(ammo?.price || 0));
     text('[data-sale]', `+${money(item?.price || 0)}`);
-    query('[data-trade-price-panel]').hidden =
-      !trading || !item || (missionCargo && !delivery);
+    query('[data-trade-price-panel]').hidden = !trading || !item;
     const tradePriceLabel = kind === 'cargo' ? 'Sell price' : 'Buy price';
 
-    text('[data-trade-price-label]', delivery ? 'Reward' : tradePriceLabel);
-    text('[data-trade-value]', money(delivery?.reward ?? item?.price ?? 0));
+    text(
+      '[data-trade-price-label]',
+      delivery ? 'Sale + reward' : tradePriceLabel,
+    );
+    text('[data-trade-value]', money(tradeEntry ? tradePrice(tradeEntry) : 0));
     query('[data-paint-panel]').hidden = trading || (!paintHull && !owned);
     query('[data-paint-heading]').hidden = paintHull;
     const paintUnsupported = module instanceof SearchLight;
@@ -1624,7 +1621,7 @@ const createDocked = () => {
     if (action === '--tab') {
       element.closest('dialog')?.close();
 
-      if (element.value === 'missions') applyMissionAction('LIST');
+      if (element.value === 'missions') missionState.listed = false;
       open(element.value);
       activeTab().focus();
       return;
@@ -1724,6 +1721,8 @@ const createDocked = () => {
         mount = kind === 'mount' ? ship.mounts[index] : undefined;
       const item: any = currentItem;
       let command = element.value;
+
+      const delivery = tradeEntry && readyDelivery(tradeEntry);
 
       if (trade && delivery) {
         applyMissionAction('COMPLETE', delivery.id);
@@ -1888,7 +1887,9 @@ const createDocked = () => {
           item instanceof Module
             ? item
             : ship.cargoContents.find(
-                (object) => object.item === item && !deliveryFor(object.id),
+                (object) =>
+                  object.item === item &&
+                  deliveryFor(object.id)?.id === tradeEntry?.[2]?.id,
               );
 
         const sold = applyCraftAction(ship, {

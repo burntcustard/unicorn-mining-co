@@ -142,7 +142,6 @@ impl Mission {
             unload,
             ..
         } = status;
-        let spec = self.spec(catalog);
         let sector = &map.sector(&self.destination).unwrap().name;
         let home = &map.sector(&self.origin_sector).unwrap().name;
         let origin = if self.origin_name.is_empty() {
@@ -200,9 +199,12 @@ impl Mission {
                     format!("Mine and collect {ore} in {sector} ({count}/{required})")
                 }
             }
-            Objective::Bounty { pirate, loadout } => {
-                let hull = spec.bounty_ship();
-                let name = &catalog.ship_specs[hull].name;
+            Objective::Bounty {
+                pirate,
+                ship,
+                loadout,
+            } => {
+                let name = &catalog.ship_specs[ship].name;
                 let article = if name.starts_with(['A', 'E', 'I', 'O', 'U']) {
                     "an"
                 } else {
@@ -211,7 +213,7 @@ impl Mission {
                 values.extend([
                     ("{pirate}", pirate.clone()),
                     ("{ship}", format!("{article} {name}")),
-                    ("{armament}", bounty::armament(hull, *loadout, catalog)),
+                    ("{armament}", bounty::armament(ship, *loadout, catalog)),
                 ]);
                 format!("Defeat {pirate} in {sector}")
             }
@@ -223,12 +225,16 @@ impl Mission {
                 ..
             } => {
                 item.clone_from(&shipment.item);
-                cargo_slots = shipment.slots;
+                cargo_slots = if items.is_empty() {
+                    shipment.slots
+                } else {
+                    items.len()
+                };
                 targets.clone_from(items);
-                let slots = if cargo_slots == 1 {
+                let slots = if shipment.slots == 1 {
                     "1 cargo slot".into()
                 } else {
-                    format!("{cargo_slots} cargo slots")
+                    format!("{} cargo slots", shipment.slots)
                 };
                 let premium = shipment.risk_premium;
                 let (risk, mut terms) = if premium > 0 {
@@ -239,8 +245,22 @@ impl Mission {
                 } else {
                     ("", String::new())
                 };
-                let mut progress = if active && shipment.item == "diamond" && collected == 0 {
-                    format!("Recover the original diamond, then deliver to {name} in {sector}")
+                let mut progress = if active && collected < cargo_slots {
+                    let missing = cargo_slots - collected;
+                    let cargo = if shipment.item == "diamond" {
+                        "the original diamond".into()
+                    } else if missing == 1 {
+                        "1 missing item".into()
+                    } else {
+                        format!("{missing} missing items")
+                    };
+                    format!("Recover {cargo}, then deliver to {name} in {sector}")
+                } else if cargo_slots < shipment.slots {
+                    format!(
+                        "Deliver the remaining cargo to {name} in {sector} ({}/{})",
+                        shipment.slots - cargo_slots,
+                        shipment.slots
+                    )
                 } else {
                     format!("Deliver to {name} in {sector}")
                 };
@@ -260,7 +280,7 @@ impl Mission {
                     ("{shipment}", shipment.title.clone()),
                     ("{station}", name.clone()),
                     ("{purpose}", shipment.purpose.clone()),
-                    ("{itemCount}", cargo_slots.to_string()),
+                    ("{itemCount}", shipment.slots.to_string()),
                     ("{slots}", slots),
                     ("{risk}", risk.into()),
                     ("{bonus}", terms),
@@ -270,6 +290,7 @@ impl Mission {
             Objective::LegacySurvey => unreachable!("migrated on load"),
             Objective::Survey {
                 required,
+                range,
                 scanned,
                 arrived,
                 distance,
@@ -277,9 +298,6 @@ impl Mission {
                 coverage,
                 ..
             } => {
-                let Task::Survey { range, .. } = spec.task else {
-                    unreachable!()
-                };
                 let from = if self.jumps == 0 {
                     origin
                 } else {
@@ -390,15 +408,19 @@ impl Mission {
             cargo_slots,
             id: self.id.clone(),
             kind: self.objective.kind().into(),
-            title: render(&spec.title),
-            short_description: render(&spec.short_description),
-            description: render(self.brief.as_deref().unwrap_or(&spec.long_description[0])),
+            title: render(&self.terms.title),
+            short_description: render(&self.terms.short_description),
+            description: render(
+                self.brief
+                    .as_deref()
+                    .unwrap_or_else(|| &self.spec(catalog).long_description[0]),
+            ),
             minutes_left: if active {
                 minutes_left
             } else {
-                spec.time_limit_minutes
+                self.terms.time_limit_minutes
             },
-            faction: spec.faction.clone(),
+            faction: self.terms.faction.clone(),
             sector: map.sectors[target_index].name.clone(),
             jumps,
             item,

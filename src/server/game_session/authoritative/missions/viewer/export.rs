@@ -4,7 +4,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::persistence::{SectorState, generation_digest};
+use crate::persistence::{SectorState, generation_digest, matches_pre_freight_world};
 
 use super::*;
 
@@ -71,7 +71,7 @@ impl Snapshot {
             )
             .optional()?
             .ok_or("This world has no saved checkpoint yet.")?;
-        if digest != generation_digest(catalog)? {
+        if digest != generation_digest(catalog)? && !matches_pre_freight_world(catalog, &digest)? {
             return Err("This world uses different generation rules.".into());
         }
         let states: BTreeMap<String, SectorState> = serde_json::from_str(&states)?;
@@ -81,7 +81,8 @@ impl Snapshot {
                 id,
                 Boards {
                     round: saved_offer_round(&state, catalog),
-                    claimed: state.claimed_missions,
+                    offers: state.station_offers,
+                    claimed: state.retired_offers,
                     ..Default::default()
                 },
             );
@@ -169,7 +170,7 @@ impl Snapshot {
             let sector = &mut sectors[index];
             let boards = self.sectors.remove(&id).unwrap_or_default();
             sector.offer_round = boards.round;
-            sector.claimed_missions = boards.claimed;
+            sector.retired_offers = boards.claimed;
             sector.station_offers = boards.offers;
             let offset = sector.regions.id_offset;
             for marker in sector.regions.procedural.map_stations().to_vec() {

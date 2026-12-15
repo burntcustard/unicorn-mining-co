@@ -297,8 +297,8 @@ impl Manager {
         saved: SavedPirate,
         environment: &mut impl PirateEnvironment,
     ) -> bool {
-        if matches!(saved.victim, PilotId::Account(_)) && environment.pilot(&saved.victim).is_none()
-        {
+        // A cargo pirate can still fly home and sell its haul without its victim.
+        if saved.state.bounty && environment.pilot(&saved.victim).is_none() {
             return false;
         }
         let mut npc = Pirate::new(saved.ship_id, observer, saved.victim);

@@ -106,7 +106,7 @@ for (const offer of board.offers) {
 }
 const delivery = board.offers.find(offer => offer.kind === 'delivery');
 const mining = board.offers.find(offer => offer.kind === 'fetch');
-assert(['message', 'diamond'].includes(delivery.item));
+assert(['dispatch', 'parts', 'supplies', 'diamond', 'opal'].includes(delivery.item));
 assert(delivery.cargoSlots >= 1 && delivery.cargoSlots <= 8);
 assert(['gold', 'diamond', 'opal', 'amethyst'].includes(mining.item));
 const departed = receive(await server('farStation', outgoing()));
@@ -119,8 +119,7 @@ const redocked = receive(await server('redock', outgoing()));
 assert(redocked.some(message => message.stationStock?.replace), 'docking restores private stock');
 assert.deepEqual((await missions('LIST')).offers, board.offers, 'redocking preserves the station board');
 
-// The board changes the same private inventory as trade. The issued cargo
-// must survive a rejected sale and leave the original cargo intact on abandon.
+// Issued cargo is normal stock. Only an accepted sale can fail the job.
 const beforeMission = state().slice(0, 3);
 const accepted = await missions('ACCEPT', delivery.id);
 const activeIds = board => board.active.map(mission => mission.id);
@@ -152,12 +151,19 @@ assert.equal(client.player.credits, beforeMission[0]);
 assert(ship().cargoContents.some(item => item.id === parcel.id));
 client.sendHangarAction({ command: 'SELL', shipId: client.shipId, value: '' });
 assert((await flush()).find(reply => reply.type === 'hangar').error, 'selling the courier ship is blocked');
-assert(!act({ action: 'sell', objectIds: [parcel.id] }), 'local trade rejects assigned cargo');
-client.sendCraftAction({ action: 'sell', objectIds: [parcel.id] });
+client.sendCraftAction({ action: 'sell', objectIds: [parcel.id, parcel.id] });
 await flush();
-assert(ship().cargoContents.some(item => item.id === parcel.id), 'mission cargo cannot be sold');
-assert.deepEqual(activeIds(await missions('ABANDON', delivery.id)), [mining.id]);
-assert.deepEqual(state().slice(0, 3), beforeMission, 'abandoning removes only the mission cargo');
+assert(ship().cargoContents.some(item => item.id === parcel.id), 'a rejected sale keeps the cargo');
+assert(issued.every(item => !item.message && item.price > 0));
+assert(act({ action: 'sell', objectIds: issued.map(item => item.id) }));
+const sold = (await flush()).find(reply => reply.type === 'missions');
+assert.deepEqual(activeIds(sold), [mining.id]);
+assert(sold.notice.includes('failed'));
+assert.deepEqual(state().slice(0, 3), [
+  beforeMission[0] + issued.reduce((sum, item) => sum + item.price, 0),
+  beforeMission[1],
+  [...beforeMission[2], ...issued.map(item => item.id)],
+], 'selling at the issuer pays the regular price and transfers the assigned items');
 assert.deepEqual((await missions('ABANDON', mining.id)).active, []);
 
 // Hold a stale snapshot and the first purchase reply. While both purchases

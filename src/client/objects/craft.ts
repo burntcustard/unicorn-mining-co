@@ -615,8 +615,6 @@ export class Craft extends GameObject {
       outerEdges(outlinesOf(kept));
     } else {
       this.cargoContents.splice(0).forEach((object) => {
-        // Sealed dispatches expire with their carrier. Wreck clues still drop.
-        if (this.playerNumber !== undefined && object.message) return;
         object.world = this.world;
 
         if (object.id < 0 && this.world) {

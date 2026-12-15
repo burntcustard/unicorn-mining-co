@@ -278,6 +278,8 @@ impl AuthoritativeSession {
         let sector = account.sector;
         self.sectors.update_ids(sector);
         let mut dispatches = Vec::new();
+        let expired = matches!(action, DockAction::Sell { .. })
+            && account.expire_missions(&mut self.sectors[sector].running.world);
         let accepted = if sequence == 0 || sequence > account.dock_sequence {
             if sequence != 0 {
                 account.dock_sequence = sequence;
@@ -298,7 +300,9 @@ impl AuthoritativeSession {
                     .entity(account.ship_id)
                     .and_then(hangar::ship_ref)
             {
-                dispatches.extend(ship.dispatches().filter(|(id, _)| object_ids.contains(id)));
+                dispatches.extend(ship.dispatches().filter(|(id, owner)| {
+                    owner.as_ref() != account.player_id && object_ids.contains(id)
+                }));
             }
             apply_dock(
                 account,
@@ -318,6 +322,8 @@ impl AuthoritativeSession {
         account.progress_pending = true;
         if accepted {
             self.sold_dispatches(dispatches);
+        }
+        if accepted || expired {
             self.mark_dirty(id, false);
         }
         self.send_snapshot(id);
@@ -970,14 +976,6 @@ fn apply_dock(
     original_ids: &[i64],
     sequence: u64,
 ) -> bool {
-    if let DockAction::Sell { object_ids } = action
-        && account
-            .missions
-            .deliveries()
-            .any(|id| object_ids.contains(&id))
-    {
-        return false;
-    }
     if let DockAction::Paint { paint, .. } = action {
         let paint = *paint;
         if paint < 0
@@ -996,6 +994,7 @@ fn apply_dock(
     };
     let mut ids = world.ids;
     let mut changed_station = None;
+    let mut delivered = SmallVec::<[i64; 8]>::new();
     let accepted = if let EntityKind::Ship(ship) = &mut entity.model
         && let Some(station_id) = ship.craft.docked_to
     {
@@ -1009,36 +1008,40 @@ fn apply_dock(
         let mut sold_modules = SmallVec::<[(i64, i64); 16]>::new();
         let mut sold_diamond = false;
         let mut requisition = Vec::new();
+        let can_sell = station.is_some() && ship.craft.launching == 0.0 && !ship.craft.object.dead;
         if let DockAction::Sell { object_ids } = action {
-            if station.is_some() && ship.craft.launching == 0.0 && !ship.craft.object.dead {
-                requisition = account.requisition_sale(station_id, ship, object_ids);
-            }
-            for (&original, &id) in original_ids.iter().zip(object_ids) {
-                let mounted = ship
-                    .craft
-                    .mounts
-                    .iter()
-                    .find_map(|mount| mount.module.as_ref().filter(|module| module.id == id));
+            requisition = account.requisition_sale(station_id, ship, object_ids);
+            for (index, &id) in object_ids.iter().enumerate() {
                 let cargo = ship
                     .craft
                     .cargo_contents
                     .iter()
                     .find(|item| item.id() == id);
-                let module = mounted.or(match cargo {
-                    Some(CargoObject::Module(module)) => Some(module),
-                    _ => None,
-                });
+                let module =
+                    match cargo {
+                        Some(CargoObject::Item(item)) => {
+                            sold_diamond |= item.object.resource == Some(0);
+                            if item.dispatch_owner.as_deref() == Some(&account.player_id) {
+                                delivered.push(id);
+                            }
+                            continue;
+                        }
+                        Some(CargoObject::Module(module)) => Some(module),
+                        None => ship.craft.mounts.iter().find_map(|mount| {
+                            mount.module.as_ref().filter(|module| module.id == id)
+                        }),
+                    };
                 if module.is_some_and(|module| {
                     catalog.station_module_ids.contains(&module.definition_id)
-                }) {
+                }) && let Some(&original) = original_ids.get(index)
+                {
                     sold_modules.push((original, id));
                 }
-                sold_diamond |= matches!(cargo, Some(CargoObject::Item(item)) if item.object.resource == Some(0));
             }
         }
         let first_id = ids.next_entity;
-        let accepted =
-            ship.apply_dock_action(action, &mut account.credits, station, catalog, || {
+        let accepted = (!matches!(action, DockAction::Sell { .. }) || can_sell)
+            && ship.apply_dock_action(action, &mut account.credits, station, catalog, || {
                 ids.entity()
             });
         if accepted {
@@ -1064,6 +1067,9 @@ fn apply_dock(
     world.finish_entity_update(account.ship_id, Some(entity));
     if let Some(station_id) = changed_station {
         world.mark_entity_changed(station_id);
+        if !delivered.is_empty() {
+            account.dispatch_sale(sector, station_id, &delivered);
+        }
     }
     accepted
 }

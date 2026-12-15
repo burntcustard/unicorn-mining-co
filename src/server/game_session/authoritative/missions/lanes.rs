@@ -2,13 +2,14 @@
 
 use crate::game_session::sector_transit::build_sector_portals;
 use crate::objects::portal::Portal;
-use crate::protocol::AsteroidDescription;
+use crate::protocol::{AsteroidDescription, FieldDescription};
 use crate::simulation::region_manager::RegionManager;
 
 use super::*;
 
 pub(super) struct Lane {
     pub(super) position: Vector,
+    pub(super) endpoints: [Vector; 2],
     pub(super) name: String,
     pub(super) targets: Vec<i64>,
 }
@@ -140,28 +141,6 @@ pub(super) fn distant(
     search(regions, gates.id_offset, catalog, ends, count)
 }
 
-pub(super) fn replacement(
-    sector: &mut SectorRuntime,
-    origin: i64,
-    jumps: usize,
-    site: Option<Vector>,
-    count: usize,
-) -> Option<Lane> {
-    let station = if jumps == 0 {
-        origin
-    } else {
-        let point = site.unwrap_or_default();
-        let home = sector
-            .regions
-            .procedural
-            .map_stations()
-            .iter()
-            .min_by_key(|s| s.position.distance_squared(point) as u64)?;
-        home.id + sector.regions.id_offset
-    };
-    select(sector, station, count)
-}
-
 fn search(
     regions: &mut RegionManager,
     offset: i64,
@@ -215,6 +194,7 @@ fn search(
                 let complete = targets.len() == count;
                 best = Some(Lane {
                     position,
+                    endpoints: [from, end.position],
                     name,
                     targets,
                 });
@@ -283,20 +263,88 @@ fn sources(sector: &SectorRuntime) -> impl Iterator<Item = i64> {
         .map(|(_, source)| source)
 }
 
-pub(super) fn depleted(sector: &SectorRuntime, targets: &[i64], remaining: usize) -> bool {
-    if targets.len() < remaining {
-        return true;
-    }
-    if intact(sector, targets).count() >= remaining {
-        return false;
-    }
+fn surviving(sector: &SectorRuntime, targets: &[i64]) -> BTreeSet<i64> {
     // Original IDs disappear on splitting. Their durable pieces still count as one target.
     let mut available: BTreeSet<_> = intact(sector, targets).collect();
-    for source in sources(sector) {
-        if targets.contains(&source) && available.insert(source) && available.len() >= remaining {
-            return false;
+    if available.len() < targets.len() {
+        for source in sources(sector) {
+            if targets.contains(&source)
+                && available.insert(source)
+                && available.len() == targets.len()
+            {
+                break;
+            }
         }
     }
+    available
+}
+
+pub(super) fn depleted(sector: &SectorRuntime, targets: &[i64], remaining: usize) -> bool {
+    targets.len() < remaining
+        || (intact(sector, targets).count() < remaining
+            && surviving(sector, targets).len() < remaining)
+}
+
+// Keep the original route and any unfinished targets. Only search for new
+// obstructions when a marked original and all its durable pieces are gone.
+pub(super) fn refill(
+    sector: &mut SectorRuntime,
+    [from, to]: [Vector; 2],
+    site: Vector,
+    targets: &mut Vec<i64>,
+    remaining: usize,
+    spares: &mut Vec<(i64, Vector)>,
+) -> bool {
+    let kept = surviving(sector, targets);
+    let needed = remaining.saturating_sub(kept.len());
+    if needed == 0 {
+        return true;
+    }
+    let offset = sector.regions.id_offset;
+    let regions = &mut sector.regions.procedural;
+    let reach = from.distance(to) * 0.5
+        + HALF_WIDTH
+        + sector
+            .running
+            .world
+            .catalog
+            .region_generation
+            .field_search_margin;
+    let mut fields = regions.fields((from + to) * 0.5, reach);
+    // A field centered beyond either endpoint may overlap the open corridor.
+    fields.retain(|field| {
+        crossing(from, to, field.position, field.radius)
+            || [from, to].iter().any(|end| {
+                end.distance_squared(field.position) < (field.radius + HALF_WIDTH).powi(2)
+            })
+    });
+    let nearest = |field: &FieldDescription| site.distance(field.position) - field.radius;
+    fields.sort_by(|a, b| nearest(a).total_cmp(&nearest(b)));
+    let mut choices: Vec<(f64, i64, Vector)> = Vec::new();
+    for field in fields {
+        if choices.len() == needed && nearest(&field) > choices[needed - 1].0 {
+            break;
+        }
+        for rock in regions.field_asteroids(&field) {
+            let id = offset + i64::from(rock.id);
+            if !kept.contains(&id) && crossing(from, to, rock.position, rock.radius) {
+                choices.push((site.distance(rock.position), id, rock.position));
+            }
+        }
+        choices.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        choices.truncate(needed);
+    }
+    if choices.len() < needed {
+        return false;
+    }
+    spares.retain(|(id, _)| kept.contains(id));
+    targets.clear();
+    targets.extend(kept);
+    for (_, id, position) in choices {
+        targets.push(id);
+        spares.push((id, position));
+    }
+    targets.sort_unstable();
     true
 }
 
@@ -482,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_clearances_lead_to_real_lanes_and_replace_depleted_targets_in_place() {
+    fn remote_clearances_keep_their_exact_route_after_loading_the_destination() {
         let mut session = session();
         let player = session.create_account(Instant::now()).unwrap();
         session.play(player);
@@ -522,9 +570,15 @@ mod tests {
             let replay = offer(&mut session.sectors, tier);
             assert_eq!(replay.waypoint, job.waypoint);
             let sector = &mut session.sectors[target];
-            let Objective::Clear { targets, .. } = &job.objective else {
+            let Objective::Clear {
+                targets, endpoints, ..
+            } = &job.objective
+            else {
                 unreachable!()
             };
+            assert!(
+                matches!(replay.objective, Objective::Clear { endpoints: route, .. } if route == *endpoints)
+            );
             assert!(!targets.is_empty());
             assert_eq!(highlights(sector, targets), *targets);
             let rocks = lane_rocks(sector, job.waypoint.unwrap(), targets);
@@ -542,42 +596,71 @@ mod tests {
                     .copied()
                     .chain(gates.iter().map(|g| g.position))
                     .any(|to| {
-                        rocks
-                            .iter()
-                            .all(|r| crossing(from, to, r.position, r.radius))
+                        [from, to] == *endpoints
+                            && rocks
+                                .iter()
+                                .all(|r| crossing(from, to, r.position, r.radius))
                     })
             }));
-
-            for &id in targets {
-                sector.regions.restore_removal(id);
-            }
-            let pilot = session.accounts.get_mut(&player).unwrap();
-            pilot.missions.log.active = vec![job.clone()];
-            assert!(pilot.advance_missions(sector, &[], &catalog));
-            let revised = &pilot.missions.log.active[0];
-            assert_eq!(revised.destination, job.destination);
-            assert!(revised.waypoint.is_some());
-            assert_ne!(revised.waypoint, job.waypoint);
         }
     }
 
     #[test]
-    fn depleted_field_is_replaced_after_restoring_removals() {
+    fn refill_keeps_surviving_targets_and_uses_the_nearest_obstruction_on_the_same_lane() {
         let mut session = session();
         let start = session.sectors.start;
         let sector = &mut session.sectors[start];
         let home = sector.regions.nearest_station(Vector::ZERO).unwrap();
         let station = sector.regions.id_offset + i64::from(home.id);
         let lane = select(sector, station, 8).unwrap();
-        sector.regions.restore_removal(lane.targets[7]);
-        assert!(depleted(sector, &lane.targets, 8));
-        assert!(!depleted(sector, &lane.targets, 7));
-        for &target in &lane.targets[..7] {
-            sector.regions.restore_removal(target);
+        let [from, to] = lane.endpoints;
+        let mut targets = lane.targets[..6].to_vec();
+        let mut spares = Vec::new();
+        sector.regions.restore_removal(targets[5]);
+        assert!(depleted(sector, &targets, 6));
+        assert!(!depleted(sector, &targets, 5));
+
+        let offset = sector.regions.id_offset;
+        let regions = &mut sector.regions.procedural;
+        let mut available: Vec<_> = regions
+            .fields((from + to) * 0.5, from.distance(to) * 0.5 + 5000.0)
+            .iter()
+            .flat_map(|field| regions.field_asteroids(field))
+            .filter(|rock| {
+                crossing(from, to, rock.position, rock.radius)
+                    && !targets.contains(&(offset + i64::from(rock.id)))
+            })
+            .collect();
+        available.sort_by(|a, b| {
+            lane.position
+                .distance_squared(a.position)
+                .total_cmp(&lane.position.distance_squared(b.position))
+                .then(a.id.cmp(&b.id))
+        });
+        let nearest = &available[0];
+        assert!(refill(
+            sector,
+            lane.endpoints,
+            lane.position,
+            &mut targets,
+            6,
+            &mut spares
+        ));
+        assert_eq!(spares, [(offset + i64::from(nearest.id), nearest.position)]);
+        assert_eq!(targets.len(), 6);
+        assert!(targets.is_sorted());
+        assert!(lane.targets[..5].iter().all(|id| targets.contains(id)));
+        for rock in available {
+            sector.regions.restore_removal(offset + i64::from(rock.id));
         }
-        let next = select(sector, station, 8).unwrap();
-        assert_ne!(lane.position, next.position);
-        assert!(next.targets.iter().all(|id| !lane.targets.contains(id)));
+        assert!(!refill(
+            sector,
+            lane.endpoints,
+            lane.position,
+            &mut targets,
+            6,
+            &mut spares
+        ));
     }
 
     #[test]

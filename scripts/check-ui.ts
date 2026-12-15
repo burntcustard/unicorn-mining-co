@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { autogunAmmo } from '../src/specs/items/autogun-ammo';
+import { supplies } from '../src/specs/items/supplies';
 import { bounty } from '../src/specs/missions/bounty';
 import { controlMessageIds } from '../src/specs/protocol';
 import { corralShipOffers } from '../src/specs/stations/market';
@@ -4409,14 +4410,17 @@ checkUi: try {
   await click('[command="--tab"][value="trade"]');
   const dispatch = '[data-trade-items] button';
 
-  await click(dispatch);
+  await hover(dispatch);
   await expectDock(
-    `document.querySelector('${dispatch}').ariaDisabled === 'true'
+    `document.querySelector('${dispatch}').ariaDisabled !== 'true'
+      && document.querySelector('${dispatch} [data-trade-action]').getAttribute('data-trade-action') === 'SELL'
       && document.querySelector('${dispatch} .dock-trade-name').textContent === 'Mining supplies'
       && document.querySelector('${dispatch} .dock-trade-supply').textContent === '8'
+      && document.querySelector('[data-trade-value]').textContent === '${supplies.price}$'
       && document.querySelector('.dock-detail [data-description]').textContent.includes('Corral-6')
+      && document.querySelector('.dock-detail [data-description]').textContent.includes('fails this mission')
       && fixture.inspect()[1] === 8`,
-    'sealed cargo stays visible and locked until the destination is reached',
+    'Trade offers the normal unit price and warns about selling at the wrong station',
   );
   await click('[command="--tab"][value="hangar"]');
   await click('[data-owned-ships] button');
@@ -4481,9 +4485,9 @@ checkUi: try {
   await hover(dispatch);
   await expectDock(
     `document.querySelector('${dispatch} [data-trade-action]').getAttribute('data-trade-action') === 'COMPLETE'
-      && document.querySelector('[data-trade-price-label]').textContent === 'Reward'
-      && document.querySelector('[data-trade-value]').textContent === '430$'`,
-    'Trade offers a hand-in for the mission reward at the destination',
+      && document.querySelector('[data-trade-price-label]').textContent === 'Sale + reward'
+      && document.querySelector('[data-trade-value]').textContent === '${430 + 8 * supplies.price}$'`,
+    'Trade offers the shipment price and mission reward at the destination',
   );
   await click(dispatch);
   assert.equal((await check('fixture.inspect()'))[1], 0);
@@ -4502,7 +4506,7 @@ checkUi: try {
   await check('fixture.tradeCargo()');
   await click('[command="--tab"][value="trade"]');
   await expectDock(
-    `document.querySelector('${courier}').ariaDisabled === 'true'
+    `document.querySelector('${courier}').ariaDisabled !== 'true'
       && document.querySelector('${courier} .dock-trade-name').textContent === 'Courier diamond'
       && document.querySelector('[value="cargo:item-0"] .dock-trade-supply').textContent === '1'`,
     'the assigned diamond is separate from ordinary diamonds',

@@ -1,7 +1,6 @@
 import { type CraftAction } from '../protocol/network';
 import { type Ship } from '../objects/ship';
 import { player } from '../player';
-import { deliveryFor } from './mission-actions';
 
 export type CraftActionOptions = { repairAll?: boolean };
 
@@ -18,14 +17,8 @@ export const setCraftActionDispatcher = (next: DockActionDispatcher) => {
   dispatch = next;
 };
 
-export const applyCraftAction: DockActionDispatcher = (
-  ship,
-  action,
-  options,
-) => {
-  if (action.action === 'sell' && action.objectIds.some(deliveryFor)) return;
-  return dispatch(ship, action, options);
-};
+export const applyCraftAction: DockActionDispatcher = (ship, action, options) =>
+  dispatch(ship, action, options);
 
 // Production builds rewrite these tags everywhere except `ui/dom` sources,
 // so DOM code must request them through here rather than writing the literals.

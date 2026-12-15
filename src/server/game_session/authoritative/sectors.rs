@@ -45,7 +45,7 @@ pub(super) struct SectorRuntime {
     pub(super) pirate_cooldowns: BTreeMap<String, u64>,
     pub(super) offer_round: u64,
     pub(super) station_offers: HashMap<i64, Vec<Mission>>,
-    pub(super) claimed_missions: BTreeSet<String>,
+    pub(super) retired_offers: BTreeSet<String>,
     traffic: PortalTraffic,
     effects: PortalEffects,
 }
@@ -90,7 +90,7 @@ impl SectorRuntime {
             pirate_cooldowns: BTreeMap::new(),
             offer_round: 0,
             station_offers: HashMap::new(),
-            claimed_missions: BTreeSet::new(),
+            retired_offers: BTreeSet::new(),
             traffic: PortalTraffic::default(),
             effects: PortalEffects::default(),
         })
@@ -336,9 +336,7 @@ impl AuthoritativeSession {
                         .mission_raid(sector_id, &self.sectors.map, position)
                 })
                 .flatten();
-            let bounty = active
-                .then(|| account.missions.bounty(sector_id, &self.catalog))
-                .flatten();
+            let bounty = active.then(|| account.missions.bounty(sector_id)).flatten();
             if bounty
                 != player
                     .bounty

@@ -6,19 +6,22 @@ import { moduleTypesById } from '../objects/modules';
 import { deliveryFor } from '../network/mission-actions';
 import type { MissionOffer } from '../protocol/network';
 import type { ItemSpec } from '../../specs/items/types';
-import { message } from '../../specs/items/message';
 
 export type TradeEntry = [Module | ItemSpec, number, MissionOffer?];
 
 export const tradeName = ([item, , delivery]: TradeEntry) =>
-  delivery?.title ||
-  (item.resource === message.resource ? 'Sealed cargo' : item.name);
-
-export const isMissionCargo = ([item, , delivery]: TradeEntry) =>
-  !!delivery || item.resource === message.resource;
+  delivery?.title || item.name;
 
 export const readyDelivery = ([, count, delivery]: TradeEntry) =>
   delivery?.canComplete && delivery.cargoSlots === count ? delivery : undefined;
+
+export const tradePrice = (entry: TradeEntry) => {
+  const [item, count] = entry;
+  const price = item.price ?? 0;
+  const delivery = readyDelivery(entry);
+
+  return delivery ? price * count + delivery.reward : price;
+};
 
 const powerPlantDisplayOrder: readonly ModuleId[] = [
   'powerPlant4A',
@@ -43,12 +46,15 @@ const outfittingModuleTypes = [
   ...new Set([...powerPlantDisplayOrder, ...moduleTypesById.keys()]),
 ].map((id) => moduleTypesById.get(id)!);
 
-export const cargoMenuEntriesOf = (ship: Pick<Ship, 'cargoContents'>) => {
+export const cargoMenuEntriesOf = (
+  craft: Pick<Ship, 'kind' | 'cargoContents'>,
+) => {
   const groups = new Map<Module | ItemSpec | MissionOffer, TradeEntry>();
 
-  for (const object of ship.cargoContents) {
+  for (const object of craft.cargoContents) {
     const item: Module | ItemSpec = object.item || object;
-    const delivery = deliveryFor(object.id);
+    const delivery =
+      craft.kind === 'station' ? undefined : deliveryFor(object.id);
     const key = delivery ?? item;
     const entry = groups.get(key);
 

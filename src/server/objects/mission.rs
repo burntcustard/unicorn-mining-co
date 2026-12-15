@@ -32,6 +32,8 @@ fn assignments<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<Mission>, D::
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Mission {
     pub id: String,
+    #[serde(default)]
+    pub terms: MissionTerms,
     pub brief: Option<String>,
     // Absolute simulation tick. Zero until accepted, or for an older save.
     #[serde(default)]
@@ -51,6 +53,14 @@ pub struct Mission {
     pub reward: Option<u32>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct MissionTerms {
+    pub title: String,
+    pub short_description: String,
+    pub faction: String,
+    pub time_limit_minutes: u32,
+}
+
 // Keep the contracted quantities even after a spec edit or a restart.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Objective {
@@ -65,6 +75,8 @@ pub enum Objective {
     Bounty {
         pirate: String,
         #[serde(default)]
+        ship: String,
+        #[serde(default)]
         loadout: usize,
     },
     Deliver {
@@ -72,7 +84,7 @@ pub enum Objective {
         name: String,
         #[serde(alias = "item", deserialize_with = "consignment")]
         items: Vec<i64>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "saved_shipment")]
         shipment: Shipment,
         #[serde(default)]
         raid: bool,
@@ -87,9 +99,15 @@ pub enum Objective {
     #[serde(rename = "FieldSurvey")]
     Survey {
         required: usize,
+        #[serde(default)]
+        range: u32,
         scanned: usize,
         arrived: bool,
         targets: Vec<i64>,
+        // Completed scans and rocks that drifted out of this field cannot be
+        // chosen again when a marked rock needs replacing.
+        #[serde(default)]
+        excluded: Vec<i64>,
         #[serde(default)]
         positions: Vec<Vector>,
         #[serde(default)]
@@ -112,6 +130,11 @@ pub enum Objective {
         #[serde(default)]
         lane: String,
         #[serde(default)]
+        endpoints: [Vector; 2],
+        // Replacement obstructions can be farther along the original lane.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        spares: Vec<(i64, Vector)>,
+        #[serde(default)]
         targets: Vec<i64>,
         #[serde(default)]
         required: usize,
@@ -120,6 +143,22 @@ pub enum Objective {
 
 fn legacy_quantity() -> usize {
     4
+}
+
+// Old boards and assignments used message placeholders for physical freight.
+fn saved_shipment<'de, D: Deserializer<'de>>(reader: D) -> Result<Shipment, D::Error> {
+    let mut shipment = Shipment::deserialize(reader)?;
+    if shipment.item == "message" {
+        shipment.item = match shipment.title.as_str() {
+            "Courier diamond" => "diamond",
+            "Replacement parts" => "parts",
+            "Mining supplies" => "supplies",
+            "Void opals" => "opal",
+            _ => "dispatch",
+        }
+        .into();
+    }
+    Ok(shipment)
 }
 
 // Older dispatches held a single sealed message.

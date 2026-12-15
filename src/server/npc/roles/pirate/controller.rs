@@ -9,7 +9,8 @@ use crate::npc::shared::approach_pickup::pickup_hatch_in_range;
 use crate::npc::shared::combat_flight::{AttackOptions, AttackWeapon};
 use crate::npc::shared::docking::DockingGuide;
 use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::pilot::{FlightTarget, Movement, Pilot};
+use crate::npc::shared::perception::SIGHT_RANGE;
+use crate::npc::shared::pilot::{FlightTarget, Movement, Pilot, direction_of};
 use crate::npc::shared::search_pattern::Search;
 use crate::protocol::{Input, StationDescription};
 use crate::specs::{Catalog, InitialModule};
@@ -587,15 +588,30 @@ impl Pirate {
             self.state.activity = Activity::Docked;
             environment.sell_cargo(self.ship_id, &mut self.state.credits, self.ammunition);
         }
-        // An interceptor in a stationless sector has nowhere to dock once
-        // the courier escapes through the gate.
-        let mut remove = ship.dead
-            || ship.docked
-            || !ship.resident
-            || self.state.home_id == 0 && self.state.activity == Activity::Returning;
-        if !remove && !self.state.defeated && (!ship.has_hatch || !ship.has_weapon) {
+        let mut remove = ship.dead || ship.docked || !ship.resident;
+        if self.state.home_id == 0 && self.state.activity == Activity::Returning {
+            // A raider with no station must get its haul out of view before
+            // disappearing. A pursuing pilot can still intercept it.
+            let range = catalog.simulation.replication.entity_unload;
+            remove |= !self.has_loot(&ship)
+                || !environment.pilots().any(|player| {
+                    matches!(player.identity, PilotId::Account(_))
+                        && player.connected
+                        && player.ship.available()
+                        && ship
+                            .motion
+                            .position
+                            .distance_squared(player.ship.motion.position)
+                            <= range * range
+                });
+        }
+        let elapsed = now - self.state.spawned_at;
+        let expired = elapsed > rules.encounter_duration
+            && !matches!(self.state.activity, Activity::Search | Activity::Returning);
+        let defeated = !self.state.defeated && (!ship.has_hatch || !ship.has_weapon);
+        if !remove && (defeated || expired && !ship.stranded && self.state.home_id != 0) {
             let state = &mut self.state;
-            state.defeated = true;
+            state.defeated |= defeated;
             state.activity = Activity::Returning;
             state.think_after = 0.0;
             state.collect_after = 0.0;
@@ -607,19 +623,14 @@ impl Pirate {
             self.loot.clear();
             self.aggressors.clear();
             environment.cargo_demand(self.ship_id, &self.victim, false);
-            if let Some(victim) = environment.pilot(&self.victim) {
+            if defeated && let Some(victim) = environment.pilot(&self.victim) {
                 environment.say(
                     self.ship_id,
                     &dialog.defeat,
                     &[("{player}", &victim.display_name)],
                 );
             }
-        }
-        let elapsed = now - self.state.spawned_at;
-        if !remove
-            && elapsed > rules.encounter_duration
-            && !matches!(self.state.activity, Activity::Search | Activity::Returning)
-        {
+        } else if !remove && expired {
             let releasable = environment.release_cargo(self.ship_id);
             if releasable && elapsed < rules.encounter_duration + rules.cargo_release_timeout {
                 environment.set_input(
@@ -664,9 +675,6 @@ impl Pirate {
             if self.state.activity == Activity::Waiting {
                 self.update_warning(now, victim, catalog, environment);
             }
-        } else if matches!(self.victim, PilotId::Account(_)) {
-            self.remove(tick, catalog, environment);
-            return false;
         }
         let pickup_phase_due = self.state.activity == Activity::Collecting
             && self.state.input.cargo_hatch
@@ -895,10 +903,10 @@ impl Pirate {
         if self.state.activity == Activity::Stranded {
             return input;
         }
-        // A miner retires at the station before its pursuer finishes flying home.
+        // The victim may have retired or disconnected before the pirate docks.
         let Some(victim) = victim else {
             self.state.activity = Activity::Returning;
-            let movement = self.home_movement(environment);
+            let movement = self.home_movement(ship, environment);
             return environment.steer(self.ship_id, &mut self.pilot, movement);
         };
         let state = &mut self.state;
@@ -987,11 +995,7 @@ impl Pirate {
                 return Some(Movement::pickup(id, item.position, item.velocity));
             } else if victim.releasing_cargo && waiting {
                 return None;
-            } else if ship
-                .cargo
-                .iter()
-                .any(|item| Some(item.id) != self.ammunition && item.price > 0.0)
-            {
+            } else if self.has_loot(ship) {
                 environment.say(
                     self.ship_id,
                     &dialog.successful_haul,
@@ -1000,10 +1004,29 @@ impl Pirate {
             }
             self.state.activity = Activity::Returning;
         }
-        Some(self.home_movement(environment))
+        Some(self.home_movement(ship, environment))
     }
 
-    fn home_movement(&mut self, environment: &mut impl PirateEnvironment) -> Movement {
+    fn has_loot(&self, ship: &ShipView) -> bool {
+        ship.cargo
+            .iter()
+            .any(|item| Some(item.id) != self.ammunition && item.price > 0.0)
+    }
+
+    fn home_movement(
+        &mut self,
+        ship: &ShipView,
+        environment: &mut impl PirateEnvironment,
+    ) -> Movement {
+        if self.state.home_id == 0 {
+            return Movement {
+                position: ship
+                    .motion
+                    .position
+                    .add_scaled(direction_of(ship.motion.rotation), SIGHT_RANGE),
+                ..Movement::default()
+            };
+        }
         environment.return_movement(
             self.ship_id,
             &self.state.home,

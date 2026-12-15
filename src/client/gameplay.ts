@@ -104,7 +104,9 @@ const presentItemPickup = ({
   resource: number;
 }) => {
   const { random, tick } = network.world;
-  const name = itemTypes[resource]?.name;
+  const name =
+    player.ship.cargoContents.find(({ id }) => id === itemId)?.name ||
+    itemTypes[resource]?.name;
 
   if (pickupWorld !== random) {
     pickupWorld = random;

@@ -421,6 +421,140 @@ fn a_delivery_raid_can_intercept_between_gates_without_a_station_to_launch_from(
     assert!(npcs.pirates.pirates.is_empty());
 }
 
+fn raider_with_dispatch(catalog: &Arc<Catalog>) -> (Fixture, SectorNpcs, i64, i64) {
+    let mut fixture = Fixture::new(Arc::clone(catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let position = home.position + Vector::new(1000.0, 0.0);
+    let courier = fixture.new_player(position);
+    let id = fixture.running.world.ids.entity();
+    let mut diamond = Item::new(id, "diamond", ObjectProperties::default(), catalog).unwrap();
+    diamond.dispatch_owner = Some("local-user".into());
+    fixture.ship_mut(courier).craft.cargo_contents = vec![CargoObject::Item(Box::new(diamond))];
+    let mut npcs = SectorNpcs::new(0, catalog);
+    npcs.set_benchmark_miners(false);
+    fixture.players[0].mission_raid = Some(position + Vector::new(3000.0, 0.0));
+    npcs.dispatch(fixture.context());
+    let pirate = npcs.pirates.ship_ids().next().unwrap();
+    let observer = fixture.ship(pirate).craft.object.player_number.unwrap();
+    let player = fixture.players[0].observer_id;
+    fixture
+        .inputs
+        .entry(player)
+        .or_default()
+        .input
+        .cargo_release = true;
+    let timeout = (30.0 / catalog.simulation.simulation_step) as usize;
+    assert!((0..timeout).any(|_| {
+        npcs.update(fixture.context());
+        let events = fixture.step();
+        npcs.after_tick(fixture.context(), &events);
+        events.iter().any(|event| matches!(event,
+            SimulationEvent::ItemCollected { by, item_id, .. } if *by == observer && *item_id == id
+        ))
+    }));
+    assert!(npcs.take_sold_dispatches().is_empty());
+    assert!(fixture.running.world.lost_dispatches.is_empty());
+    (fixture, npcs, pirate, id)
+}
+
+#[test]
+fn raider_sells_a_captured_dispatch_after_reload_without_the_courier() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let (mut fixture, mut npcs, pirate, id) = raider_with_dispatch(&catalog);
+    let dock = npcs.pirates.pirates[0].state.home_id;
+    let mut saved = SectorState::default();
+    npcs.capture(fixture.context(), &mut saved).unwrap();
+
+    let mut restored = Fixture::new(Arc::clone(&catalog));
+    restored.running.world.tick = fixture.running.world.tick;
+    let mut pilots = SectorNpcs::new(restored.running.world.tick, &catalog);
+    pilots.restore(restored.context(), &saved).unwrap();
+    assert_eq!(
+        restored.ship(pirate).dispatches().next(),
+        Some((id, "local-user".into()))
+    );
+    let timeout = (120.0 / catalog.simulation.simulation_step) as usize;
+    for step in 0..timeout {
+        if step % 15 == 0 {
+            restored.regions.sync(&mut restored.running.world, &[]);
+        }
+        restored.running.world.activate_station_physics(&[]);
+        pilots.update(restored.context());
+        if restored.running.world.entity(pirate).is_none() {
+            break;
+        }
+        restored.step();
+    }
+    assert_eq!(pilots.take_sold_dispatches(), [(id, "local-user".into())]);
+    assert!(restored.running.world.lost_dispatches.is_empty());
+    let EntityKind::Station(station) = &restored.running.world.entity(dock).unwrap().model else {
+        panic!("expected the home station");
+    };
+    assert!(
+        station
+            .craft
+            .cargo_contents
+            .iter()
+            .any(|cargo| matches!(cargo,
+                CargoObject::Item(item) if item.object.id == id && item.dispatch_owner.is_none()
+            ))
+    );
+}
+
+#[test]
+fn destroying_a_raider_leaves_the_dispatch_for_recovery() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let (mut fixture, mut npcs, pirate, id) = raider_with_dispatch(&catalog);
+    for hull in &mut fixture.ship_mut(pirate).craft.hulls {
+        hull.health = 0.0;
+    }
+    fixture.step();
+    for ship in fixture.running.world.take_destroyed_ships() {
+        npcs.remember_destroyed_ship(&ship);
+    }
+    npcs.update(fixture.context());
+    assert!(fixture.running.world.entity(pirate).is_none());
+    assert!(npcs.take_sold_dispatches().is_empty());
+    assert!(fixture.running.world.lost_dispatches.is_empty());
+    let EntityKind::Item(diamond) = &fixture.running.world.entity(id).unwrap().model else {
+        panic!("expected the original diamond");
+    };
+    assert_eq!(diamond.dispatch_owner.as_deref(), Some("local-user"));
+    assert!(!diamond.object.dead);
+    let courier = fixture.players[0].ship_id;
+    fixture
+        .ship_mut(courier)
+        .craft
+        .set_module_active("cargoHatch", true);
+    fixture.running.collect(courier, id, &mut Vec::new());
+    assert_eq!(
+        fixture.ship(courier).dispatches().next(),
+        Some((id, "local-user".into()))
+    );
+}
+
+#[test]
+fn stationless_raider_keeps_the_dispatch_until_it_escapes() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let (mut fixture, mut npcs, pirate, id) = raider_with_dispatch(&catalog);
+    let state = &mut npcs.pirates.pirates[0].state;
+    state.home_id = 0;
+    state.activity = super::Activity::Returning;
+    npcs.update(fixture.context());
+    assert!(fixture.running.world.entity(pirate).is_some());
+    assert!(fixture.running.world.lost_dispatches.is_empty());
+    let courier = fixture.players[0].ship_id;
+    fixture.ship_mut(courier).craft.object.position.x +=
+        2.0 * catalog.simulation.replication.entity_unload;
+    npcs.update(fixture.context());
+    assert!(fixture.running.world.entity(pirate).is_none());
+    assert!(npcs.take_sold_dispatches().is_empty());
+    assert_eq!(
+        fixture.running.world.lost_dispatches,
+        [(id, "local-user".into())]
+    );
+}
+
 #[test]
 fn pirates_launch_from_generated_stations_and_demand_cargo_privately() {
     let catalog = Arc::new(Catalog::load().unwrap());

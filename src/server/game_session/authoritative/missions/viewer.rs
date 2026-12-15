@@ -38,7 +38,7 @@ impl AuthoritativeSession {
                 sector.sector.id.clone(),
                 json!({
                     "round": sector.offer_round,
-                    "claimed": sector.claimed_missions,
+                    "claimed": sector.retired_offers,
                     "offers": sector.station_offers,
                     "removed": sector.regions.procedural.removed_ids().collect::<Vec<_>>(),
                     "players": players[index],

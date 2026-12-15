@@ -4,9 +4,31 @@ use super::*;
 
 impl Mission {
     pub(super) fn start_timer(&mut self, world: &World) {
-        let minutes = self.spec(&world.catalog).time_limit_minutes;
+        let minutes = self.terms.time_limit_minutes;
         let step = world.catalog.simulation.simulation_step;
         self.expires_at = world.tick + (f64::from(minutes) * 60.0 / step).ceil() as u64;
+    }
+
+    pub(super) fn refill_lane(&mut self, sector: &mut SectorRuntime) -> Result<bool, ()> {
+        let Objective::Clear {
+            destroyed,
+            required,
+            endpoints,
+            targets,
+            spares,
+            ..
+        } = &mut self.objective
+        else {
+            unreachable!()
+        };
+        let remaining = required.saturating_sub(*destroyed);
+        if !lanes::depleted(sector, targets, remaining) {
+            return Ok(false);
+        }
+        let site = self.waypoint.ok_or(())?;
+        lanes::refill(sector, *endpoints, site, targets, remaining, spares)
+            .then_some(true)
+            .ok_or(())
     }
 
     pub(super) fn eligible(&self, cargo: &CargoObject) -> bool {
@@ -58,8 +80,8 @@ impl Mission {
                     .count();
                 let ready = self.destination == sector.sector.id
                     && dock == Some(sector.regions.id_offset + station)
-                    && items.len() == shipment.slots
-                    && collected == shipment.slots;
+                    && !items.is_empty()
+                    && collected == items.len();
                 let ticks = deadline.saturating_sub(world.tick);
                 Status {
                     ready,
@@ -125,7 +147,7 @@ impl Account {
         true
     }
 
-    fn pay_mission(&mut self, index: usize, catalog: &Catalog, bonus: u32) {
+    pub(super) fn pay_mission(&mut self, index: usize, catalog: &Catalog, bonus: u32) {
         let board = &mut self.missions;
         let mission = board.log.active.remove(index);
         let reward = mission.reward(catalog) + bonus;
@@ -154,31 +176,31 @@ impl Account {
         if !status.ready {
             return Err("The mission requirements have not been met at this station.");
         }
-        if let Objective::Fetch { required, sold, .. } = &mission.objective {
-            // Use the same trade path and sale credit as the Trade tab.
-            let object_ids = ship
+        // Use the same trade path and sale credit as the Trade tab.
+        let object_ids = match &mission.objective {
+            Objective::Fetch { required, sold, .. } => ship
                 .craft
                 .cargo_contents
                 .iter()
                 .filter(|c| mission.eligible(c))
                 .take(required - sold)
                 .map(CargoObject::id)
-                .collect();
-            if !apply_dock(
-                self,
-                sector,
-                catalog,
-                &DockAction::Sell { object_ids },
-                &[],
-                0,
-            ) {
-                return Err("Could not sell the requested ore.");
+                .collect(),
+            Objective::Deliver { items, .. } => items.clone(),
+            _ => {
+                self.pay_mission(index, catalog, status.bonus);
+                return Ok(());
             }
-        } else {
-            if let Objective::Deliver { items, .. } = &mission.objective {
-                return_dispatch(&mut sector.running.world, self.ship_id, items);
-            }
-            self.pay_mission(index, catalog, status.bonus);
+        };
+        if !apply_dock(
+            self,
+            sector,
+            catalog,
+            &DockAction::Sell { object_ids },
+            &[],
+            0,
+        ) {
+            return Err("Could not sell the requested cargo.");
         }
         Ok(())
     }
@@ -248,7 +270,6 @@ impl Account {
             if m.destination != sector.sector.id {
                 continue;
             }
-            let difficulty = m.difficulty();
             match &mut m.objective {
                 Objective::Fetch { mined, .. } => {
                     if let Some(current) = entity {
@@ -277,53 +298,23 @@ impl Account {
                     targets,
                     required,
                     scanned,
-                    coverage,
-                    positions,
-                    ore_targets,
-                    distance,
-                    arrival,
+                    range,
                     ..
                 } => {
-                    let remaining = required.saturating_sub(*scanned);
-                    if remaining == 0 {
+                    if scanned >= required {
                         continue;
                     }
-                    if targets.len() < remaining {
-                        if !periodic {
+                    let Some(site) = m.waypoint else { continue };
+                    if *arrived {
+                        let before = targets.len();
+                        changed |= survey::scan(sector, self.ship_id, site, &mut m.objective);
+                        if let Objective::Survey { targets, .. } = &m.objective
+                            && targets.len() == before
+                        {
                             continue;
                         }
-                        let Some(site) = survey::replacement(
-                            sector,
-                            survey::Search {
-                                arrival: *arrival,
-                                previous: m.waypoint,
-                                required: remaining,
-                                difficulty,
-                            },
-                        ) else {
-                            continue;
-                        };
-                        *arrived = false;
-                        *targets = site.targets;
-                        *positions = site.positions;
-                        *ore_targets = site.ore_targets;
-                        *distance = site.distance;
-                        *coverage = Default::default();
-                        m.waypoint = Some(site.center);
-                    } else if let Some(site) = m.waypoint {
-                        if *arrived {
-                            let before = targets.len();
-                            changed |= survey::scan(sector, self.ship_id, site, &mut m.objective);
-                            if let Objective::Survey { targets, .. } = &m.objective
-                                && targets.len() == before
-                            {
-                                continue;
-                            }
-                        } else if survey::reached(sector, self.ship_id, site, difficulty) {
-                            *arrived = true;
-                        } else {
-                            continue;
-                        }
+                    } else if survey::reached(sector, self.ship_id, site, *range) {
+                        *arrived = true;
                     } else {
                         continue;
                     }
@@ -332,7 +323,8 @@ impl Account {
                     destroyed,
                     targets,
                     required,
-                    lane,
+                    spares,
+                    ..
                 } => {
                     if i == 0
                         && (periodic || lanes::rocks_changed(events))
@@ -342,23 +334,11 @@ impl Account {
                     }
                     let count = lanes::advance(sector, targets, self.player_number, events);
                     *destroyed += count;
-                    let remaining = required.saturating_sub(*destroyed);
-                    if remaining == 0 {
+                    if count > 0 {
+                        spares.retain(|(id, _)| targets.binary_search(id).is_ok());
+                    }
+                    if *destroyed >= *required {
                         self.pay_mission(i, catalog, 0);
-                    } else if (periodic || targets.is_empty() && m.waypoint.is_some())
-                        && lanes::depleted(sector, targets, remaining)
-                    {
-                        // Other pilots can exhaust the lane. Preserve personal progress.
-                        if let Some(next) =
-                            lanes::replacement(sector, m.origin, m.jumps, m.waypoint, remaining)
-                        {
-                            m.waypoint = Some(next.position);
-                            *lane = next.name;
-                            *required = *destroyed + next.targets.len();
-                            *targets = next.targets;
-                        } else if m.waypoint.take().is_none() && count == 0 {
-                            continue;
-                        }
                     } else if count == 0 {
                         continue;
                     }

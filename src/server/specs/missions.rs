@@ -127,7 +127,7 @@ fn message() -> String {
 impl Default for Shipment {
     fn default() -> Self {
         Self {
-            item: message(),
+            item: "dispatch".into(),
             title: "Sealed dispatch".into(),
             purpose: "Carry the station’s sealed message.".into(),
             slots: 1,

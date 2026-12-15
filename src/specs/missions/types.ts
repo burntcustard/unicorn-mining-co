@@ -19,7 +19,7 @@ type Difficulties<Options> = Record<
 >;
 
 export type ShipmentSpec = {
-  item: Extract<ItemId, 'message' | 'diamond'>;
+  item: Extract<ItemId, 'dispatch' | 'parts' | 'supplies' | 'diamond' | 'opal'>;
   title: string;
   purpose: string;
   slots: CountRange;

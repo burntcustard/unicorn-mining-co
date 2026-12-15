@@ -1,7 +1,8 @@
 //! A survey begins at a real field center and samples its innermost asteroids.
 
 use crate::objects::search_light::{coverage::Exposure, search_beams};
-use crate::simulation::asteroid_geometry::{AsteroidOutlineOptions, generate_outline};
+use crate::protocol::AsteroidDescription;
+use crate::simulation::asteroid_geometry::point_count_for;
 use crate::simulation::region_manager::RegionManager;
 
 use super::*;
@@ -11,9 +12,7 @@ pub(super) struct Site {
     pub(super) arrival: Vector,
     pub(super) center: Vector,
     pub(super) distance: u32,
-    pub(super) targets: Vec<i64>,
-    pub(super) positions: Vec<Vector>,
-    pub(super) ore_targets: Vec<i64>,
+    pub(super) range: u32,
     pub(super) sides: u32,
 }
 
@@ -42,7 +41,6 @@ fn settings(
 
 pub(super) fn select(
     regions: &mut RegionManager,
-    offset: i64,
     search: Search,
     random: &mut SeededRandom,
     catalog: &Catalog,
@@ -69,68 +67,155 @@ pub(super) fn select(
         if !regions.clear_approach(center, f64::from(range) + 50.0, catalog) {
             continue;
         }
-        let mut rocks = regions.field_asteroids(&field);
-        rocks.retain(|rock| !regions.was_removed(rock.id));
-        if rocks.len() < required {
+        let rocks = regions.field_asteroids(&field);
+        if !eligible(&rocks, required) {
             continue;
         }
-        rocks.sort_by(|a, b| {
-            center
-                .distance_squared(a.position)
-                .total_cmp(&center.distance_squared(b.position))
-        });
-        let Some(ore) = rocks.iter().position(|rock| !rock.contents.is_empty()) else {
-            continue;
-        };
-        // Keep the nearest ore in the initial sample even on a three-rock
-        // contract. The other targets stay in order of distance.
-        rocks[..=ore].rotate_right(1);
-        rocks.truncate(required + 8);
-        let mut site = Site {
+        // Estimate the sample from the whole field without picking targets or
+        // generating outlines. The quoted price survives subsequent mining.
+        let sides: usize = rocks
+            .iter()
+            .map(|rock| {
+                if rock.point_count > 0 {
+                    rock.point_count as usize
+                } else {
+                    point_count_for(
+                        rock.radius,
+                        catalog.region_generation.asteroid_point_count_scale,
+                    )
+                }
+            })
+            .sum();
+        return Some(Site {
             arrival,
             center,
             distance: center.distance(arrival).round() as u32,
-            targets: Vec::with_capacity(rocks.len()),
-            positions: Vec::with_capacity(rocks.len()),
-            ore_targets: Vec::new(),
-            sides: 0,
-        };
-        for rock in rocks {
-            let id = offset + i64::from(rock.id);
-            site.targets.push(id);
-            site.positions.push(rock.position);
-            if !rock.contents.is_empty() {
-                site.ore_targets.push(id);
-            }
-            if site.targets.len() <= required {
-                let outline = generate_outline(
-                    AsteroidOutlineOptions {
-                        id,
-                        point_count: rock.point_count as usize,
-                        radius: rock.radius,
-                        radius_even: (rock.radius_even != 0.0).then_some(rock.radius_even),
-                    },
-                    &catalog.region_generation,
-                );
-                site.sides += outline.points.len() as u32;
-            }
-        }
-        return Some(site);
+            range,
+            sides: ((sides * required + rocks.len() / 2) / rocks.len()) as u32,
+        });
     }
     None
 }
 
-pub(super) fn replacement(sector: &mut SectorRuntime, search: Search) -> Option<Site> {
-    let world = &sector.running.world;
-    let mut random = SeededRandom::new(f64::from(sector.sector.seed ^ world.tick as u32));
+fn eligible(rocks: &[Arc<AsteroidDescription>], required: usize) -> bool {
+    rocks.len() >= required && rocks.iter().any(|rock| !rock.contents.is_empty())
+}
+
+// The field center identifies the generating field even where two fields overlap.
+fn surviving(regions: &mut RegionManager, center: Vector) -> Vec<Arc<AsteroidDescription>> {
+    regions
+        .fields(center, 1.0)
+        .iter()
+        .find(|field| field.position == center)
+        .map(|field| regions.field_asteroids(field))
+        .unwrap_or_default()
+}
+
+pub(super) fn available(regions: &mut RegionManager, center: Vector, required: usize) -> bool {
+    eligible(&surviving(regions, center), required)
+}
+
+// At acceptance mark exactly the contracted sample. During flight fill only
+// vacancies, leaving progress and every surviving marker in place.
+pub(super) fn mark(
+    regions: &mut RegionManager,
+    offset: i64,
+    center: Vector,
+    objective: &mut Objective,
+) -> bool {
+    let Objective::Survey {
+        required,
+        scanned,
+        targets,
+        excluded,
+        positions,
+        ore_targets,
+        found_ore,
+        ..
+    } = objective
+    else {
+        unreachable!()
+    };
+    let needed = required.saturating_sub(*scanned + targets.len());
+    if needed == 0 {
+        return true;
+    }
+    let mut rocks = surviving(regions, center);
+    rocks.retain(|rock| {
+        let id = offset + i64::from(rock.id);
+        !targets.contains(&id) && !excluded.contains(&id)
+    });
+    if rocks.len() < needed
+        || (excluded.is_empty() && targets.is_empty() && !eligible(&rocks, needed))
+    {
+        return false;
+    }
+    rocks.sort_by(|a, b| {
+        center
+            .distance_squared(a.position)
+            .total_cmp(&center.distance_squared(b.position))
+    });
+    if !*found_ore
+        && ore_targets.is_empty()
+        && let Some(i) = rocks.iter().position(|rock| !rock.contents.is_empty())
+    {
+        rocks[..=i].rotate_right(1);
+    }
+    for rock in rocks.into_iter().take(needed) {
+        let id = offset + i64::from(rock.id);
+        targets.push(id);
+        positions.push(rock.position);
+        if !rock.contents.is_empty() {
+            ore_targets.push(id);
+        }
+    }
+    true
+}
+
+// Check removals even before the pilot arrives, or while they are away.
+// A missing streamed entity alone does not mean an asteroid was mined.
+pub(super) fn replenish(sector: &mut SectorRuntime, mission: &mut Mission) -> Result<bool, ()> {
+    let Objective::Survey {
+        required,
+        scanned,
+        targets,
+        positions,
+        ore_targets,
+        excluded,
+        coverage,
+        ..
+    } = &mut mission.objective
+    else {
+        return Ok(false);
+    };
     let regions = &mut sector.regions;
-    select(
+    for i in (0..targets.len()).rev() {
+        let id = targets[i];
+        if regions
+            .procedural
+            .was_removed((id - regions.id_offset) as u32)
+        {
+            coverage.forget(id);
+            targets.remove(i);
+            if i < positions.len() {
+                positions.remove(i);
+            }
+            ore_targets.retain(|&other| other != id);
+            excluded.push(id);
+        }
+    }
+    if targets.len() + *scanned >= *required {
+        return Ok(false);
+    }
+    let center = mission.waypoint.ok_or(())?;
+    mark(
         &mut regions.procedural,
         regions.id_offset,
-        search,
-        &mut random,
-        &world.catalog,
+        center,
+        &mut mission.objective,
     )
+    .then_some(true)
+    .ok_or(())
 }
 
 fn flying(world: &World, ship_id: i64) -> Option<&Ship> {
@@ -139,17 +224,11 @@ fn flying(world: &World, ship_id: i64) -> Option<&Ship> {
     (!craft.object.dead && !craft.docked() && craft.transit_time == 0.0).then_some(ship)
 }
 
-pub(super) fn reached(
-    sector: &SectorRuntime,
-    ship_id: i64,
-    site: Vector,
-    difficulty: Difficulty,
-) -> bool {
+pub(super) fn reached(sector: &SectorRuntime, ship_id: i64, site: Vector, range: u32) -> bool {
     let world = &sector.running.world;
     let Some(ship) = flying(world, ship_id) else {
         return false;
     };
-    let (_, range) = settings(&world.catalog, difficulty);
     ship.craft.object.position.distance_squared(site) <= f64::from(range).powi(2)
 }
 
@@ -163,6 +242,7 @@ pub(super) fn scan(
         required,
         scanned,
         targets,
+        excluded,
         positions,
         ore_targets,
         found_ore,
@@ -184,83 +264,59 @@ pub(super) fn scan(
         .map(|light| light.maximum_distance())
         .fold(0.0, f64::max);
     let mut beams = None;
-    let before = targets.len();
     let mut changed = false;
-    // Visit only the rocks already marked on the HUD. A promoted standby
-    // becomes eligible on the next tick, never on the same sweep.
+    // A replacement becomes eligible on the next tick, never on the same sweep.
     for i in (0..targets.len().min(*required - *scanned)).rev() {
         let id = targets[i];
-        if !sector
-            .regions
-            .procedural
-            .was_removed((id - sector.regions.id_offset) as u32)
+        let Some(target @ EntityKind::Asteroid(rock)) = world.entity(id).map(|e| &e.model) else {
+            continue;
+        };
+        if !rock.object.dead
+            && rock.object.position.distance_squared(center)
+                <= world.catalog.region_generation.field_search_margin.powi(2)
         {
-            let Some(target @ EntityKind::Asteroid(rock)) = world.entity(id).map(|e| &e.model)
-            else {
-                continue;
-            };
-            if !rock.object.dead
-                && rock.object.position.distance_squared(center)
-                    <= world.catalog.region_generation.field_search_margin.powi(2)
+            // Trace once, and only with a marked asteroid in reach.
+            if lights.is_empty()
+                || rock.uncut_extent().is_some_and(|radius| {
+                    rock.object
+                        .position
+                        .distance_squared(ship.craft.object.position)
+                        > (reach + radius).powi(2)
+                })
             {
-                // Trace once, and only with a marked asteroid in reach.
-                if lights.is_empty()
-                    || rock.uncut_extent().is_some_and(|radius| {
-                        rock.object
-                            .position
-                            .distance_squared(ship.craft.object.position)
-                            > (reach + radius).powi(2)
-                    })
-                {
-                    continue;
-                }
-                let beams = beams.get_or_insert_with(|| {
-                    lights
-                        .iter()
-                        .map(|light| light.trace(ship, world))
-                        .collect::<SmallVec<[_; 1]>>()
-                });
-                let complete = beams.iter().filter(|beam| beam.hits(target)).any(|beam| {
-                    match coverage.expose(rock, beam) {
-                        Exposure::Complete => true,
-                        Exposure::Unchanged => false,
-                        Exposure::Partial => {
-                            changed = true;
-                            false
-                        }
+                continue;
+            }
+            let beams = beams.get_or_insert_with(|| {
+                lights
+                    .iter()
+                    .map(|light| light.trace(ship, world))
+                    .collect::<SmallVec<[_; 1]>>()
+            });
+            let complete = beams
+                .iter()
+                .filter(|beam| beam.hits(target))
+                .any(|beam| match coverage.expose(rock, beam) {
+                    Exposure::Complete => true,
+                    Exposure::Unchanged => false,
+                    Exposure::Partial => {
+                        changed = true;
+                        false
                     }
                 });
-                if !complete {
-                    continue;
-                }
-                *scanned += 1;
-                *found_ore |= !rock.contents.is_empty();
+            if !complete {
+                continue;
             }
+            *scanned += 1;
+            *found_ore |= !rock.contents.is_empty();
         }
         coverage.forget(id);
+        excluded.push(id);
         targets.remove(i);
         if i < positions.len() {
             positions.remove(i);
         }
         ore_targets.retain(|&other| other != id);
         changed = true;
-    }
-    // If the last ore-bearing target was mined, promote an ore-bearing
-    // standby. Old saves predate both the position and ore lists.
-    let remaining = *required - *scanned;
-    if targets.len() != before && remaining > 0 && !*found_ore && !positions.is_empty() {
-        match targets.iter().position(|id| ore_targets.contains(id)) {
-            Some(i) if i >= remaining => {
-                targets.swap(remaining - 1, i);
-                positions.swap(remaining - 1, i);
-            }
-            None => {
-                targets.clear();
-                positions.clear();
-                *coverage = Default::default();
-            }
-            _ => {}
-        }
     }
     changed
 }
@@ -288,7 +344,6 @@ mod tests {
             let choose = |regions: &mut RegionManager| {
                 select(
                     regions,
-                    offset,
                     search(None),
                     &mut SeededRandom::new(12345.0),
                     &catalog,
@@ -296,22 +351,15 @@ mod tests {
                 .unwrap()
             };
             let site = choose(&mut regions);
-            assert_eq!(choose(&mut regions).targets, site.targets);
+            assert_eq!(choose(&mut regions).center, site.center);
             let replacement = select(
                 &mut regions,
-                offset,
                 search(Some(site.center)),
                 &mut SeededRandom::new(12345.0),
                 &catalog,
             )
             .unwrap();
             assert_ne!(site.center, replacement.center);
-            assert!(
-                replacement
-                    .targets
-                    .iter()
-                    .all(|id| !site.targets.contains(id))
-            );
             let (distance, _) = settings(&catalog, difficulty);
             for center in [site.center, replacement.center] {
                 assert!((distance.min as f64..=distance.max as f64).contains(&center.length()));
@@ -328,17 +376,29 @@ mod tests {
                 .iter()
                 .position(|rock| !rock.contents.is_empty())
                 .unwrap();
-            assert_eq!(site.targets[0], offset + i64::from(rocks.remove(ore).id));
-            assert_eq!(site.ore_targets[0], site.targets[0]);
             assert!(site.sides >= 3 * required as u32);
-            assert!(site.targets.len() >= required);
-            assert_eq!(site.positions.len(), site.targets.len());
-            for (i, rock) in rocks.iter().take(site.targets.len() - 1).enumerate() {
-                let id = site.targets[i + 1];
+            let center = site.center;
+            let mut objective = site.assignment(required, false);
+            assert!(mark(&mut regions, offset, center, &mut objective));
+            let Objective::Survey {
+                targets,
+                positions,
+                ore_targets,
+                ..
+            } = objective
+            else {
+                unreachable!()
+            };
+            assert_eq!(targets[0], offset + i64::from(rocks.remove(ore).id));
+            assert_eq!(ore_targets[0], targets[0]);
+            assert_eq!(targets.len(), required);
+            assert_eq!(positions.len(), targets.len());
+            for (i, rock) in rocks.iter().take(targets.len() - 1).enumerate() {
+                let id = targets[i + 1];
                 assert_eq!(id, offset + i64::from(rock.id));
-                assert_eq!(site.positions[i + 1], rock.position);
-                assert_eq!(site.ore_targets.contains(&id), !rock.contents.is_empty());
-                assert!(site.center.distance(rock.position) >= 150.0 + rock.radius);
+                assert_eq!(positions[i + 1], rock.position);
+                assert_eq!(ore_targets.contains(&id), !rock.contents.is_empty());
+                assert!(center.distance(rock.position) >= 150.0 + rock.radius);
             }
         }
     }
@@ -380,7 +440,9 @@ mod tests {
         let ore = add(Vector::new(0.0, 320.0), vec![2]);
         let objective = |targets: Vec<i64>, required| Objective::Survey {
             required,
+            range: 100,
             scanned: 0,
+            excluded: Vec::new(),
             arrived: true,
             positions: vec![center; targets.len()],
             targets,
@@ -483,32 +545,6 @@ mod tests {
         }
         assert!(
             matches!(job, Objective::Survey { found_ore: true, ref targets, .. } if targets.is_empty())
-        );
-
-        // A missing ore target must be replaced with another ore target,
-        // even if the nearest standby is empty.
-        let mut spare = objective(vec![ore, empty, ore + 1], 1);
-        if let Objective::Survey {
-            ore_targets,
-            positions,
-            ..
-        } = &mut spare
-        {
-            ore_targets.push(ore + 1);
-            positions[2] = Vector::ZERO;
-        }
-        sector.regions.restore_removal(ore);
-        assert!(scan(sector, id, center, &mut spare));
-        assert!(
-            matches!(spare, Objective::Survey { scanned: 0, targets, positions, .. } if targets == [ore + 1, empty] && positions[0] == Vector::ZERO)
-        );
-
-        // There is no ore left on this list. Request another field rather
-        // than sending the pilot back with only empty samples.
-        let mut depleted = objective(vec![ore, empty], 1);
-        assert!(scan(sector, id, center, &mut depleted));
-        assert!(
-            matches!(depleted, Objective::Survey { scanned: 0, targets, .. } if targets.is_empty())
         );
     }
 }

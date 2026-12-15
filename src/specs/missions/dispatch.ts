@@ -9,20 +9,20 @@ const reward = {
 // Only shipments with a risk premium can attract pirates.
 const shipments: ShipmentSpec[] = [
   {
-    item: 'message',
+    item: 'dispatch',
     title: 'Priority dispatch',
     purpose: 'The navigation crew needs fresh charts.',
     slots: { min: 1, max: 2 },
     bonus: 30,
   },
   {
-    item: 'message',
+    item: 'parts',
     title: 'Replacement parts',
     purpose: 'A freighter needs drive components.',
     slots: { min: 3, max: 5 },
   },
   {
-    item: 'message',
+    item: 'supplies',
     title: 'Mining supplies',
     purpose: 'Restock the mining crew’s drill heads.',
     slots: { min: 6, max: 8 },
@@ -35,7 +35,7 @@ const shipments: ShipmentSpec[] = [
     riskPremium: 55,
   },
   {
-    item: 'message',
+    item: 'opal',
     title: 'Void opals',
     purpose: 'Carry {itemCount} void opals to the gem lab for grading.',
     slots: { min: 2, max: 3 },

@@ -34,8 +34,8 @@ import {
   autogunAmmo,
   diamond,
   gold,
-  message,
   opal,
+  supplies,
 } from '../../src/specs/items';
 import { pirateDialog } from '../../src/specs/dialog/pirate';
 import { cloneEntity } from '../../src/client/simulation/world-state';
@@ -214,7 +214,17 @@ export const checkChat = () => {
   const release = panel.querySelector<HTMLButtonElement>('.cargo-release')!;
   const releaseRequiresCargo = release.disabled;
 
-  ship.cargoContents.push(new Item(diamond));
+  const assigned = new Item(diamond);
+  const previousMissions = missionState.active;
+
+  missionState.active = [
+    {
+      ...missions.find(({ id }) => id === 'courier-1')!,
+      targets: [assigned.id],
+    },
+  ];
+
+  ship.cargoContents.push(assigned);
   chat.update(undefined, true);
   release.click();
   const releaseRequiresDemand =
@@ -275,12 +285,18 @@ export const checkChat = () => {
 
   release.click();
 
-  ship.cargoContents = [
-    new SearchLight(),
-    new Item(autogunAmmo, { rounds: 117 }),
-  ];
+  missionState.active = previousMissions;
+  ship.cargoContents = [new SearchLight()];
   chat.update(undefined, true);
-  const releaseKeepsModulesAndOpenedAmmo =
+  const releaseAllowsModules = !release.disabled && controls.cargoRelease;
+
+  ship.cargoContents = [new Item(autogunAmmo, { rounds: 117 })];
+  chat.update(undefined, true);
+  const releaseAllowsOpenedAmmo = !release.disabled && controls.cargoRelease;
+
+  ship.cargoContents = [];
+  chat.update(undefined, true);
+  const releaseStopsWhenEmpty =
     release.disabled &&
     !controls.cargoRelease &&
     release.ariaPressed === 'false';
@@ -762,7 +778,9 @@ export const checkChat = () => {
     ['releaseEndsWithDemand', releaseEndsWithDemand],
     ['releaseStopsWithoutDemand', releaseStopsWithoutDemand],
     ['releaseAction', releaseAction],
-    ['releaseKeepsModulesAndOpenedAmmo', releaseKeepsModulesAndOpenedAmmo],
+    ['releaseAllowsModules', releaseAllowsModules],
+    ['releaseAllowsOpenedAmmo', releaseAllowsOpenedAmmo],
+    ['releaseStopsWhenEmpty', releaseStopsWhenEmpty],
     ['releaseAllowsUnopenedAmmo', releaseAllowsUnopenedAmmo],
     ['reboundReleaseKey', reboundReleaseKey],
     ['onlyHoldModeVisible', onlyHoldModeVisible],
@@ -885,13 +903,13 @@ const missions: MissionOffer[] = [
     ...baseMission,
     id: 'deliver-1',
     kind: 'delivery',
-    item: 'message',
+    item: 'supplies',
     title: 'Mining supplies',
     shortDescription: 'Deliver to Corral-6. 8 cargo slots.',
     description: [
       'The mining crew at Corral-6 in Mentor needs fresh drill heads before its next shift.',
       'Deliver the supplies to Corral-6 at 11736 / -6591. Accepting uses 8 cargo slots. Keep the full shipment together.',
-      'Hand in the sealed cargo through Missions or Trade. The mining crew pays on receipt of the full shipment.',
+      'Sell the shipment through Missions or Trade. The mining crew pays the reward on receipt of the full shipment.',
     ].join('\n\n'),
     cargoSlots: 8,
     sector: 'Mentor',
@@ -959,10 +977,9 @@ setMissionActionDispatcher(({ command, missionId }) => {
     )!;
 
     availableMissions = availableMissions.filter((entry) => entry !== offer);
-    const cargo = Array.from({ length: offer.cargoSlots ?? 0 }, () =>
-      offer.item === 'diamond'
-        ? new Item(diamond)
-        : new Item(message, { message: 'Mining supplies for Corral-6.' }),
+    const cargo = Array.from(
+      { length: offer.cargoSlots ?? 0 },
+      () => new Item(offer.item === 'diamond' ? diamond : supplies),
     );
 
     active.unshift({
@@ -3103,6 +3120,10 @@ export const checkHud = () => {
 
   const missionPanel = element.querySelector<HTMLElement>('.hud-mission')!;
   const hiddenWithoutMission = missionPanel.hidden;
+  const targetMission = element.querySelector<HTMLElement>(
+    '[data-target-mission]',
+  )!;
+  const courier = missions.find(({ id }) => id === 'courier-1')!;
 
   missionState.active = [
     {
@@ -3110,7 +3131,7 @@ export const checkHud = () => {
       progress: 'Deliver the sealed cargo to Corral-6 in Mentor',
       waypoint: Vec.add(ship.position, Vec.create(3000, 4000)),
     },
-    missions[0],
+    { ...courier, targets: [target.id] },
   ];
 
   update(options);
@@ -3118,9 +3139,21 @@ export const checkHud = () => {
     !missionPanel.hidden &&
     text('[data-mission-title]') === 'Mining supplies (5km)' &&
     text('[data-mission-progress]') === missionState.active[0].progress;
+  const assignedDiamond =
+    targetMission.getClientRects().length > 0 &&
+    targetMission.textContent.includes('Mission critical') &&
+    text('[data-delivery-title]') === courier.title &&
+    text('[data-value]') === '80$';
+
+  update({ ...options, target: new Item(diamond) });
+  const ordinaryDiamond = targetMission.hidden;
+
+  update(options);
+  const reselectedDiamond = !targetMission.hidden;
 
   missionState.active = [];
   update(options);
+  const deliveryCleared = reselectedDiamond && targetMission.hidden;
   const missionHud =
     hiddenWithoutMission && activeMission && missionPanel.hidden;
 
@@ -3249,6 +3282,9 @@ export const checkHud = () => {
     ['storeTooltips', storeTooltips],
     ['sharedPanels', sharedPanels],
     ['missionHud', missionHud],
+    ['assignedDiamond', assignedDiamond],
+    ['ordinaryDiamond', ordinaryDiamond],
+    ['deliveryCleared', deliveryCleared],
     ['rebinding', rebinding],
     ['activation', activation],
     ['powerChanges', powerChanges],

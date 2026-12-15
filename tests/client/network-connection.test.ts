@@ -14,6 +14,7 @@ import type {
 } from '../../src/client/protocol/network';
 import * as Vec from '../../src/client/utilities/vector';
 import { maxPredictionTicks } from '../../src/specs/prediction';
+import { simulationStep } from '../../src/specs/simulation';
 import { testBuildPlugin } from '../support/build-plugin.ts';
 
 const status = { hidden: true, textContent: '' };
@@ -224,10 +225,13 @@ const bundle = await rolldown({
                missionState.busy, missionState.error, missionState.offers.map(offer => offer.id),
                missionState.active.map(mission => [mission.id, mission.progress, mission.waypoint?.x, mission.canComplete]),
              ];
-             export const confirmDock = () => network.receive({message: {
-               type: 'snapshot', serverTick: 2, nextEntityId: 9,
-               fullEntities: [{id: 7, kind: 'ship', dockedTo: 100}],
+             export const boardListed = () => missionState.listed;
+             export const confirmDock = (serverTick = 2, dockedTo = 100) => network.receive({message: {
+               type: 'snapshot', serverTick, nextEntityId: 9,
+               fullEntities: [{id: network.shipId, kind: 'ship', dockedTo, position: {x: 0, y: 0},
+                 velocity: {x: 0, y: 0}, rotation: 0, spin: 0, radius: 10}],
              }});
+             export const applyDock = () => network.updateFrame({input: emptyPlayerInput(), now: performance.now() + 1, dt: 0});
              export default (url = 'test', deferred = false) => new NetworkClient({url, deferred});
              export const startPlaying = client => client.enterWorld();
              export const returnToMenu = client => client.leaveWorld();
@@ -845,10 +849,37 @@ const ready = {
 };
 
 sendBoard({ active: [delivery, ready] });
+const nextRound = Math.round(600 / simulationStep);
+const beforeRefresh = missionSocket.sent.length;
+
+built.setWorldTick(built.network, nextRound);
+built.confirmDock(nextRound - 1);
+assert.equal(
+  built.boardListed(),
+  true,
+  'prediction cannot refresh the board early',
+);
+built.confirmDock(nextRound + 1);
+assert.equal(
+  built.boardListed(),
+  false,
+  'a skipped boundary invalidates the board',
+);
+assert.equal(
+  missionSocket.sent.length,
+  beforeRefresh,
+  'wait for the Missions tab',
+);
 assert.deepEqual(
   built.inspectMissions()[3].map(([id]: [string]) => id),
   [delivery.id, ready.id],
 );
+built.applyMissionAction('LIST');
+expectMissionCommand('LIST', '');
+sendBoard({ active: [delivery, ready] });
+built.confirmDock(nextRound + 2);
+built.applyDock();
+assert.equal(built.boardListed(), true, 'batched snapshots refresh only once');
 built.applyMissionAction('TRACK', ready.id);
 
 expectMissionCommand('TRACK', ready.id);
@@ -884,6 +915,37 @@ expectMissionCommand('ABANDON', offer.id);
 assert.equal(built.inspectMissions()[0], true);
 sendBoard({ active: [delivery], error: 'Dock at a station first.' });
 assert.equal(built.inspectMissions()[1], 'Dock at a station first.');
+
+missionSocket.onmessage!({
+  data: encodeServerControl({ type: 'respawn', shipId: 8 }),
+});
+
+built.confirmDock(nextRound + 3);
+assert.equal(
+  built.boardListed(),
+  true,
+  'switching ships keeps the station board',
+);
+built.confirmDock(nextRound + 4, 200);
+assert.equal(built.boardListed(), false, 'another station needs its own list');
+built.applyMissionAction('LIST');
+expectMissionCommand('LIST', '');
+sendBoard({ offers: [offer] });
+missionSocket.onmessage!(welcome);
+missionSocket.onmessage!(loadSnapshot(1));
+assert.equal(
+  built.boardListed(),
+  false,
+  'a reconnect invalidates the previous board',
+);
+built.applyMissionAction('LIST');
+built.confirmDock(nextRound);
+expectMissionCommand('LIST', '');
+assert.equal(
+  built.boardListed(),
+  true,
+  'a queued list uses the confirmed round',
+);
 missionSocket.close(4001);
 assert.deepEqual(built.inspectMissions(), [false, '', [], []]);
 

@@ -11,7 +11,7 @@ const emptyMissions = () => ({
 
 export const missionState = emptyMissions();
 
-// Only this pilot's assigned item IDs are reserved, including courier diamonds.
+// Only the assigned items count toward this pilot's delivery.
 export const deliveryFor = (id: number) =>
   missionState.active.find(
     (mission) => mission.kind === 'delivery' && mission.targets?.includes(id),

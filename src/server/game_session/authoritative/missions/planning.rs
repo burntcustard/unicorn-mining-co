@@ -1,6 +1,7 @@
 //! Generate offers from station profiles without opening distant simulations.
 
 use crate::game_session::sector_transit::sector_offset;
+use crate::objects::mission::MissionTerms;
 use crate::simulation::region_manager::RegionManager;
 use crate::specs::missions::{CountRange, Destination, MissionSpec, Shipment};
 
@@ -11,15 +12,28 @@ fn count(range: &CountRange, random: &mut SeededRandom) -> usize {
     range.min + (random.next_float() * (range.max - range.min + 1) as f64) as usize
 }
 
+impl From<&MissionSpec> for MissionTerms {
+    fn from(spec: &MissionSpec) -> Self {
+        Self {
+            title: spec.title.clone(),
+            short_description: spec.short_description.clone(),
+            faction: spec.faction.clone(),
+            time_limit_minutes: spec.time_limit_minutes,
+        }
+    }
+}
+
 impl survey::Site {
-    fn assignment(self, required: usize, risk: bool) -> Objective {
+    pub(super) fn assignment(self, required: usize, risk: bool) -> Objective {
         Objective::Survey {
             required,
             scanned: 0,
             arrived: false,
-            targets: self.targets,
-            positions: self.positions,
-            ore_targets: self.ore_targets,
+            range: self.range,
+            targets: Vec::new(),
+            positions: Vec::new(),
+            ore_targets: Vec::new(),
+            excluded: Vec::new(),
             found_ore: false,
             arrival: self.arrival,
             distance: self.distance,
@@ -72,6 +86,7 @@ pub(super) fn profile(seed: u32) -> &'static [Difficulty] {
 struct Plan<'a> {
     spec: &'a MissionSpec,
     variant: usize,
+    previous: Option<Vector>,
 }
 
 struct Issuer {
@@ -86,10 +101,11 @@ struct Issuer {
 
 impl Sectors {
     pub(super) fn ensure_station_offers(&mut self, index: usize, origin: i64, catalog: &Catalog) {
-        let start = &mut self[index];
-        if start.station_offers.contains_key(&origin) {
+        if self[index].station_offers.contains_key(&origin) {
+            self.check_asteroid_offers(index, origin, catalog, None);
             return;
         }
+        let start = &mut self[index];
         let offset = start.regions.id_offset;
         let seed = start.sector.seed ^ origin as u32;
         let starter = start.sector.id == catalog.starting_sector_id
@@ -112,15 +128,93 @@ impl Sectors {
         );
     }
 
-    pub(super) fn generate_station_offers(
+    // Mining can invalidate an unclaimed offer between LIST and ACCEPT.
+    // In that case the old ID must never accept the replacement on a stale click.
+    pub(super) fn check_asteroid_offers(
         &mut self,
         index: usize,
         origin: i64,
         catalog: &Catalog,
-        tiers: &[Difficulty],
-        starter: bool,
-        round: u64,
+        accept: Option<&str>,
     ) {
+        let Some(mut offers) = self[index].station_offers.remove(&origin) else {
+            return;
+        };
+        offers.retain_mut(|job| {
+            if accept.is_some_and(|id| id != job.id) {
+                return true;
+            }
+            let target = self.index_of(&job.destination).unwrap();
+            let runtime = self.runtimes[target].as_mut();
+            let valid = match job.objective {
+                Objective::Clear { .. } => {
+                    runtime.is_none_or(|sector| job.refill_lane(sector).is_ok())
+                }
+                Objective::Survey { required, .. } => {
+                    let sector = &self.map.sectors[target];
+                    let mut generated;
+                    let regions = if let Some(runtime) = runtime {
+                        &mut runtime.regions.procedural
+                    } else if accept.is_some() {
+                        generated = RegionManager::new(sector.seed, catalog, Some(sector));
+                        &mut generated
+                    } else {
+                        // An unvisited sector has no removals. Saved sectors load at startup.
+                        return true;
+                    };
+                    let center = job.waypoint.unwrap();
+                    if accept.is_some() {
+                        let offset = sector_offset(target, &sector.id, catalog);
+                        survey::mark(regions, offset, center, &mut job.objective)
+                    } else {
+                        survey::available(regions, center, required)
+                    }
+                }
+                _ => return true,
+            };
+            if valid {
+                return true;
+            }
+            let Some(replacement) = self.replace_offer(index, job, catalog) else {
+                return false;
+            };
+            *job = replacement;
+            true
+        });
+        self[index].station_offers.insert(origin, offers);
+    }
+
+    fn replace_offer(&mut self, index: usize, job: &Mission, catalog: &Catalog) -> Option<Mission> {
+        let origin = job.origin;
+        let sector = &mut self[index];
+        sector.retired_offers.insert(job.id.clone());
+        // Each retirement advances the serial, including after a restart. The
+        // suffix keeps replacements separate from the initial planning slots.
+        let serial = sector.retired_offers.len();
+        let round = sector.offer_round;
+        let mut random = SeededRandom::new(f64::from(
+            sector.sector.seed ^ origin as u32 ^ round as u32 ^ serial as u32,
+        ));
+        let issuer = self.issuer(index, origin, catalog, round);
+        // Prefer the same kind of work, then other jobs at that difficulty.
+        let spec = job.spec(catalog);
+        let mut plans = std::iter::once(spec).chain(catalog.mission_specs.iter().filter(|other| {
+            other.difficulty == spec.difficulty
+                && std::mem::discriminant(&other.task) != std::mem::discriminant(&spec.task)
+        }));
+        plans.find_map(|spec| {
+            let plan = Plan {
+                spec,
+                variant: 0,
+                previous: job.waypoint,
+            };
+            let mut replacement = issuer.generate(self, catalog, plan, serial, &mut random)?;
+            replacement.id.push_str("-replacement");
+            Some(replacement)
+        })
+    }
+
+    fn issuer(&mut self, index: usize, origin: i64, catalog: &Catalog, round: u64) -> Issuer {
         let start = &mut self[index];
         let offset = start.regions.id_offset;
         let (name, position) = if let Some(entity) = start.running.world.entity(origin) {
@@ -140,9 +234,7 @@ impl Sectors {
                 marker.position,
             )
         };
-        let seed = start.sector.seed ^ origin as u32 ^ (round as u32).wrapping_mul(0x9e37_79b9);
-        let mut random = SeededRandom::new(f64::from(seed));
-        let issuer = Issuer {
+        Issuer {
             id: origin,
             index,
             name,
@@ -154,7 +246,22 @@ impl Sectors {
                 .enumerate()
                 .filter_map(|(i, route)| route.map(|route| (i, route)))
                 .collect(),
-        };
+        }
+    }
+
+    pub(super) fn generate_station_offers(
+        &mut self,
+        index: usize,
+        origin: i64,
+        catalog: &Catalog,
+        tiers: &[Difficulty],
+        starter: bool,
+        round: u64,
+    ) {
+        let issuer = self.issuer(index, origin, catalog, round);
+        let seed =
+            self[index].sector.seed ^ origin as u32 ^ (round as u32).wrapping_mul(0x9e37_79b9);
+        let mut random = SeededRandom::new(f64::from(seed));
         let mut plans = Vec::new();
         let mut fallback = Vec::new();
         let rotation = round as usize;
@@ -168,7 +275,11 @@ impl Sectors {
                 _ => 1,
             };
             for variant in 0..variants {
-                let plan = Plan { spec, variant };
+                let plan = Plan {
+                    spec,
+                    variant,
+                    previous: None,
+                };
                 if !starter || plan.at_start(rotation, variants) {
                     plans.push(plan);
                 } else if spec.difficulty == Difficulty::Easy
@@ -204,9 +315,9 @@ impl Sectors {
                 }
             }
         }
-        // Rebuild the same five slots after a restart before removing claimed jobs.
+        // Older checkpoints can have retired IDs without a saved board.
         let sector = &mut self[index];
-        offers.retain(|m| !sector.claimed_missions.contains(&m.id));
+        offers.retain(|m| !sector.retired_offers.contains(&m.id));
         sector.station_offers.insert(origin, offers);
     }
 }
@@ -243,7 +354,11 @@ impl Issuer {
         slot: usize,
         random: &mut SeededRandom,
     ) -> Option<Mission> {
-        let Plan { spec, variant } = plan;
+        let Plan {
+            spec,
+            variant,
+            previous,
+        } = plan;
         let range = match &spec.task {
             Task::Fetch { minerals, .. } => minerals[variant].jumps.unwrap_or(spec.jumps),
             _ => spec.jumps,
@@ -275,7 +390,6 @@ impl Issuer {
         for &(target, route) in primary.chain(fallback) {
             let jumps = route.jumps;
             let sector = &sectors.map.sectors[target];
-            let offset = sector_offset(target, &sector.id, catalog);
             let mut generated;
             let regions = if let Some(runtime) = sectors.runtimes[target].as_mut() {
                 &mut runtime.regions.procedural
@@ -329,6 +443,7 @@ impl Issuer {
                     (
                         field,
                         Objective::Bounty {
+                            ship: ship.clone(),
                             pirate: pirates[rotation % pirates.len()].clone(),
                             loadout: bounty::roll_loadout(ship, random, catalog),
                         },
@@ -398,10 +513,9 @@ impl Issuer {
                     let required = count(asteroid_count, random);
                     let Some(site) = survey::select(
                         regions,
-                        offset,
                         survey::Search {
                             arrival: route.arrival,
-                            previous: None,
+                            previous,
                             required,
                             difficulty: spec.difficulty,
                         },
@@ -439,6 +553,8 @@ impl Issuer {
                         Objective::Clear {
                             destroyed: 0,
                             lane: lane.name,
+                            endpoints: lane.endpoints,
+                            spares: Vec::new(),
                             required: lane.targets.len(),
                             targets: lane.targets,
                         },
@@ -448,6 +564,7 @@ impl Issuer {
             let kind = objective.kind();
             return Some(Mission {
                 id: format!("{}-{kind}-r{}-{slot}", self.id, self.round),
+                terms: spec.into(),
                 // Rotate the prose independently of the gameplay RNG.
                 brief: Some(spec.long_description[rotation % spec.long_description.len()].clone()),
                 expires_at: 0,
@@ -469,8 +586,41 @@ impl Issuer {
 
 impl Mission {
     pub(super) fn restore_site(&mut self, map: &SectorMap, catalog: &Catalog) {
+        let legacy_site = match &self.objective {
+            Objective::Bounty { ship, .. } => ship.is_empty() || self.waypoint.is_none(),
+            Objective::Survey {
+                range, distance, ..
+            } => *range == 0 || *distance == 0,
+            Objective::LegacySurvey => true,
+            Objective::Clear {
+                required,
+                destroyed,
+                targets,
+                ..
+            } => *required == 0 || targets.len() > required.saturating_sub(*destroyed),
+            _ => false,
+        };
+        if !legacy_site && self.terms.time_limit_minutes != 0 {
+            return;
+        }
         let spec = self.spec(catalog);
         let task = &spec.task;
+        if self.terms.time_limit_minutes == 0 {
+            self.terms = spec.into();
+        }
+        if let Objective::Bounty { ship, .. } = &mut self.objective
+            && ship.is_empty()
+        {
+            *ship = spec.bounty_ship().to_owned();
+        }
+        if let Objective::Survey { range, .. } = &mut self.objective
+            && *range == 0
+            && let Task::Survey {
+                range: original, ..
+            } = task
+        {
+            *range = *original;
+        }
         match &mut self.objective {
             Objective::Clear {
                 required,
@@ -526,7 +676,6 @@ impl Mission {
             let offset = sector_offset(target, &sector.id, catalog);
             let site = survey::select(
                 &mut regions,
-                offset,
                 survey::Search {
                     arrival,
                     previous: None,
@@ -543,6 +692,9 @@ impl Mission {
                     ..Default::default()
                 })
                 .assignment(required, false);
+            if let Some(center) = self.waypoint {
+                survey::mark(&mut regions, offset, center, &mut self.objective);
+            }
         } else if let Task::Bounty {
             patrol_distance, ..
         } = task

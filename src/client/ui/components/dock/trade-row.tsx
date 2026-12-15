@@ -2,9 +2,9 @@ import { Module } from '../../../objects/modules/module';
 import { player } from '../../../player';
 import { missionState } from '../../../network/mission-actions';
 import {
-  isMissionCargo,
   readyDelivery,
   tradeName,
+  tradePrice,
   type TradeEntry,
 } from '../../docked-model';
 import { escapeText } from '../element';
@@ -24,12 +24,8 @@ export const TradeRow = ({
   const ship = player.ship;
   const selling = kind === 'cargo';
   const tradeAction = selling ? 'SELL' : buyLabel(entry.price, 'BUY');
-  const missionCargo = isMissionCargo(row);
   const delivery = selling ? readyDelivery(row) : undefined;
-  const price =
-    missionCargo && !delivery
-      ? 'Mission'
-      : money(delivery?.reward ?? entry.price ?? 0);
+  const price = money(tradePrice(row));
   const color =
     entry instanceof Module
       ? moduleCategories.get(entry.category).color
@@ -44,7 +40,7 @@ export const TradeRow = ({
       value={`${kind}:${tradeKey(row)}`}
       style={`--ui-color:${color}`}
       aria-disabled={
-        (missionCargo && (!delivery || missionState.busy)) ||
+        (!!row[2] && missionState.busy) ||
         !player.ships.length ||
         (!selling &&
           (ship.cargoContents.length >= ship.cargoSpace ||
@@ -53,7 +49,7 @@ export const TradeRow = ({
     >
       <span
         class="px-3 dock-trade-name flex gap-2"
-        data-trade-action={missionCargo ? 'COMPLETE' : tradeAction}
+        data-trade-action={delivery ? 'COMPLETE' : tradeAction}
       >
         <span class="dock-row-text">{escapeText(tradeName(row))}</span>
       </span>

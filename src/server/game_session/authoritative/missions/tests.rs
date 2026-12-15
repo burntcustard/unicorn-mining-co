@@ -1,6 +1,8 @@
 use super::*;
 
 mod dispatch;
+mod persistence;
+mod surveys;
 
 fn fixture() -> AuthoritativeSession {
     let mut session = AuthoritativeSession::new(25.0, Arc::new(Catalog::load().unwrap())).unwrap();
@@ -195,7 +197,7 @@ fn five_pilots_can_empty_a_board_and_cannot_relist_cancelled_work() {
         assert_eq!(offers(&session).len(), 4 - i);
     }
     session.mission_action(1, "ABANDON", &jobs[0].id);
-    // Losing the generated cache (as on restart) must not refill any slot.
+    // Older checkpoints can have claimed IDs without a saved board.
     let start = session.sectors.start;
     session.sectors[start].station_offers.clear();
     session.mission_action(1, "LIST", "");
@@ -215,7 +217,25 @@ fn five_pilots_can_empty_a_board_and_cannot_relist_cancelled_work() {
 
 #[cfg(feature = "test-fixtures")]
 #[test]
-fn an_open_board_receives_claims_and_the_entire_next_round_without_relisting() {
+fn a_failed_send_keeps_the_notice_until_retry() {
+    let session = fixture();
+    let (sectors, catalog) = (&session.sectors, &session.catalog);
+    let ship = account(&session).ship_id;
+    let mut board = MissionBoard::default();
+    let notice = "Delivery failed.";
+    board.log.notice = notice.into();
+    for (buffered, expected) in [(MAX_SOCKET_BUFFER, notice), (0, "")] {
+        let mut socket = crate::websocket::FixtureSocket::new();
+        socket.set_buffered_bytes(buffered);
+        board.refresh_active();
+        board.send(&socket.socket(), sectors, sectors.start, ship, catalog);
+        assert_eq!(board.log.notice, expected);
+    }
+}
+
+#[cfg(feature = "test-fixtures")]
+#[test]
+fn an_open_board_receives_claims_and_generates_the_next_round_only_on_list() {
     use crate::websocket::FixtureSocket;
     let mut session = fixture();
     let jobs = offers(&session).to_vec();
@@ -257,6 +277,11 @@ fn an_open_board_receives_claims_and_the_entire_next_round_without_relisting() {
     assert!(log(&session).active.is_empty() && cargo_ids(&mut session).is_empty());
     session.tick(1);
     session.tick(1);
+    let start = session.sectors.start;
+    assert!(session.sectors[start].station_offers.is_empty());
+    session.mission_action(1, "ACCEPT", &jobs[4].id);
+    assert!(session.sectors[start].station_offers.is_empty());
+    session.mission_action(1, "LIST", "");
     assert_eq!(offers(&session).len(), 5);
     assert!(received(&mut socket, &session));
     session.mission_action(1, "ACCEPT", &jobs[4].id);
@@ -394,13 +419,12 @@ fn boards_stay_within_the_station_profile_and_fit_the_wire_format() {
                                 mission.waypoint.unwrap().distance(*arrival).round() as u32,
                                 *distance
                             );
+                            assert!(*required > 0);
                             assert!(
-                                targets[..*required]
-                                    .iter()
-                                    .any(|id| ore_targets.contains(id))
+                                targets.is_empty()
+                                    && positions.is_empty()
+                                    && ore_targets.is_empty()
                             );
-                            assert!(ore_targets.iter().all(|id| targets.contains(id)));
-                            assert_eq!(positions.len(), targets.len());
                             assert_eq!(risk, raid);
                             assert_eq!(row.short_description.contains("Pirate risk"), *risk);
                             assert_eq!(row.description.contains("Pirates"), *risk);
@@ -694,10 +718,11 @@ fn late_dispatch_pays_the_base_reward_and_cancelling_bulk_freight_keeps_other_ca
     assert!(deadline > 0);
     session.sectors[target].running.world.tick = deadline + 1;
     let credits = account(&session).credits;
+    let sale = session.catalog.item_specs["dispatch"].price.unwrap() * items.len() as f64;
     session.mission_action(1, "COMPLETE", &express.id);
     assert_eq!(
         account(&session).credits,
-        credits + f64::from(express.reward(&session.catalog))
+        credits + sale + f64::from(express.reward(&session.catalog))
     );
     assert!(ship(&mut session).craft.cargo_contents.is_empty());
 }
@@ -1012,13 +1037,12 @@ fn deliveries_require_every_issued_item_at_the_exact_station() {
     session.dock(
         1,
         DockAction::Sell {
-            object_ids: vec![id],
+            object_ids: vec![id, id],
         },
         1,
     );
     assert_eq!(ship(&mut session).craft.cargo_contents[0].id(), id);
-    let catalog = Arc::clone(&session.catalog);
-    assert!(ship(&mut session).releasable_item(&catalog).is_none());
+    assert_eq!(log(&session).active[0].id, job.id);
     session.mission_action(1, "ABANDON", &job.id);
     assert!(ship(&mut session).craft.cargo_contents.is_empty());
     assert!(log(&session).active.is_empty());
@@ -1049,12 +1073,12 @@ fn deliveries_require_every_issued_item_at_the_exact_station() {
     session.update_missions(target);
     session.mission_action(1, "COMPLETE", &job.id);
     assert!(!log(&session).active.is_empty());
-    let message = ship(&mut session).craft.cargo_contents.pop().unwrap();
+    let missing = ship(&mut session).craft.cargo_contents.pop().unwrap();
     ship(&mut session).craft.docked_to = Some(dock);
     session.update_missions(target);
     session.mission_action(1, "COMPLETE", &job.id);
     assert!(!log(&session).active.is_empty());
-    ship(&mut session).craft.cargo_contents.push(message);
+    ship(&mut session).craft.cargo_contents.push(missing);
     session.update_missions(target);
     let before = account(&session).credits;
     session.mission_action(1, "COMPLETE", &job.id);
@@ -1062,14 +1086,16 @@ fn deliveries_require_every_issued_item_at_the_exact_station() {
     assert!(log(&session).active.is_empty());
     assert_eq!(
         account(&session).credits,
-        before + f64::from(job.reward(&session.catalog) + shipment.bonus)
+        before
+            + session.catalog.item_specs[&shipment.item].price.unwrap() * items.len() as f64
+            + f64::from(job.reward(&session.catalog) + shipment.bonus)
     );
     assert!(ship(&mut session).craft.cargo_contents.is_empty());
 }
 
 #[cfg(feature = "test-fixtures")]
 #[test]
-fn a_survey_prices_only_marked_rocks_and_keeps_its_terms_after_interception() {
+fn a_survey_prices_the_field_average_and_keeps_its_terms_after_interception() {
     let mut session = fixture();
     list_tier(&mut session, Difficulty::Hard, 0);
     let job = offer(&session, "survey");
@@ -1087,7 +1113,7 @@ fn a_survey_prices_only_marked_rocks_and_keeps_its_terms_after_interception() {
     let catalog = &session.catalog;
     let index = map.sector_index(&job.destination).unwrap();
     let sector = &map.sectors[index];
-    let offset = crate::game_session::sector_transit::sector_offset(index, &sector.id, catalog);
+    assert!(targets.is_empty());
     let mut regions =
         crate::simulation::region_manager::RegionManager::new(sector.seed, catalog, Some(sector));
     let field = regions
@@ -1095,25 +1121,21 @@ fn a_survey_prices_only_marked_rocks_and_keeps_its_terms_after_interception() {
         .into_iter()
         .find(|f| f.position == site)
         .unwrap();
-    let mut outlines = crate::simulation::asteroid_geometry::AsteroidOutlines::default();
-    let sides: usize = regions
-        .field_asteroids(&field)
+    let rocks = regions.field_asteroids(&field);
+    let total: usize = rocks
         .iter()
-        .filter_map(|rock| {
-            let id = offset + i64::from(rock.id);
-            targets[..required].contains(&id).then(|| {
-                crate::simulation::asteroid::Asteroid::from_generated(
-                    id,
-                    rock,
-                    catalog,
-                    &mut outlines,
+        .map(|rock| {
+            if rock.point_count == 0 {
+                crate::simulation::asteroid_geometry::point_count_for(
+                    rock.radius,
+                    catalog.region_generation.asteroid_point_count_scale,
                 )
-                .outline()
-                .points
-                .len()
-            })
+            } else {
+                rock.point_count as usize
+            }
         })
         .sum();
+    let sides = (total as f64 / rocks.len() as f64 * required as f64).round() as usize;
     let price = job.spec(catalog).payout(job.jumps)
         + (distance * 3 + 500) / 1_000
         + (6 * required + sides) as u32
@@ -1200,6 +1222,14 @@ fn accepted_local_survey_keeps_its_medium_terms_after_a_spec_edit() {
     let saved = serde_json::to_vec(log(&session)).unwrap();
     let mut changed = (*session.catalog).clone();
     medium(&mut changed, 0.0, 3, 10, 5);
+    for spec in &mut changed.mission_specs {
+        spec.title = "New title".into();
+        spec.faction = "New faction".into();
+        spec.short_description = "New description".into();
+        if let Task::Survey { range, .. } = &mut spec.task {
+            *range = 5;
+        }
+    }
     let mut board = MissionBoard::default();
     board.restore(serde_json::from_slice(&saved).unwrap(), map, &changed);
     let restored = &board.log.active[0];
@@ -1208,7 +1238,11 @@ fn accepted_local_survey_keeps_its_medium_terms_after_a_spec_edit() {
     let routes = board::routes(map, session.sectors.start, job.origin_position);
     let active = restored.offer(map, &changed, &routes, Some(status));
     assert_eq!(active.difficulty, preview.difficulty);
+    assert_eq!(active.title, preview.title);
+    assert_eq!(active.short_description, preview.short_description);
+    assert_eq!(active.faction, preview.faction);
     assert_eq!(active.description, preview.description);
+    assert_eq!(restored.expires_at, job.expires_at);
     assert_eq!(active.minutes_left, preview.minutes_left);
     assert_eq!(active.reward, preview.reward);
     assert_eq!(
@@ -1340,6 +1374,66 @@ fn survey_requires_the_center_then_scans_then_a_return_to_the_issuer() {
         account(&session).credits,
         credits + f64::from(survey.reward(&session.catalog))
     );
+}
+
+#[test]
+fn clearance_keeps_its_lane_and_count_until_the_last_spare_is_lost() {
+    let mut session = fixture();
+    let job = accept(&mut session, "clear");
+    let start = session.sectors.start;
+    let credits = account(&session).credits;
+    let Objective::Clear {
+        endpoints,
+        required,
+        targets,
+        ..
+    } = &job.objective
+    else {
+        unreachable!()
+    };
+    let mut lost = BTreeSet::new();
+    let mut mined = targets[0];
+    loop {
+        assert!(lost.insert(mined));
+        session.sectors[start].running.world.remove_entity(mined);
+        session.sectors[start].regions.restore_removal(mined);
+        session.events = vec![SimulationEvent::AsteroidDestroyed {
+            asteroid_id: mined,
+            source_id: mined,
+            by: 2,
+            debris: false,
+            contents: Vec::new(),
+        }];
+        session.update_missions(start);
+        let Some(active) = log(&session).active.first() else {
+            break;
+        };
+        assert_eq!(active.id, job.id);
+        assert_eq!(active.waypoint, job.waypoint);
+        assert_eq!(active.reward, job.reward);
+        assert_eq!(active.expires_at, job.expires_at);
+        let Objective::Clear {
+            endpoints: route,
+            required: count,
+            targets: remaining,
+            spares,
+            ..
+        } = &active.objective
+        else {
+            unreachable!()
+        };
+        assert_eq!(route, endpoints);
+        assert_eq!(count, required);
+        assert_eq!(remaining.len(), *required);
+        assert!(targets[1..].iter().all(|id| remaining.contains(id)));
+        assert_eq!(spares.len(), 1);
+        mined = spares[0].0;
+        assert!(remaining.contains(&mined));
+    }
+    assert!(lost.len() > 1);
+    assert!(log(&session).notice.contains("Clearance failed"));
+    assert_eq!(account(&session).credits, credits);
+    assert_eq!(log(&session).completed, 0);
 }
 
 #[test]
@@ -1539,7 +1633,7 @@ async fn viewer_matches_the_station_during_play_and_after_shutdown() {
 }
 
 #[tokio::test]
-async fn assignments_survive_a_restart_and_sealed_cargo_fails_on_ship_loss() {
+async fn assignments_survive_a_restart_and_bulk_cargo_is_dropped_on_ship_loss() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let path = std::env::temp_dir().join(format!("unicorn-missions-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&path).unwrap();
@@ -1601,9 +1695,19 @@ async fn assignments_survive_a_restart_and_sealed_cargo_fails_on_ship_loss() {
         .world
         .destroy_entity(ship_id);
     session.keep_destroyed_ships(sector);
-    assert_eq!(log(&session).active.len(), 1);
-    assert_eq!(log(&session).active[0].id, survey.id);
-    assert!(account(&session).missions.log.notice.contains("failed"));
+    assert_eq!(log(&session).active.len(), 2);
+    assert_eq!(log(&session).active[0].id, job.id);
+    for id in items {
+        let entity = session.sectors[sector].running.world.entity(id).unwrap();
+        let EntityKind::Item(item) = &entity.model else {
+            unreachable!()
+        };
+        assert_eq!(
+            item.dispatch_owner.as_deref(),
+            Some(account(&session).player_id.as_str())
+        );
+        assert!(item.object.message.is_none() && !item.object.dead);
+    }
     session
         .shutdown(tokio::time::Instant::now() + Duration::from_secs(5))
         .await
@@ -1689,7 +1793,7 @@ fn bounty_dispatches_in_the_assigned_sector_and_pays_for_the_named_pirate() {
     assert!(
         account(&session)
             .missions
-            .bounty(&session.sectors[start].sector.id, &session.catalog)
+            .bounty(&session.sectors[start].sector.id)
             .is_none()
     );
     let target = arrive(&mut session, &job);
@@ -1697,7 +1801,7 @@ fn bounty_dispatches_in_the_assigned_sector_and_pays_for_the_named_pirate() {
     // Supply the connected player normally populated from the WebSocket.
     let bounty = account(&session)
         .missions
-        .bounty(&session.sectors[target].sector.id, &session.catalog)
+        .bounty(&session.sectors[target].sector.id)
         .map(|(name, ship, field, loadout)| crate::npc::sector::Bounty {
             name: name.into(),
             ship: ship.into(),

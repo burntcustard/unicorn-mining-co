@@ -172,7 +172,13 @@ impl WorldAccess<'_, '_> {
     pub(in crate::npc) fn remove(&mut self, ship: i64, observer: i64) {
         let world = &mut self.world.running.world;
         world.remove_player(observer);
-        world.remove_entity(ship);
+        // Hull destruction drops cargo into space and docking sells it.
+        // Only items still in the hold disappear with a retiring pilot.
+        if let Some(entity) = world.remove_entity(ship)
+            && let Some(ship) = as_ship(&entity)
+        {
+            world.lost_dispatches.extend(ship.dispatches());
+        }
         self.world.inputs.remove(&observer);
         self.state.obstacles.remove(&ship);
         self.state.destroyed_pirates.remove(&ship);

@@ -1,5 +1,4 @@
 use std::f64::consts::TAU;
-use std::sync::Arc;
 
 use crate::npc::roles::miner;
 use crate::npc::roles::pirate::{
@@ -274,11 +273,10 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
     }
 
     fn release_cargo(&mut self, id: i64) -> bool {
-        let catalog = Arc::clone(&self.live().catalog);
         let Some(ship) = self.live_ship_mut(id) else {
             return false;
         };
-        ship.cargo_release(&catalog);
+        ship.cargo_release();
         ship.releasing_cargo()
     }
 

@@ -50,8 +50,7 @@ fn docked_station(world: &World, ship: Option<&Ship>) -> Option<i64> {
     docked_at(ship?).filter(|&id| world.entity(id).and_then(station_ref).is_some())
 }
 
-// A dispatch is the station's property. Both cancellation and successful
-// delivery return just the items issued for this assignment.
+// On cancellation or expiry reclaim only issued cargo still in the hold.
 fn return_dispatch(world: &mut World, ship_id: i64, items: &[i64]) {
     let Some(ship) = world.entity_mut(ship_id).and_then(ship_mut) else {
         return;
@@ -75,20 +74,20 @@ impl MissionBoard {
         }
     }
 
-    pub(super) fn bounty<'a>(
-        &'a self,
-        sector: &str,
-        catalog: &'a Catalog,
-    ) -> Option<(&'a str, &'a str, Vector, usize)> {
+    pub(super) fn bounty(&self, sector: &str) -> Option<(&str, &str, Vector, usize)> {
         self.log.active.iter().find_map(|m| {
-            let Objective::Bounty { pirate, loadout } = &m.objective else {
+            let Objective::Bounty {
+                pirate,
+                ship,
+                loadout,
+            } = &m.objective
+            else {
                 return None;
             };
             if m.destination != sector {
                 return None;
             }
-            let hull = m.spec(catalog).bounty_ship();
-            Some((pirate.as_str(), hull, m.waypoint?, *loadout))
+            Some((pirate.as_str(), ship.as_str(), m.waypoint?, *loadout))
         })
     }
 
@@ -163,18 +162,6 @@ impl MissionBoard {
         }
     }
 
-    pub(super) fn ship_lost(&mut self) {
-        let active = &mut self.log.active;
-        let before = active.len();
-        active.retain(|m| {
-            !matches!(&m.objective, Objective::Deliver { shipment, .. } if shipment.item == "message")
-        });
-        if active.len() != before {
-            self.log.notice = "Delivery failed. The sealed cargo was lost.".into();
-            self.pending = Some("");
-        }
-    }
-
     fn available(&self, offer: &Mission) -> bool {
         !self.log.active.iter().any(|m| {
             if m.id == offer.id {
@@ -204,7 +191,7 @@ impl MissionBoard {
     pub(super) fn send(
         &mut self,
         socket: &WebSocket,
-        sectors: &mut Sectors,
+        sectors: &Sectors,
         index: usize,
         ship_id: i64,
         catalog: &Catalog,
@@ -239,9 +226,22 @@ impl MissionBoard {
             && mission.destination == sector.sector.id
         {
             match &mission.objective {
-                Objective::Clear { targets, .. } => {
+                Objective::Clear {
+                    targets, spares, ..
+                } => {
                     self.highlights = lanes::highlights(sector, targets);
                     active[0].targets.clone_from(&self.highlights);
+                    // Finish the original stretch before directing the pilot
+                    // to the nearest remaining spare on the same route.
+                    if targets.len() == spares.len()
+                        && let Some(ship) = ship
+                    {
+                        let position = ship.craft.object.position;
+                        active[0].waypoint = spares
+                            .iter()
+                            .min_by_key(|(_, point)| position.distance_squared(*point) as u64)
+                            .map(|(_, point)| *point);
+                    }
                 }
                 Objective::Survey {
                     arrived: true,
@@ -281,16 +281,15 @@ impl MissionBoard {
                 _ => {}
             }
         }
-        let mut offers = Vec::new();
-        self.station = dock;
-        if let Some(station) = dock {
-            sectors.ensure_station_offers(index, station, catalog);
-            offers.extend(
-                sectors[index].station_offers[&station]
-                    .iter()
-                    .map(|m| m.offer(&sectors.map, catalog, &[], None)),
-            );
-        }
+        // Active mission updates can arrive before the pilot opens the board.
+        self.station = self.station.filter(|&station| Some(station) == dock);
+        let offers: Vec<_> = self
+            .station
+            .and_then(|station| sector.station_offers.get(&station))
+            .into_iter()
+            .flatten()
+            .map(|m| m.offer(map, catalog, &[], None))
+            .collect();
         send_control(
             socket,
             ServerControl::Missions {
@@ -301,7 +300,9 @@ impl MissionBoard {
             },
             catalog,
         );
-        self.log.notice.clear();
+        if socket.is_open() {
+            self.log.notice.clear();
+        }
     }
 
     fn current(&self, id: &str) -> Result<usize, &'static str> {
@@ -311,35 +312,59 @@ impl MissionBoard {
             .position(|m| m.id == id)
             .ok_or("This mission is no longer active.")
     }
+}
 
+impl Account {
     fn accept(
         &mut self,
-        sector: &mut SectorRuntime,
+        sectors: &mut Sectors,
         station: i64,
-        ship_id: i64,
-        player_id: &str,
+        catalog: &Catalog,
         id: &str,
     ) -> Result<(), &'static str> {
-        let offers = sector.station_offers.get_mut(&station).unwrap();
+        let unavailable = "This mission is no longer available.";
+        let index = self.sector;
+        let board = &mut self.missions;
+        if board.station != Some(station) {
+            return Err(unavailable);
+        }
+        let offers = sectors[index]
+            .station_offers
+            .get(&station)
+            .ok_or(unavailable)?;
         let slot = offers
             .iter()
             .position(|offer| offer.id == id)
-            .ok_or("This mission is no longer available.")?;
-        if !self.available(&offers[slot]) {
+            .ok_or(unavailable)?;
+        if !board.available(&offers[slot]) {
             return Err("You already have a mission for this target.");
         }
-        let mission = &mut offers[slot];
+        if matches!(
+            offers[slot].objective,
+            Objective::Survey { .. } | Objective::Clear { .. }
+        ) {
+            sectors.check_asteroid_offers(index, station, catalog, Some(id));
+        }
+        let sector = &mut sectors[index];
+        let offers = sector.station_offers.get_mut(&station).unwrap();
+        let mission = offers
+            .get_mut(slot)
+            .filter(|m| m.id == id)
+            .ok_or(unavailable)?;
         let world = &mut sector.running.world;
         if let Objective::Deliver {
             items,
-            name,
             shipment,
             deadline,
             bonus_seconds,
             ..
         } = &mut mission.objective
         {
-            let ship = world.entities.get_mut(&ship_id).and_then(ship_mut).unwrap();
+            let ship = world
+                .entities
+                .get_mut(&self.ship_id)
+                .and_then(ship_mut)
+                .unwrap();
             if ship.craft.cargo_contents.len() + shipment.slots > ship.cargo_space {
                 return Err("Free enough cargo slots for the entire shipment.");
             }
@@ -357,11 +382,7 @@ impl MissionBoard {
                     &world.catalog,
                 )
                 .ok_or("Delivery cargo unavailable.")?;
-                if shipment.item == "message" {
-                    item.object.message = Some(format!("{} for {name}.", shipment.title));
-                } else {
-                    item.dispatch_owner = Some(player_id.into());
-                }
+                item.dispatch_owner = Some(self.player_id.as_str().into());
                 item.object.dead = true;
                 items.push(id);
                 ship.craft
@@ -370,13 +391,11 @@ impl MissionBoard {
             }
         }
         mission.start_timer(world);
-        sector.claimed_missions.insert(mission.id.clone());
-        self.log.active.insert(0, offers.remove(slot));
+        sector.retired_offers.insert(mission.id.clone());
+        board.log.active.insert(0, offers.remove(slot));
         Ok(())
     }
-}
 
-impl Account {
     fn apply_mission(
         &mut self,
         sectors: &mut Sectors,
@@ -395,19 +414,11 @@ impl Account {
 
         let board = &mut self.missions;
         match command {
-            "LIST" | "ACCEPT" => {
+            "LIST" => {
                 board.station = Some(station);
                 sectors.ensure_station_offers(index, station, catalog);
-                if command == "ACCEPT" {
-                    board.accept(
-                        &mut sectors[index],
-                        station,
-                        self.ship_id,
-                        &self.player_id,
-                        id,
-                    )?;
-                }
             }
+            "ACCEPT" => self.accept(sectors, station, catalog, id)?,
             "TRACK" => {
                 let current = board.current(id)?;
                 board.log.active[..=current].rotate_right(1);
@@ -448,11 +459,9 @@ impl AuthoritativeSession {
             if sector.offer_round != round {
                 sector.offer_round = round;
                 sector.station_offers.clear();
-                sector.claimed_missions.clear();
+                sector.retired_offers.clear();
             }
-            if account.missions.station.is_some() {
-                account.missions.pending.get_or_insert("");
-            }
+            account.missions.station = None;
         }
     }
 
@@ -464,6 +473,7 @@ impl AuthoritativeSession {
         let expired = account.expire_missions(&mut self.sectors[index].running.world);
         let deliveries = account.missions.deliveries().count();
         self.sectors.update_ids(index);
+        let retired = self.sectors[index].retired_offers.len();
         let result = account.apply_mission(&mut self.sectors, &self.catalog, command, mission_id);
         self.sectors.commit_ids(index);
         account.missions.pending = Some(result.err().unwrap_or_default());
@@ -473,7 +483,8 @@ impl AuthoritativeSession {
             account.hangar.response = Some("");
             account.delivery.require_load();
         }
-        if changed && command == "ACCEPT" {
+        let board_changed = self.sectors[index].retired_offers.len() != retired;
+        if board_changed {
             let station = account.missions.station;
             for other in self.accounts.values_mut() {
                 if other.sector == index && other.missions.station == station {
@@ -481,7 +492,8 @@ impl AuthoritativeSession {
                 }
             }
         }
-        if expired || changed {
+        // LIST can generate a station's offers even if nobody accepts a job.
+        if expired || board_changed || result.is_ok() {
             self.mark_dirty(id, false);
         }
         self.send_snapshot(id);
@@ -490,12 +502,38 @@ impl AuthoritativeSession {
     pub(super) fn update_missions(&mut self, index: usize) {
         let sector = &mut self.sectors[index];
         let mut changed = SmallVec::<[i64; 4]>::new();
-        for account in self
-            .accounts
-            .values_mut()
-            .filter(|a| a.sector == index && a.playing && !a.missions.log.active.is_empty())
-        {
-            if account.advance_missions(sector, &self.events, &self.catalog) {
+        let periodic = sector.running.world.tick.is_multiple_of(120);
+        for account in self.accounts.values_mut().filter(|a| {
+            (a.sector == index || periodic) && a.playing && !a.missions.log.active.is_empty()
+        }) {
+            let mut dirty = account.sector == index
+                && account.advance_missions(sector, &self.events, &self.catalog);
+            let board = &mut account.missions;
+            board.log.active.retain_mut(|mission| {
+                if mission.destination != sector.sector.id {
+                    return true;
+                }
+                let (result, failure) = match mission.objective {
+                    Objective::Survey { .. } => (
+                        survey::replenish(sector, mission),
+                        "Survey failed. Too few asteroids remain in the field.",
+                    ),
+                    Objective::Clear { .. } if periodic || lanes::rocks_changed(&self.events) => (
+                        mission.refill_lane(sector),
+                        "Clearance failed. Too few obstructions remain on the lane.",
+                    ),
+                    _ => return true,
+                };
+                if result != Ok(false) {
+                    dirty = true;
+                    board.pending = Some("");
+                }
+                if result.is_err() {
+                    board.log.notice = failure.into();
+                }
+                result.is_ok()
+            });
+            if dirty {
                 changed.push(account.player_number);
             }
         }

@@ -41,22 +41,31 @@ current missions, with the tracked job first. Each assignment stores its
 destination, chosen briefing template, reward, expiry tick and progress.
 Progress includes mined drop IDs, units sold, delivery item IDs, bonus
 deadlines, pending interceptions, bounty patrols and loadouts, survey
-stages and remaining asteroid targets. A courier diamond also stores its
-issuing pilot’s account reference on the server until sale. This allows
-a sale to fail the correct delivery even if the pilot is offline. The
-mission log retains an undelivered notice for the pilot’s next login.
+stages and remaining asteroid targets. Each delivery item keeps the courier’s
+account reference on the server through release, pickup and ship loss.
+Selling an item at the destination removes its ID from the courier’s
+outstanding shipment. A sale by another pilot, a sale at the wrong station
+or destruction of an item fails the delivery, even if the courier is offline.
+The mission log retains an undelivered notice for the pilot’s next login.
 
 The server restores older single-message dispatches, assigns fields to old
-point surveys and reselects clearance targets from actual routes. It also
-accepts older saves with a single assignment or no mission log. An undated
-assignment gets its full time limit when the pilot returns. Previously
-sealed diamonds stay sealed so existing contracts can still be handed in.
+point surveys and reads older clearance records. It also accepts older
+saves with a single assignment or no mission log. An undated
+assignment gets its full time limit when the pilot returns. Older sealed
+shipments become physical freight with the same item IDs. Messages found
+in the world still take no cargo space.
 
 Every ten minutes on the world clock, station boards refresh in sectors
-with players. Each station generates up to five offers. Empty sectors
-keep their offers until a player is present at a refresh. Each sector saves
-its last refresh round and claimed offer IDs so restarting the server or
-canceling a job cannot reopen a slot. Active assignments stay with their pilots.
+with players. Empty sectors keep their offers until a player is present
+at a refresh. A station generates up to five shared offers when a pilot
+first views its Missions tab that round. An open tab requests the new
+board when the server confirms the next round.
+
+Each sector saves the round, the ordered offers for each opened station
+and the IDs of claimed or invalidated offers. An empty board stays empty
+across restarts. Accepting a job removes it for everyone until the next
+refresh, even if the pilot later cancels it. Active assignments stay with
+their pilots.
 
 Edit the [mission specs](../src/specs/missions) to change future offers.
 Each mission type groups its settings under `difficulties.easy`,
@@ -70,11 +79,12 @@ up to 2,048 characters including paragraph breaks. The station, current
 cycle and offer slot determine which variant appears. The chosen
 briefing stays with an accepted mission across reloads.
 
-`timeLimitMinutes` starts at acceptance and runs on the shared simulation
-clock. Time passes in every sector while the world runs, including while
-a pilot is away. A stopped world pauses all timers. Delivery speed bonuses
-have their own earlier cutoff. On expiry, the server removes only the
-issued cargo still in the courier’s hold, with no credit or completion.
+The offer fixes the reward and `timeLimitMinutes`. Acceptance sets the
+expiry tick once on the shared simulation clock. Time passes in every
+sector while the world runs, including while a pilot is away. A stopped
+world pauses all timers. Delivery speed bonuses have their own earlier
+cutoff. On expiry, the server removes only the issued cargo still in the
+courier’s hold, with no credit or completion.
 
 The station and cycle seed quantities, cargo, routes and pirate risk.
 Accepted jobs save their difficulty, exact quantity and reward. The original
@@ -88,11 +98,23 @@ route determines `perJump` pay, even when the pilot takes a shortcut.
   space, flight distance and hazard pay affect the reward. Only intersector
   shipments with a `riskPremium` roll `pirateChance`. A shipment's `bonus`
   is optional speed pay.
-- Surveys select a field within `distance` of the issuer or arrival gate,
-  with enough intact targets for `asteroidCount` and at least one ore-bearing
-  asteroid. The reward includes distance, marked rocks, their sides and any
-  hazard pay. A high-risk offer keeps its warning after the one interception.
-- Clearances mark up to `maxAsteroids` on a single stretch of a shipping lane.
+- Surveys quote the distance from the issuer or arrival gate to the field
+  center. The posted reward uses this distance, the scan count, an estimate
+  based on the field's average number of sides per asteroid, and any hazard
+  pay. A high-risk offer keeps its warning after the one interception.
+  Opening the board and accepting the survey both check that the field has
+  enough intact asteroids and at least one with ore. If the field no longer
+  qualifies, the station replaces only that offer and gives it a new ID.
+  The pilot must accept the new offer separately.
+- Acceptance marks the nearest surviving asteroids to the field center,
+  including the nearest one with ore. If a marked rock is lost, another
+  unscanned rock in the same field takes its place. Progress, scan count,
+  deadline and reward stay fixed. The survey fails if the remaining scans
+  can no longer be completed there.
+- Clearances mark up to `maxAsteroids` on one stretch of a shipping lane.
+  The assignment stores both endpoints and the original count. If another
+  pilot clears a target, the nearest spare obstruction on that lane replaces
+  it. The mission fails without payment if too few obstructions remain.
 
 ## Changes to content and saves
 
@@ -113,8 +135,11 @@ sector generation settings, sector names and shuffle count, region generation
 settings, region size, and ordered item IDs. A mismatch requires a fresh world.
 
 A new item fits the existing tables. Appending its ID changes the digest and
-requires a fresh world, including when the item is new ammunition. To bury
-the item in asteroids, also update the loot generator.
+requires a fresh world unless a migration explicitly supports the previous
+digest. The server and mission viewer accept worlds from before the addition
+of chart cases, parts crates and supply crates when all other generation
+settings match. These items leave existing resource IDs and asteroid loot
+unchanged. To bury a new item in asteroids, also update the loot generator.
 Saved asteroids restore their contents from numeric resource IDs. Reset after
 generator changes that alter what the same seed produces, even if the hashed
 settings are unchanged.
