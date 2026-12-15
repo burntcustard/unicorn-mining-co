@@ -45,15 +45,15 @@ export const Notification = ({
       style={`--notification-middle-color:${middle};--notification-bright-color:${bright}`}
       class={`notification ${type} ui-surface${centered ? ' ui-card' : ''}`}
     >
-      <div class="hud-notification-content">
+      <div class="hud-notification-content text-color">
         {surtitle && (
           <>
-            <span class="hud-notification-surtitle">
+            <span class="hud-notification-surtitle uppercase text-xs text-muted leading-tight">
               {escapeText(surtitle)}
             </span>{' '}
           </>
         )}
-        <h3 />
+        <h3 class="uppercase" />
         {creditChange !== undefined && (
           <span class={`hud-notification-credits${creditColor}`}>
             {creditChange > 0 && '+'}
@@ -64,7 +64,7 @@ export const Notification = ({
       </div>
       <div class="hud-notification-icon">{symbol}</div>
       {dismissible && (
-        <button command="--dismiss" class="hud-notification-dismiss">
+        <button command="--dismiss" class="hud-notification-dismiss text-lg">
           <span>×</span>
         </button>
       )}

@@ -1,5 +1,6 @@
 /* global Buffer, process */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { rolldown } from 'rolldown';
 
 Object.assign(globalThis, {
@@ -54,6 +55,7 @@ const { output } = await bundle.generate({ format: 'esm' });
 
 const {
   traceBeam,
+  revealsItem,
   filteredPaths,
   drawSpectrum,
   beginSpectra,
@@ -73,6 +75,7 @@ const {
   SearchLight,
   Vec,
 }: {
+  revealsItem: typeof import('../../src/client/utilities/prism').revealsItem;
   traceBeam: typeof import('../../src/client/utilities/prism').traceBeam;
   filteredPaths: typeof import('../../src/client/utilities/prism').filteredPaths;
   drawSpectrum: typeof import('../../src/client/utilities/prism').drawSpectrum;
@@ -535,6 +538,7 @@ await bundle.close();
 
   const blocked = traceBeam(ship, lamp, [rock, item]);
 
+  assert.equal(revealsItem(blocked, rock.id, rock.position), false);
   assert.ok(center(blocked).at.x < 35);
   assert.equal(center(blocked).out, undefined);
   const moved = traceBeam(
@@ -545,6 +549,7 @@ await bundle.close();
     new Map([[item.id, { position: Vec.create(35, 40), rotation: 0 }]]),
   );
 
+  assert.equal(revealsItem(moved, rock.id, rock.position), true);
   assert.ok(
     center(moved).out?.away,
     'a displayed item away from the beam leaves the rock lit',
@@ -833,6 +838,81 @@ for (const size of [0.1, 10, 10000]) {
     assert.equal(joins(ray(4), ray(0)), true);
     assert.equal(joins(ray(0), ray(2)), false);
   }
+}
+
+// The server runs this same grid through objects/search_light/prism.rs.
+for (const sample of JSON.parse(
+  readFileSync('tests/fixtures/search-light.json', 'utf8'),
+)) {
+  const ship = { position: Vec.create(), rotation: 0 };
+
+  const lamp = {
+    localPosition: Vec.create(),
+    activationProgress: 1,
+    module: new SearchLight({ reach: 100, spread: 20 }),
+  } as import('../../src/client/types').Segment;
+
+  const rock = createAsteroid(createWorld(), {
+    position: Vec.create(),
+    radius: 150,
+    shapeOutline: sample.outline,
+  });
+
+  const blockers = sample.blocker
+    ? [
+        new GameObject({
+          position: Vec.create(),
+          radius: 40,
+          shapeOutline: sample.blocker,
+        }),
+      ]
+    : [];
+
+  const front =
+    sample.front &&
+    createAsteroid(createWorld(), {
+      id: rock.id + 1,
+      position: Vec.create(),
+      radius: 45,
+      shapeOutline: sample.front,
+    });
+
+  if (front) blockers.push(front);
+
+  const beam = traceBeam(ship, lamp, [rock, ...blockers]);
+
+  if (front) {
+    assert.ok(revealsItem(beam, front.id, Vec.create(30, 0)));
+    assert.ok(beam.rays[32].out?.away, 'light exits the first rock');
+    assert.ok(!beam.objects?.includes(rock));
+  }
+
+  if (sample.name === 'square') {
+    const point = Vec.create(65, 19.1);
+
+    assert.ok(!revealsItem(beam, rock.id, point));
+    assert.ok(revealsItem(beam, rock.id, point, 3), 'only the opal rim is lit');
+    assert.ok(!revealsItem(beam, rock.id, Vec.create(65, 20), 3));
+    assert.ok(
+      !revealsItem(beam, rock.id, point, 2),
+      'gold misses despite its bounding circle',
+    );
+    assert.ok(revealsItem(beam, rock.id, point, 2, Math.PI / 2));
+  }
+
+  const rows = [];
+
+  for (let x = 55; x <= 115; x += 10) {
+    let row = '';
+
+    for (let y = -20; y <= 20; y += 2) {
+      row += revealsItem(beam, rock.id, Vec.create(x, y)) ? '#' : '.';
+    }
+
+    rows.push(row);
+  }
+
+  assert.deepEqual(rows, sample.rows, sample.name);
 }
 
 console.log(

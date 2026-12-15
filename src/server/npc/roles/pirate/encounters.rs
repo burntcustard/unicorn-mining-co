@@ -19,7 +19,21 @@ impl Manager {
         })
     }
 
-    pub fn dispatch(&mut self, catalog: &Catalog, environment: &mut impl PirateEnvironment) {
+    pub(in crate::npc) fn bounty_ship(&self, account: &str) -> Option<i64> {
+        self.pirates
+            .iter()
+            .find(|npc| {
+                npc.state.bounty && matches!(&npc.victim, PilotId::Account(id) if id == account)
+            })
+            .map(|npc| npc.ship_id)
+    }
+
+    pub fn dispatch(
+        &mut self,
+        catalog: &Catalog,
+        environment: &mut impl PirateEnvironment,
+    ) -> Vec<i64> {
+        let mut intercepted = Vec::new();
         let tick = environment.tick();
         let step = catalog.simulation.simulation_step;
         let rules = &catalog.pirate_spec;
@@ -30,62 +44,95 @@ impl Manager {
             interval_max: 0.0,
         };
         if !tick_due(&mut self.dispatch_at, timer, || unreachable!()) {
-            return;
+            return intercepted;
         }
         let players: Vec<_> = environment
             .pilots()
-            .filter(|player| {
-                player.connected
-                    && player.ship.available()
-                    && player.ship.mined_cargo_value > rules.cargo_value_threshold
-                    && tick >= player.encounter_after
+            .filter(|player| player.connected && player.ship.available())
+            .filter_map(|mut player| {
+                player.mission_raid = player.mission_raid.filter(|destination| {
+                    !player.ship.launching
+                        && player.ship.motion.position.distance(*destination) <= 4000.0
+                });
+                (player.mission_raid.is_some()
+                    || player.bounty.is_some()
+                    || player.ship.mined_cargo_value > rules.cargo_value_threshold
+                        && tick >= player.encounter_after)
+                    .then_some(player)
             })
             .collect();
         for player in players {
-            if self.pirates.iter().any(|npc| npc.victim == player.identity) {
+            // Each contract records its own one-off raid. Don't let an
+            // unrelated patrol or mined-cargo encounter prevent interception.
+            let raid = player.mission_raid;
+            let target = player.bounty.as_ref().filter(|_| raid.is_none());
+            if raid.is_none()
+                && self.pirates.iter().any(|npc| {
+                    npc.victim == player.identity && (target.is_none() || npc.state.bounty)
+                })
+            {
                 continue;
             }
-            let Some(home) = environment
-                .nearest_station(player.ship.motion.position)
-                .filter(|home| !home.definition_id.is_empty())
-            else {
-                continue;
+            let mut state = State {
+                bounty: target.is_some(),
+                credits: rules.starting_credits,
+                victim_ship_id: player.ship.id,
+                spawned_at: tick as f64 * step,
+                ..State::default()
             };
-            let request = SpawnRequest {
-                ship: "courser",
-                names: &rules.names,
-                home: &home,
-                ammunition: "autogunAmmo",
+            let request = if let Some(target) = target {
+                state.activity = Activity::Patrolling;
+                state.destination = target.field;
+                SpawnRequest::Patrol(target)
+            } else {
+                state.destination = player.ship.motion.position;
+                if let Some(station) = environment
+                    .nearest_station(state.destination)
+                    .filter(|home| !home.definition_id.is_empty())
+                {
+                    state.home = station;
+                } else if raid.is_none() {
+                    continue;
+                }
+                SpawnRequest::Cargo {
+                    home: &state.home,
+                    names: &rules.names,
+                    intercept: raid.map(|waypoint| (state.destination, waypoint)),
+                }
             };
             let Some(spawned) = environment.spawn(request) else {
                 continue;
             };
             let mut npc = Pirate::new(spawned.ship_id, spawned.observer_id, player.identity);
-            npc.state = State {
-                destination: player.ship.motion.position,
-                credits: rules.starting_credits,
-                victim_ship_id: player.ship.id,
-                home,
-                home_id: spawned.home_id,
-                spawned_at: tick as f64 * step,
-                ..State::default()
-            };
-            npc.ammunition = Some(spawned.ammunition_id);
-            environment.set_state(npc.ship_id, npc.state.activity);
+            state.home_id = spawned.home_id;
+            npc.state = state;
+            npc.ammunition = spawned.ammunition_id;
+            if raid.is_some() {
+                npc.aggressors.insert(player.observer_id);
+                npc.begin_attack(
+                    npc.state.spawned_at,
+                    catalog,
+                    environment,
+                    &catalog.pirate_dialog.attack,
+                );
+                intercepted.push(player.observer_id);
+            } else {
+                environment.set_state(npc.ship_id, npc.state.activity);
+            }
             self.pirates.push(npc);
         }
+        intercepted
     }
 
     pub fn update(&mut self, catalog: &Catalog, environment: &mut impl PirateEnvironment) {
         if self.pirates.is_empty() {
             return;
         }
-        // Docking doesn't change during NPC decisions. Inspect each pilot once
-        // even when several pirates are pursuing different miners.
-        let docked: Vec<_> = environment
-            .pilots()
-            .filter(|pilot| pilot.ship.docked)
-            .collect();
+        // Only cargo encounters need to check the other docked pilots.
+        let mut docked = Vec::new();
+        if self.pirates.iter().any(|npc| !npc.state.bounty) {
+            docked.extend(environment.pilots().filter(|pilot| pilot.ship.docked));
+        }
         let tick = environment.tick();
         let now = tick as f64 * catalog.simulation.simulation_step;
         self.pirates
@@ -250,8 +297,8 @@ impl Manager {
         saved: SavedPirate,
         environment: &mut impl PirateEnvironment,
     ) -> bool {
-        if matches!(saved.victim, PilotId::Account(_)) && environment.pilot(&saved.victim).is_none()
-        {
+        // A cargo pirate can still fly home and sell its haul without its victim.
+        if saved.state.bounty && environment.pilot(&saved.victim).is_none() {
             return false;
         }
         let mut npc = Pirate::new(saved.ship_id, observer, saved.victim);

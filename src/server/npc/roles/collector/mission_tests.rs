@@ -2,13 +2,40 @@ use std::sync::Arc;
 
 use crate::npc::roles::collector::{PickupItem, StationDispatch};
 use crate::npc::sector::SectorNpcs;
+use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::test_support::*;
+use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
 use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::update_world::WorldStepOptions;
 use crate::simulation::world::EntityKind;
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
+
+#[test]
+fn salvaged_diamond_is_reported_only_when_sold() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let dock = fixture.regions.id_offset + i64::from(home.id);
+    fixture
+        .regions
+        .sync(&mut fixture.running.world, &[home.position]);
+    let ship = fixture.new_player(home.position);
+    let id = fixture.running.world.ids.entity();
+    let mut item = Item::new(id, "diamond", ObjectProperties::default(), &catalog).unwrap();
+    item.dispatch_owner = Some("courier".into());
+    let craft = &mut fixture.ship_mut(ship).craft;
+    craft.docked_to = Some(dock);
+    craft.cargo_contents.push(CargoObject::Item(Box::new(item)));
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let mut credits = 0.0;
+    WorldAccess::new(fixture.context(), &mut npcs.access).sell_cargo(ship, &mut credits, Some(id));
+    assert!(npcs.take_sold_dispatches().is_empty());
+    WorldAccess::new(fixture.context(), &mut npcs.access).sell_cargo(ship, &mut credits, None);
+    assert_eq!(npcs.take_sold_dispatches(), [(id, "courier".into())]);
+    assert_eq!(credits, catalog.item_specs["diamond"].price.unwrap());
+}
 
 #[test]
 fn collectors_consume_normal_held_launch_controls() {

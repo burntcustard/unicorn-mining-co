@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc as inbox;
 
 use crate::game_session::compare_names;
+use crate::objects::mission::Mission;
 use crate::specs::Catalog;
 
 mod backups;
@@ -71,6 +72,14 @@ pub struct SectorState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub miner_launches: BTreeMap<i64, u64>,
     pub pirate_cooldowns: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_round: Option<u64>,
+    // A station with no remaining offers stays empty until the next refresh.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub station_offers: HashMap<i64, Vec<Mission>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(alias = "claimed_missions")]
+    pub retired_offers: BTreeSet<String>,
     pub npcs: Vec<SavedNpc>,
     pub npc_dispatch: serde_json::Value,
     pub marauder_dispatch: serde_json::Value,
@@ -96,13 +105,29 @@ pub struct WorldState {
 }
 
 pub fn generation_digest(catalog: &Catalog) -> Result<String> {
+    digest_with_items(catalog, &catalog.item_ids)
+}
+
+// These three non-generated resources were appended without renumbering
+// anything. Accept the old digest only with the same generation settings.
+pub(crate) fn matches_pre_freight_world(catalog: &Catalog, saved: &str) -> Result<bool> {
+    let [previous @ .., dispatch, parts, supplies] = catalog.item_ids.as_slice() else {
+        return Ok(false);
+    };
+    Ok(dispatch == "dispatch"
+        && parts == "parts"
+        && supplies == "supplies"
+        && saved == digest_with_items(catalog, previous)?)
+}
+
+fn digest_with_items(catalog: &Catalog, items: &[String]) -> Result<String> {
     let contents = serde_json::to_vec(&(
         &catalog.sector_generation,
         catalog.sector_name_shuffle_count,
         &catalog.sector_names,
         &catalog.region_generation,
         catalog.simulation.region_size,
-        &catalog.item_ids,
+        items,
     ))?;
     Ok(format!("{:x}", Sha256::digest(contents)))
 }

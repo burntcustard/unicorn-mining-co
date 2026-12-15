@@ -11,6 +11,10 @@ export const TargetPanel = () => (
         <span class="block text-sm text-muted" data-kind />
       </div>
     </div>
+    <div class="text-sm mt-4" data-target-mission hidden>
+      <span class="block text-green uppercase">Mission critical</span>
+      <span data-delivery-title />
+    </div>
     <p class="text-sm mt-4" data-description />
     <div class="flex items-center justify-between gap-3 mt-4" data-value-row>
       <span class="text-muted text-sm">Est. value</span>

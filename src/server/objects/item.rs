@@ -8,6 +8,8 @@ use crate::specs::Catalog;
 pub struct Item {
     pub object: GameObject,
     pub rounds: Option<i32>,
+    /// Server-only account reference for a recoverable courier item.
+    pub dispatch_owner: Option<Box<str>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -99,7 +101,11 @@ impl Item {
         object.unlock = unlock;
         object.price = price;
 
-        Some(Self { object, rounds })
+        Some(Self {
+            object,
+            rounds,
+            dispatch_owner: None,
+        })
     }
 
     pub fn hitboxes(&self) -> Option<[ItemCollider<'_>; 2]> {

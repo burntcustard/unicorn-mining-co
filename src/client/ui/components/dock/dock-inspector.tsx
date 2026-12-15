@@ -1,6 +1,19 @@
 import { paintColors } from '../../../../specs/colors';
 import { HangarActions } from './hangar-actions';
 
+export const DockDetailHeader = () => (
+  <>
+    <div class="flex items-center justify-between gap-3 text-muted text-sm mb-6 uppercase">
+      <span data-location />
+      <span class="text-color" data-category />
+    </div>
+    <h2 class="leading-tight text-lg uppercase" data-title />
+    <canvas class="block mt-4" data-detail-preview hidden />
+    <div class="mt-4" data-mission-preview hidden />
+    <p class="mt-4" data-description />
+  </>
+);
+
 export const DockInspector = () => (
   <div class="dock-inspector gap-6 flex flex-col">
     <div data-candidate-panel hidden>
@@ -15,13 +28,7 @@ export const DockInspector = () => (
       />
     </div>
     <div class="dock-detail ui-card ui-scroll ui-focus-panel" tabindex="-1">
-      <div class="flex items-center justify-between gap-3 text-muted text-sm mb-6 uppercase">
-        <span data-location />
-        <span class="text-color" data-category />
-      </div>
-      <h2 class="leading-tight text-lg uppercase" data-title />
-      <canvas class="block mx-auto mt-4" data-detail-preview hidden />
-      <p class="mt-4" data-description />
+      <DockDetailHeader />
       <p class="mt-4" data-market-disabled hidden>
         Market disabled as you have no ship to store items in.
       </p>
@@ -41,6 +48,7 @@ export const DockInspector = () => (
         hidden
       />
       <HangarActions />
+      <div data-mission-panel hidden />
       <div
         class="flex items-center justify-between gap-3 mt-6"
         data-trade-price-panel

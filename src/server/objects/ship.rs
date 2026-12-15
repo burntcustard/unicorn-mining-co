@@ -247,7 +247,7 @@ impl Ship {
         Some(ship)
     }
 
-    fn fit_loadout(
+    pub(crate) fn fit_loadout(
         &mut self,
         loadout: &[InitialModule],
         catalog: &Catalog,
@@ -301,9 +301,7 @@ impl Ship {
             && !self.craft.docked()
             && self.craft.launching == 0.0
             && (self.engine().is_none() || self.fuel <= 0.0)
-            && self.craft.hulls.iter().any(|hull| {
-                hull.present && hull.plan.core && (hull.health >= 1.0 || hull.health.is_nan())
-            })
+            && self.craft.intact_core().is_some()
     }
 
     /// Empty and destroyed thruster mounts remain in the thrust denominator.

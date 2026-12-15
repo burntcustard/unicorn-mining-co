@@ -81,6 +81,9 @@ pub struct Physics {
 pub struct Simulation {
     pub asteroid_debris: AsteroidDebris,
     pub minimum_asteroid_light_facing: f64,
+    pub search_light_intervals: usize,
+    pub asteroid_refractive_index: f64,
+    pub search_light_inset: f64,
     pub linear_slop: f64,
     pub contact_speed_threshold: f64,
     pub physics: Physics,

@@ -27,11 +27,15 @@ import { NetworkClient } from '${root}/src/client/network/network.ts';
 import { decodeBinarySnapshot } from '${root}/src/client/protocol/binary-snapshot.ts';
 import { emptyPlayerInput } from '${root}/src/client/protocol/input.ts';
 import { installExampleModules } from '${root}/tests/support/example-modules.ts';
+import { revealsItem, traceBeam } from '${root}/src/client/utilities/prism.ts';
+import { centerOf } from '${root}/src/client/objects/asteroid.ts';
+import { rotatePoint } from '${root}/src/client/utilities/geometry.ts';
+import * as Vec from '${root}/src/client/utilities/vector.ts';
 import { Laser } from '${root}/src/client/objects/modules/index.ts';
 import { game } from '${root}/src/client/game.ts';
 import { simulationStep } from '${root}/src/specs/simulation.ts';
 installExampleModules();
-globalThis.Path2D = class { moveTo() {} lineTo() {} closePath() {} };
+globalThis.Path2D = class { moveTo() {} lineTo() {} closePath() {} addPath() {} };
 let strokes = 0;
 game.ctx = {
   save() {}, restore() {}, translate() {}, rotate() {}, beginPath() {},
@@ -96,6 +100,29 @@ joining.receive({ message: decode(fixture.join) });
 checkAim(joining.world, joining.world.entities.get(fixture.remoteId), true);
 assert(render(joining.world.entities.get(fixture.remoteId)) > 0,
   'joining observers see an already firing beam from the initial snapshot');
+for (const [blocker, packet, expected] of fixture.scans) {
+  const receiver = connect();
+  receiver.receive({ message: decode(packet) });
+  const entities = receiver.world.entities;
+  const ship = entities.get(fixture.remoteId);
+  const rock = entities.get(fixture.rockId);
+  const lamp = ship.segments.find(segment => segment.beam ?? segment.module.beam);
+  assert.ok(lamp.activationProgress > 0.5);
+  const beam = traceBeam(ship, lamp, [...entities.values()], ship);
+  const items = rock.buriedContents;
+  let nextItem = 0;
+  const visible = rock.segments.flatMap((segment, index) => {
+    const position = Vec.add(rock.position, rotatePoint(centerOf(segment.shapeOutline), rock.rotation));
+    const local = Vec.subtract(rotatePoint(Vec.subtract(position, ship.position), -ship.rotation), lamp.localPosition);
+    const buried = items.slice(nextItem, nextItem += segment.contents.length);
+    const lit = buried.length
+      ? buried.some(item => revealsItem(beam, rock.id, local, item.resource, item.rotation + rock.rotation - ship.rotation))
+      : revealsItem(beam, rock.id, local);
+    return lit ? [index] : [];
+  });
+  assert.deepEqual(visible, expected, blocker + ' segment visibility');
+  assert.equal(visible.length === 0, blocker === 'diamond' || blocker === 'hull-shadow', blocker);
+}
 console.log('Remote beams follow real ${server} snapshots, release, retraction, and joining');
 `;
 

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::f64::consts::TAU;
 
 use crate::npc::roles::miner;
 use crate::npc::roles::pirate::{
@@ -6,14 +6,13 @@ use crate::npc::roles::pirate::{
 };
 use crate::npc::sector::NpcPlayer;
 use crate::npc::sector::flight_context::AttackContextOptions;
-use crate::npc::sector::world_access::WorldAccess;
-use crate::npc::sector::world_access::add_ammunition;
+use crate::npc::sector::world_access::{WorldAccess, add_ammunition};
 use crate::npc::shared::combat_flight::AttackOptions;
 use crate::npc::shared::combat_flight::attack_weapon;
 use crate::npc::shared::docking::DockingGuide;
 use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::perception::physical_bounds;
-use crate::npc::shared::pilot::{FlightTarget, Movement, Pilot};
+use crate::npc::shared::perception::{clear_sight, physical_bounds};
+use crate::npc::shared::pilot::{FlightTarget, Movement, Pilot, direction_of};
 use crate::npc::shared::search_pattern::Search;
 use crate::npc::shared::ship_status::as_ship;
 use crate::npc::shared::ship_status::intact_modules;
@@ -21,9 +20,57 @@ use crate::npc::shared::work_environment::WorkEnvironment;
 use crate::objects::craft::CargoObject;
 use crate::objects::ship::Ship;
 use crate::protocol::{Input, StationDescription};
+use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::world::World;
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
+
+fn open_space(world: &World, point: Vector, radius: f64) -> bool {
+    let margin = radius + world.catalog.npc_movement.clearance_distance;
+    world.entities().all(|entity| {
+        let object = entity.model.object();
+        point.distance_squared(object.position) >= (object.radius + margin).powi(2)
+    })
+}
+
+// Spawn and patrol in open gaps between the field's actual, streamed rocks.
+fn open_point(
+    world: &mut World,
+    field: Vector,
+    radius: f64,
+    from: Option<Vector>,
+) -> Option<Vector> {
+    let reach = world.catalog.pirate_spec.patrol_radius;
+    (0..48).find_map(|_| {
+        let angle = world.random.next_float() * TAU;
+        let point = field.add_scaled(
+            direction_of(angle),
+            reach * world.random.next_float().sqrt(),
+        );
+        (from.is_none_or(|last| point.distance_squared(last) >= (reach * 0.5).powi(2))
+            && open_space(world, point, radius))
+        .then_some(point)
+    })
+}
+
+// Cut across the approach within sight but outside firing range. Widen
+// the search to either side when a rock blocks the direct route.
+fn intercept_point(
+    world: &mut World,
+    courier: Vector,
+    waypoint: Vector,
+    radius: f64,
+) -> Option<Vector> {
+    let route = waypoint - courier;
+    let bearing = route.y.atan2(route.x);
+    (0..32).find_map(|attempt| {
+        let spread = if attempt < 8 { 0.18 } else { 1.3 };
+        let angle = bearing + (2.0 * world.random.next_float() - 1.0) * spread;
+        let position = courier.add_scaled(direction_of(angle), 1100.0);
+        (open_space(world, position, radius) && clear_sight(position, courier, 0, world.entities()))
+            .then_some(position)
+    })
+}
 
 impl PirateEnvironment for WorldAccess<'_, '_> {
     fn tick(&self) -> u64 {
@@ -91,6 +138,15 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
         self.can_see(id, target)
     }
 
+    fn patrol_point(&mut self, field: Vector, ship: &ShipView) -> Option<Vector> {
+        open_point(
+            &mut self.world.running.world,
+            field,
+            ship.motion.model_radius,
+            Some(ship.motion.position),
+        )
+    }
+
     fn nearest_station(&mut self, position: Vector) -> Option<StationDescription> {
         self.world.regions.nearest_station(position)
     }
@@ -122,14 +178,61 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
     }
 
     fn spawn(&mut self, request: SpawnRequest<'_>) -> Option<SpawnedPirate> {
-        let name = self.select_dialog(request.names);
-        let home_id = self.station_id(request.home);
-        let mut ammunition_id = 0;
+        let mut properties = ObjectProperties::default();
+        let mut home_id = 0;
+        let (definition, loadout, docked_to) = match request {
+            SpawnRequest::Cargo {
+                home,
+                names,
+                intercept,
+            } => {
+                if !home.definition_id.is_empty() {
+                    home_id = self.station_id(home);
+                }
+                let definition = "courser";
+                if let Some((courier, waypoint)) = intercept {
+                    self.sync_spawn_regions(Some(courier));
+                    let world = &mut self.world.running.world;
+                    let radius = world.catalog.ship_specs.get(definition)?.radius;
+                    properties.position = intercept_point(world, courier, waypoint, radius)?;
+                    let facing = courier - properties.position;
+                    properties.rotation = facing.y.atan2(facing.x);
+                } else {
+                    properties.position = home.position;
+                }
+                properties.name = Some(self.select_dialog(names));
+                (definition, None, intercept.is_none().then_some(home_id))
+            }
+            SpawnRequest::Patrol(target) => {
+                self.sync_spawn_regions(Some(target.field));
+                let world = &mut self.world.running.world;
+                let radius = world.catalog.ship_specs.get(&target.ship)?.radius;
+                properties.position = open_point(world, target.field, radius, None)?;
+                properties.rotation = world.random.next_float() * TAU;
+                properties.name = Some(target.name.clone());
+                (target.ship.as_str(), Some(target.loadout), None)
+            }
+        };
+        let mut ammunition_id = None;
         let (ship_id, observer_id) =
-            self.launch_from_station(request.ship, name, request.home, home_id, |ship, world| {
+            self.spawn_ship(definition, properties, docked_to, |ship, world| {
                 ship.craft.object.hostile = true;
-                ship.npc_state = "Pursuing";
-                ammunition_id = add_ammunition(ship, world, request.ammunition);
+                if let Some(index) = loadout {
+                    let modules = pirate::Bounty::equipment(definition, index, &world.catalog);
+                    ship.fit_loadout(modules, &world.catalog, || world.ids.object())
+                        .expect("validated bounty loadout");
+                }
+                // Keep the Courser's stock pack. Each autogun needs another pack.
+                let mut packs = 0;
+                for module in intact_modules(ship).filter(|m| m.spec.ammo.is_some()) {
+                    packs = packs.max(1);
+                    if matches!(module.definition_id.as_str(), "autogun" | "autogunTurret") {
+                        packs += 1;
+                    }
+                }
+                for _ in 0..packs {
+                    ammunition_id = Some(add_ammunition(ship, world, "autogunAmmo"));
+                }
             })?;
         Some(SpawnedPirate {
             ship_id,
@@ -148,6 +251,7 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
 
     fn set_state(&mut self, id: i64, activity: pirate::Activity) {
         let label = match activity {
+            pirate::Activity::Patrolling => "Patrolling",
             pirate::Activity::Pursuing => "Pursuing",
             pirate::Activity::Waiting => "Waiting",
             pirate::Activity::Fighting => "Fighting",
@@ -169,11 +273,10 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
     }
 
     fn release_cargo(&mut self, id: i64) -> bool {
-        let catalog = Arc::clone(&self.live().catalog);
         let Some(ship) = self.live_ship_mut(id) else {
             return false;
         };
-        ship.cargo_release(&catalog);
+        ship.cargo_release();
         ship.releasing_cargo()
     }
 
@@ -240,6 +343,8 @@ impl WorldAccess<'_, '_> {
             observer_id: miner.observer_id,
             connected: true,
             encounter_after: miner.state.encounter_after,
+            bounty: None,
+            mission_raid: None,
             ship: pirate_ship(ship, &self.live().catalog, true),
         })
     }
@@ -270,6 +375,8 @@ pub(in crate::npc) fn pirate_player(world: &World, player: &NpcPlayer) -> pirate
         observer_id: player.observer_id,
         connected: player.connected,
         encounter_after: player.encounter_after,
+        bounty: player.bounty.clone(),
+        mission_raid: player.mission_raid,
         ship,
     }
 }
@@ -280,10 +387,14 @@ pub(in crate::npc) fn pirate_ship(ship: &Ship, catalog: &Catalog, resident: bool
     let motion = ShipMotion::from_ship(ship, catalog, radius);
     let mut has_hatch = false;
     let mut has_weapon = false;
+    let mut ready = false;
     for module in intact_modules(ship) {
         let spec = &module.spec;
         has_hatch |= spec.behavior == "cargoHatch";
-        has_weapon |= matches!(spec.behavior.as_str(), "weapon" | "beam");
+        if matches!(spec.behavior.as_str(), "weapon" | "beam") {
+            has_weapon = true;
+            ready |= module.charge_cooldown <= 1e-9;
+        }
     }
     ShipView {
         id: object.id,
@@ -291,6 +402,7 @@ pub(in crate::npc) fn pirate_ship(ship: &Ship, catalog: &Catalog, resident: bool
         observer_id: object.player_number.unwrap_or_default(),
         motion,
         dead: object.dead,
+        destroyed_by: ship.craft.destroyed_by,
         resident,
         docked: ship.craft.docked_to.is_some(),
         launching: ship.craft.launching > 0.0,
@@ -298,6 +410,7 @@ pub(in crate::npc) fn pirate_ship(ship: &Ship, catalog: &Catalog, resident: bool
         stranded: ship.stranded(),
         has_hatch,
         has_weapon,
+        weapon_charging: has_weapon && !ready,
         weapon: attack_weapon(ship),
         releasing_cargo: ship.releasing_cargo(),
         mined_cargo_value: ship.mined_cargo_value(),

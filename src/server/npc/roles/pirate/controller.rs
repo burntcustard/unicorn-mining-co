@@ -9,10 +9,11 @@ use crate::npc::shared::approach_pickup::pickup_hatch_in_range;
 use crate::npc::shared::combat_flight::{AttackOptions, AttackWeapon};
 use crate::npc::shared::docking::DockingGuide;
 use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::pilot::{FlightTarget, Movement, Pilot};
+use crate::npc::shared::perception::SIGHT_RANGE;
+use crate::npc::shared::pilot::{FlightTarget, Movement, Pilot, direction_of};
 use crate::npc::shared::search_pattern::Search;
 use crate::protocol::{Input, StationDescription};
-use crate::specs::Catalog;
+use crate::specs::{Catalog, InitialModule};
 use crate::utilities::vector::Vector;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -26,10 +27,15 @@ pub enum Activity {
     Returning,
     Docked,
     Stranded,
+    Patrolling,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct State {
+    #[serde(default)]
+    pub bounty: bool,
+    #[serde(default)]
+    pub patrol_until: f64,
     pub search: Search,
     pub destination: Vector,
     pub credits: f64,
@@ -65,6 +71,30 @@ pub enum PilotId {
     Miner(i64),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bounty {
+    pub name: String,
+    pub ship: String,
+    pub field: Vector,
+    pub loadout: usize,
+}
+
+impl Bounty {
+    /// Briefings and every subsequent dispatch use the same changes to the stock ship.
+    pub(crate) fn equipment<'a>(
+        ship: &str,
+        loadout: usize,
+        catalog: &'a Catalog,
+    ) -> &'a [InitialModule] {
+        catalog
+            .pirate_spec
+            .bounty_loadouts
+            .get(ship)
+            .and_then(|options| options.get(loadout).or_else(|| options.first()))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PilotView {
     pub identity: PilotId,
@@ -72,6 +102,8 @@ pub struct PilotView {
     pub observer_id: i64,
     pub connected: bool,
     pub encounter_after: u64,
+    pub bounty: Option<Bounty>,
+    pub mission_raid: Option<Vector>,
     pub ship: ShipView,
 }
 
@@ -82,6 +114,7 @@ pub struct ShipView {
     pub observer_id: i64,
     pub motion: ShipMotion,
     pub dead: bool,
+    pub destroyed_by: Option<i64>,
     pub resident: bool,
     pub docked: bool,
     pub launching: bool,
@@ -89,6 +122,7 @@ pub struct ShipView {
     pub stranded: bool,
     pub has_hatch: bool,
     pub has_weapon: bool,
+    pub weapon_charging: bool,
     pub weapon: AttackWeapon,
     pub releasing_cargo: bool,
     pub mined_cargo_value: f64,
@@ -131,18 +165,20 @@ pub struct LootView {
     pub dead: bool,
 }
 
-pub struct SpawnRequest<'a> {
-    pub ship: &'static str,
-    pub names: &'a [String],
-    pub home: &'a StationDescription,
-    pub ammunition: &'static str,
+pub enum SpawnRequest<'a> {
+    Cargo {
+        home: &'a StationDescription,
+        names: &'a [String],
+        intercept: Option<(Vector, Vector)>,
+    },
+    Patrol(&'a Bounty),
 }
 
 pub struct SpawnedPirate {
     pub ship_id: i64,
     pub observer_id: i64,
     pub home_id: i64,
-    pub ammunition_id: i64,
+    pub ammunition_id: Option<i64>,
 }
 
 pub trait PirateEnvironment {
@@ -154,6 +190,7 @@ pub trait PirateEnvironment {
     fn ship(&self, id: i64) -> Option<ShipView>;
     fn loot(&self, id: i64) -> Option<LootView>;
     fn can_see(&self, ship: i64, target: i64) -> bool;
+    fn patrol_point(&mut self, field: Vector, ship: &ShipView) -> Option<Vector>;
     fn nearest_station(&mut self, position: Vector) -> Option<StationDescription>;
     fn set_cooldown(&mut self, id: &PilotId, tick: u64);
     fn spawn(&mut self, request: SpawnRequest<'_>) -> Option<SpawnedPirate>;
@@ -544,14 +581,37 @@ impl Pirate {
         if ship.dead {
             environment.say(self.ship_id, &dialog.destroyed, &[]);
         }
+        if self.state.bounty {
+            return self.update_bounty(&ship, now, catalog, environment);
+        }
         if ship.docked && !ship.dead {
             self.state.activity = Activity::Docked;
             environment.sell_cargo(self.ship_id, &mut self.state.credits, self.ammunition);
         }
         let mut remove = ship.dead || ship.docked || !ship.resident;
-        if !remove && !self.state.defeated && (!ship.has_hatch || !ship.has_weapon) {
+        if self.state.home_id == 0 && self.state.activity == Activity::Returning {
+            // A raider with no station must get its haul out of view before
+            // disappearing. A pursuing pilot can still intercept it.
+            let range = catalog.simulation.replication.entity_unload;
+            remove |= !self.has_loot(&ship)
+                || !environment.pilots().any(|player| {
+                    matches!(player.identity, PilotId::Account(_))
+                        && player.connected
+                        && player.ship.available()
+                        && ship
+                            .motion
+                            .position
+                            .distance_squared(player.ship.motion.position)
+                            <= range * range
+                });
+        }
+        let elapsed = now - self.state.spawned_at;
+        let expired = elapsed > rules.encounter_duration
+            && !matches!(self.state.activity, Activity::Search | Activity::Returning);
+        let defeated = !self.state.defeated && (!ship.has_hatch || !ship.has_weapon);
+        if !remove && (defeated || expired && !ship.stranded && self.state.home_id != 0) {
             let state = &mut self.state;
-            state.defeated = true;
+            state.defeated |= defeated;
             state.activity = Activity::Returning;
             state.think_after = 0.0;
             state.collect_after = 0.0;
@@ -563,19 +623,14 @@ impl Pirate {
             self.loot.clear();
             self.aggressors.clear();
             environment.cargo_demand(self.ship_id, &self.victim, false);
-            if let Some(victim) = environment.pilot(&self.victim) {
+            if defeated && let Some(victim) = environment.pilot(&self.victim) {
                 environment.say(
                     self.ship_id,
                     &dialog.defeat,
                     &[("{player}", &victim.display_name)],
                 );
             }
-        }
-        let elapsed = now - self.state.spawned_at;
-        if !remove
-            && elapsed > rules.encounter_duration
-            && !matches!(self.state.activity, Activity::Search | Activity::Returning)
-        {
+        } else if !remove && expired {
             let releasable = environment.release_cargo(self.ship_id);
             if releasable && elapsed < rules.encounter_duration + rules.cargo_release_timeout {
                 environment.set_input(
@@ -620,9 +675,6 @@ impl Pirate {
             if self.state.activity == Activity::Waiting {
                 self.update_warning(now, victim, catalog, environment);
             }
-        } else if matches!(self.victim, PilotId::Account(_)) {
-            self.remove(tick, catalog, environment);
-            return false;
         }
         let pickup_phase_due = self.state.activity == Activity::Collecting
             && self.state.input.cargo_hatch
@@ -640,6 +692,70 @@ impl Pirate {
         environment.set_input(self.observer_id, self.state.input);
         environment.set_state(self.ship_id, self.state.activity);
         true
+    }
+
+    /// The contract identifies the hunter, but only sight gives away their position.
+    fn update_bounty(
+        &mut self,
+        ship: &ShipView,
+        now: f64,
+        catalog: &Catalog,
+        environment: &mut impl PirateEnvironment,
+    ) -> bool {
+        let Some(hunter) = environment.pilot(&self.victim).filter(|hunter| {
+            hunter.connected
+                && hunter.ship.available()
+                && hunter
+                    .bounty
+                    .as_ref()
+                    .is_some_and(|bounty| bounty.name == ship.name)
+                && ship.available()
+        }) else {
+            environment.remove(self.ship_id, self.observer_id);
+            return false;
+        };
+
+        if now + 1e-9 >= self.state.think_after {
+            self.state.victim_visible = environment.can_see(self.ship_id, hunter.ship.id);
+            if self.state.victim_visible {
+                self.aggressors.insert(hunter.observer_id);
+            }
+            self.state.input = self.input_for(ship, Some(&hunter), now, catalog, environment);
+            self.state.think_after = now + catalog.npc_movement.decision_interval;
+            environment.set_state(self.ship_id, self.state.activity);
+        }
+        environment.set_input(self.observer_id, self.state.input);
+        true
+    }
+
+    fn patrol(
+        &mut self,
+        ship: &ShipView,
+        field: Vector,
+        now: f64,
+        catalog: &Catalog,
+        environment: &mut impl PirateEnvironment,
+    ) -> Input {
+        let state = &mut self.state;
+        let rules = &catalog.pirate_spec;
+        if state.activity != Activity::Patrolling
+            || now >= state.patrol_until
+            || ship.motion.position.distance(state.destination) < 80.0
+        {
+            let Some(point) = environment.patrol_point(field, ship) else {
+                return Input::default();
+            };
+            state.destination = point;
+            // Try another leg if moving rocks block the route.
+            state.patrol_until = now + 3.0 * rules.patrol_radius / rules.patrol_speed;
+        }
+        state.activity = Activity::Patrolling;
+        let movement = Movement {
+            position: state.destination,
+            approach_speed: Some(rules.patrol_speed),
+            ..Movement::default()
+        };
+        environment.steer(ship.id, &mut self.pilot, movement)
     }
 
     fn track_surrender(
@@ -730,11 +846,22 @@ impl Pirate {
         environment: &mut impl PirateEnvironment,
     ) -> Input {
         let rules = &catalog.pirate_spec;
+        // Deploy and charge during the approach. Firing still waits for the warning.
         let mut input = Input {
             autogun_active: true,
+            laser_active: self.state.bounty,
+            plasma_active: self.state.bounty,
             ..Input::default()
         };
         let enemy = self.enemy(ship, environment);
+        if self.state.bounty {
+            self.pilot.careful = enemy.is_none();
+            if enemy.is_none()
+                && let Some(bounty) = victim.and_then(|hunter| hunter.bounty.as_ref())
+            {
+                return self.patrol(ship, bounty.field, now, catalog, environment);
+            }
+        }
         if enemy.is_none() && self.state.activity >= Activity::Collecting {
             self.state.attack_after = 0.0;
         }
@@ -746,15 +873,15 @@ impl Pirate {
         }
         let announcing = now + 1e-9 < self.state.attack_after;
         self.combat_dialog(enemy.is_some() && !announcing, now, catalog, environment);
+        // Hold the approach until a charged shot is possible on the first pass.
+        let preparing = announcing || (self.state.bounty && ship.weapon_charging);
         if let Some(enemy) = &enemy
-            && !announcing
+            && !preparing
         {
             if self.state.activity != Activity::Stranded {
                 self.state.activity = Activity::Fighting;
             }
             self.state.collect_after = 0.0;
-            input.laser_active = true;
-            input.plasma_active = true;
             input.target_id = Some(enemy.id);
             let firing_distance = match ship.weapon {
                 AttackWeapon::Beam { range } => rules.firing_distance.min(range),
@@ -776,14 +903,14 @@ impl Pirate {
         if self.state.activity == Activity::Stranded {
             return input;
         }
-        // A miner retires at the station before its pursuer finishes flying home.
+        // The victim may have retired or disconnected before the pirate docks.
         let Some(victim) = victim else {
             self.state.activity = Activity::Returning;
-            let movement = self.home_movement(environment);
+            let movement = self.home_movement(ship, environment);
             return environment.steer(self.ship_id, &mut self.pilot, movement);
         };
         let state = &mut self.state;
-        let waiting = state.activity == Activity::Waiting || announcing;
+        let waiting = state.activity == Activity::Waiting || preparing;
         let awaiting_loot = state.collect_after > 0.0;
         let movement = if awaiting_loot || waiting && enemy.is_none() && !state.victim_visible {
             input.autogun_active = !awaiting_loot;
@@ -868,11 +995,7 @@ impl Pirate {
                 return Some(Movement::pickup(id, item.position, item.velocity));
             } else if victim.releasing_cargo && waiting {
                 return None;
-            } else if ship
-                .cargo
-                .iter()
-                .any(|item| Some(item.id) != self.ammunition && item.price > 0.0)
-            {
+            } else if self.has_loot(ship) {
                 environment.say(
                     self.ship_id,
                     &dialog.successful_haul,
@@ -881,10 +1004,29 @@ impl Pirate {
             }
             self.state.activity = Activity::Returning;
         }
-        Some(self.home_movement(environment))
+        Some(self.home_movement(ship, environment))
     }
 
-    fn home_movement(&mut self, environment: &mut impl PirateEnvironment) -> Movement {
+    fn has_loot(&self, ship: &ShipView) -> bool {
+        ship.cargo
+            .iter()
+            .any(|item| Some(item.id) != self.ammunition && item.price > 0.0)
+    }
+
+    fn home_movement(
+        &mut self,
+        ship: &ShipView,
+        environment: &mut impl PirateEnvironment,
+    ) -> Movement {
+        if self.state.home_id == 0 {
+            return Movement {
+                position: ship
+                    .motion
+                    .position
+                    .add_scaled(direction_of(ship.motion.rotation), SIGHT_RANGE),
+                ..Movement::default()
+            };
+        }
         environment.return_movement(
             self.ship_id,
             &self.state.home,
@@ -916,6 +1058,10 @@ impl Pirate {
     }
 
     fn remove(&self, tick: u64, catalog: &Catalog, environment: &mut impl PirateEnvironment) {
+        if self.state.bounty {
+            environment.remove(self.ship_id, self.observer_id);
+            return;
+        }
         environment.cargo_demand(self.ship_id, &self.victim, false);
         environment.remove(self.ship_id, self.observer_id);
         environment.set_cooldown(&self.victim, cooldown(tick, catalog));

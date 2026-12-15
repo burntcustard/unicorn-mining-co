@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use tokio::net::{TcpListener, lookup_host};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::{JoinSet, LocalSet};
@@ -240,6 +240,21 @@ impl ActiveGame<'_> {
             }
             Action::Reset => self.reset().await,
             Action::Resume => self.resume().await,
+            Action::Missions if self.config.production => {
+                return call.respond(StatusCode::NOT_FOUND);
+            }
+            Action::Missions => {
+                let Some(server) = &self.server else {
+                    return call.respond((StatusCode::CONFLICT, "Game is not running\n"));
+                };
+                let Some(snapshot) = server.mission_snapshot().await else {
+                    return call.respond((StatusCode::SERVICE_UNAVAILABLE, "Game is busy\n"));
+                };
+                return call.respond((
+                    [(header::CONTENT_TYPE, "application/json")],
+                    snapshot.to_string(),
+                ));
+            }
             Action::CpuProfile(_) if self.server.is_none() => {
                 return call.respond((StatusCode::CONFLICT, "Game is not running\n"));
             }

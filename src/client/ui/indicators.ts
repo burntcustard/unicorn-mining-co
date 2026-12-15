@@ -1,100 +1,203 @@
 import { cornerHexagonPath } from './path-outline';
+import { renderLandmarkIcon } from './landmark-icon';
+import { shipOutlines } from './ship-outline';
+import { type GameObject } from '../objects/game-object';
+import { type Ship } from '../objects/ship';
+import { type Pose } from '../types';
 import { colors } from '../../specs/colors';
 import { replication } from '../../specs/replication';
+import { withAlpha } from '../utilities/color';
 import * as Vec from '../utilities/vector';
 
 export const mapLabelSize = 14;
 
-let targetCorners: Path2D;
-
-export const renderTargetHexagon = ({
-  ctx,
-  displayScale,
-  outline,
-  color,
-}: {
-  ctx: CanvasRenderingContext2D;
-  displayScale: number;
-  outline: string;
-  color: string;
-}) => {
-  targetCorners ??= cornerHexagonPath({
-    center: Vec.create(),
-    reach: 13,
-    cornerLength: Math.sqrt(7),
-  });
-
-  ctx.save();
-  ctx.scale(displayScale, displayScale);
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 6;
-  ctx.stroke(targetCorners);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.stroke(targetCorners);
-  ctx.restore();
+type Contact = Pick<GameObject, 'kind' | 'id' | 'position' | 'radius'> & {
+  definitionId?: string;
 };
 
-const formatIndicatorDistance = (meters: number) =>
+let targetCorners: Path2D;
+
+export const formatIndicatorDistance = (meters: number) =>
   meters >= 1000 ? `${Math.round(meters / 1000)}km` : `${Math.round(meters)}m`;
 
-export const renderIndicator = ({
+/**
+ * Both maps use the same contact symbols, drawn in display pixels.
+ * Each map projects its own positions relative to the center of the canvas.
+ */
+export const createMapIndicators = ({
   ctx,
-  offset,
+  ship,
+  pose,
   radius,
   displayScale,
-  ship,
-  target,
+  traversedWormholeIds,
 }: {
   ctx: CanvasRenderingContext2D;
-  offset: Vec.Value;
+  ship: Ship;
+  pose: Pose;
   radius: number;
   displayScale: number;
-  ship: Vec.Value;
-  target: { position: Vec.Value; radius: number; kind?: string };
+  traversedWormholeIds?: ReadonlySet<number>;
 }) => {
-  const station = target.kind === 'station';
-  const distance = Vec.distance(ship, target.position) - target.radius;
+  const iconRadius = 7 * displayScale;
+  const outline = withAlpha({ color: '#000', alpha: 0.8 });
 
-  if (station && distance > replication.markerUnload) return;
+  const highlight = (color: string) => {
+    targetCorners ??= cornerHexagonPath({
+      center: Vec.create(),
+      reach: 13,
+      cornerLength: Math.sqrt(7),
+    });
 
-  const color = station ? colors.green[2] : colors.orange[2];
-  const direction = Vec.normalize(offset);
-  const edge = radius / displayScale - 8;
+    ctx.save();
+    ctx.scale(displayScale, displayScale);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 6;
+    ctx.stroke(targetCorners);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke(targetCorners);
+    ctx.restore();
+  };
 
-  ctx.save();
-  ctx.scale(displayScale, displayScale);
+  const landmark = (object: Contact) => {
+    ctx.lineWidth = 2 * displayScale;
 
-  const text = formatIndicatorDistance(distance);
+    return renderLandmarkIcon({
+      ctx,
+      object,
+      radius: iconRadius,
+      outline: { color: outline, width: 6 * displayScale },
+      showUnknownWormhole:
+        object.kind === 'wormhole' && !traversedWormholeIds?.has(object.id),
+    });
+  };
 
-  ctx.font = `${mapLabelSize}px Gemetric`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const inset =
-    (Math.abs(direction.x) * ctx.measureText(text).width) / 2 +
-    (Math.abs(direction.y) * mapLabelSize) / 2 +
-    5;
-  const label = Vec.scale(direction, edge - inset);
+  // The fill covers the inner half, leaving a 2px outer edge.
+  const fillMarker = (scale = 1) => {
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = (4 * displayScale) / scale;
+    ctx.stroke();
+    ctx.fill();
+  };
 
-  ctx.strokeStyle = '#000';
-  ctx.lineWidth = 3;
-  ctx.strokeText(text, label.x, label.y);
-  ctx.fillStyle = color;
-  ctx.fillText(text, label.x, label.y);
-  ctx.translate(direction.x * edge, direction.y * edge);
-  ctx.rotate(Math.atan2(offset.y, offset.x));
+  const contact = (color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
 
-  ctx.beginPath();
-  ctx.moveTo(5, 0);
-  ctx.lineTo(0, -5);
-  ctx.lineTo(0, 5);
-  ctx.closePath();
-  ctx.strokeStyle = '#000';
-  ctx.lineWidth = 6;
-  ctx.stroke();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.restore();
+    for (let i = 0; i < 3; i++) {
+      const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
+
+      ctx.lineTo(Math.cos(angle) * iconRadius, Math.sin(angle) * iconRadius);
+    }
+
+    ctx.closePath();
+    fillMarker();
+  };
+
+  const strokeMarker = (color: string, width: number) => {
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  };
+
+  const direction = (offset: Vec.Value, target: Contact) => {
+    const station = target.kind === 'station';
+    const distance =
+      Vec.distance(pose.position, target.position) - target.radius;
+
+    if (station && distance > replication.markerUnload) return;
+
+    const color = station ? colors.green[2] : colors.orange[2];
+    const dir = Vec.normalize(offset);
+    const edge = radius / displayScale - 8;
+    const text = formatIndicatorDistance(distance);
+
+    ctx.save();
+    ctx.scale(displayScale, displayScale);
+    ctx.font = `${mapLabelSize}px Gemetric`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const inset =
+      (Math.abs(dir.x) * ctx.measureText(text).width) / 2 +
+      (Math.abs(dir.y) * mapLabelSize) / 2 +
+      5;
+    const label = Vec.scale(dir, edge - inset);
+
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.strokeText(text, label.x, label.y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, label.x, label.y);
+    ctx.translate(dir.x * edge, dir.y * edge);
+    ctx.rotate(Math.atan2(offset.y, offset.x));
+
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(0, -5);
+    ctx.lineTo(0, 5);
+    ctx.closePath();
+    strokeMarker(color, 2);
+    ctx.restore();
+  };
+
+  const pilot = () => {
+    const hulls = shipOutlines({ ship, hullOnly: true });
+    const scale =
+      (iconRadius * 2) /
+      Math.max(1, ...hulls.flat().map(([x, y]) => Math.hypot(x, y)));
+
+    ctx.save();
+    ctx.rotate(pose.rotation);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = ship.shades[2];
+    ctx.beginPath();
+
+    for (const points of hulls) {
+      points.forEach(([x, y], index) =>
+        index ? ctx.lineTo(x, y) : ctx.moveTo(x, y),
+      );
+      ctx.closePath();
+    }
+
+    fillMarker(scale);
+    ctx.restore();
+  };
+
+  // Draw above the pilot on final approach and at the rim beyond radar range.
+  const mission = (offset: Vec.Value) => {
+    const limit = radius - 12 * displayScale;
+    const point =
+      Vec.lengthSquared(offset) > limit * limit
+        ? Vec.scale(Vec.normalize(offset), limit)
+        : offset;
+
+    ctx.save();
+    ctx.translate(point.x, point.y);
+    ctx.scale(displayScale, displayScale);
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(0, 9);
+    ctx.lineTo(-8, 0);
+    ctx.closePath();
+    strokeMarker(colors.green[2], 3);
+    ctx.restore();
+  };
+
+  return {
+    iconRadius,
+    outline,
+    highlight,
+    landmark,
+    fillMarker,
+    contact,
+    direction,
+    pilot,
+    mission,
+  };
 };

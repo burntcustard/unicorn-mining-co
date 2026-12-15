@@ -59,10 +59,9 @@ impl Fixture {
             display_name: "Prospector".to_owned(),
             observer_id,
             ship_id,
-            ship_dead: false,
             connected: true,
-            encounter_after: 0,
             in_sector: true,
+            ..NpcPlayer::default()
         });
         ship_id
     }

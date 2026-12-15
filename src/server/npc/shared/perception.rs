@@ -645,7 +645,7 @@ pub fn can_see<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
     clear_sight(origin.position, target.position, target.id, entities)
 }
 
-pub(in crate::npc) fn clear_sight<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
+pub(crate) fn clear_sight<'a, E: CollisionEntity<Collider = ObjectCollider> + 'a>(
     from: Vector,
     to: Vector,
     target_id: i64,

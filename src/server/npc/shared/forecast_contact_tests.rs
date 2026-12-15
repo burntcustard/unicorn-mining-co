@@ -202,6 +202,7 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
             );
             assert_eq!(forecast.additional_pickup_savings(&path, &[]), 0.0);
         }
+        let next = neighbor.as_ref().map(|item| item.object.position);
         let verified = Pilot::miner().verified_pickup(
             FlightContext {
                 ship: motion,
@@ -213,7 +214,7 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
                 target: None,
             },
             &mut forecast,
-            &[],
+            next.as_slice(),
         );
         (path, reliable, verified)
     };
@@ -248,6 +249,19 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
         Some((Vector::new(68.0, 0.0), true)),
     );
     assert!(clear.safe && !scattered.safe && scattered.collision_damage == 0.0);
+
+    // Either hatch can collect a neighbor before the primary target.
+    for side in [-25.0, 25.0] {
+        let (paired, _, verified) = trial(
+            Vector::new(56.0, side),
+            36.0,
+            None,
+            Some((Vector::new(51.0, -side), true)),
+        );
+        assert!(paired.safe && paired.arrived && paired.additional_catches.contains(&4));
+        let (thrust, turn) = verified.unwrap().controls;
+        assert!(thrust > 0.0 && turn == 0.0, "{side}: {thrust} {turn}");
+    }
 
     for mined in [true, false] {
         let (paired, _, _) = trial(

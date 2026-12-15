@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::npc::roles::pirate::{PilotId, ShipView};
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::sector::{NpcMessage, NpcWorld, SectorNpcs};
+use crate::npc::shared::ship_status::as_ship;
 use crate::protocol::SimulationEvent;
 use crate::simulation::world::Entity;
 
@@ -42,6 +43,17 @@ impl SectorNpcs {
         self.access.messages.drain(..)
     }
 
+    pub(crate) fn take_sold_dispatches(&mut self) -> Vec<(i64, Box<str>)> {
+        std::mem::take(&mut self.access.sold_dispatches)
+    }
+
+    pub fn bounty_killed_by(&self, account: &str, observer: i64) -> bool {
+        self.pirates
+            .bounty_ship(account)
+            .and_then(|id| self.access.destroyed_pirates.get(&id))
+            .is_some_and(|ship| ship.destroyed_by == Some(observer))
+    }
+
     /// The world removes destroyed entities before the next controller step.
     pub fn remember_destroyed_ship(&mut self, entity: &Entity) {
         let object = entity.model.object();
@@ -53,6 +65,7 @@ impl SectorNpcs {
                     name: object.name.clone(),
                     observer_id: object.player_number.unwrap_or_default(),
                     dead: true,
+                    destroyed_by: as_ship(entity).and_then(|ship| ship.craft.destroyed_by),
                     ..ShipView::default()
                 },
             );

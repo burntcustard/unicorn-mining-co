@@ -10,7 +10,7 @@
   }
 
   .sector-map-header {
-    border-bottom: var(--ui-border-width) solid var(--ui-line);
+    border-bottom: 2px solid var(--ui-line);
   }
 
   .sector-map-plot {
@@ -64,7 +64,7 @@
   }
 
   .sector-map-footer {
-    border-top: var(--ui-border-width) solid var(--ui-line);
+    border-top: 2px solid var(--ui-line);
     padding-top: 1rem;
   }
 

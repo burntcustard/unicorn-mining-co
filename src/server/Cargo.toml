@@ -30,6 +30,17 @@ default = ["server-bin"]
 server-bin = []
 test-fixtures = []
 benchmark-fixtures = []
+mission-viewer = []
+
+[[example]]
+name = "mission_viewer"
+path = "../tools/mission-viewer/export.rs"
+required-features = ["mission-viewer"]
+
+[[example]]
+name = "mission_benchmark"
+path = "../../benchmarking/missions.rs"
+required-features = ["test-fixtures", "benchmark-fixtures"]
 
 [[example]]
 name = "miner_benchmark"

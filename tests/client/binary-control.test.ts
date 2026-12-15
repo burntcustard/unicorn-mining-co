@@ -14,7 +14,9 @@ import {
 import type {
   ClientMessage,
   GalacticMap,
+  MissionOffer,
 } from '../../src/client/protocol/network';
+import * as Vec from '../../src/client/utilities/vector';
 
 const playerId = '12345678-9abc-4def-8012-3456789abcde';
 
@@ -34,6 +36,11 @@ for (const bytes of [
 }
 
 const controls: ClientMessage[] = [
+  { type: 'missions', command: 'LIST', missionId: '' },
+  { type: 'missions', command: 'ACCEPT', missionId: '35184372088833-survey' },
+  { type: 'missions', command: 'TRACK', missionId: '35184372088833-survey' },
+  { type: 'missions', command: 'COMPLETE', missionId: '35184372088833-survey' },
+  { type: 'missions', command: 'ABANDON', missionId: '35184372088833-survey' },
   { type: 'galacticMap' },
   { type: 'sectorMap', position: { x: -12500.25, y: 62000.5 } },
   { type: 'gateAccess', gateId: 2 ** 45 },
@@ -477,6 +484,80 @@ const changed = (packet: Uint8Array, index: number, value: number) => {
   copy[index] = value;
   return copy;
 };
+
+const mission: MissionOffer = {
+  id: 'sample',
+  kind: 'fetch',
+  title: 'Return cargo',
+  faction: 'Unicorn Mining Co.',
+  shortDescription: 'Mine two gold.',
+  description: 'Bring two items back to the station.',
+  sector: 'Axius',
+  jumps: 0,
+  item: 'gold',
+  difficulty: 'Easy',
+  progress: '',
+  canComplete: false,
+  reward: 300,
+};
+
+const board = {
+  type: 'missions' as const,
+  offers: [{ ...mission, minutesLeft: 240, description: '🦄'.repeat(2048) }],
+  active: Array.from({ length: 16 }, (_, index) => ({
+    ...mission,
+    id: `sample-${index}`,
+    canComplete: !index,
+    ...(index === 1 && {
+      kind: 'survey' as const,
+      targets: [-42, 2 ** 46, Number.MAX_SAFE_INTEGER],
+    }),
+    ...(index === 2 && {
+      kind: 'delivery' as const,
+      cargoSlots: 2,
+      targets: [45, 46],
+      minutesLeft: 1,
+    }),
+    progress: '1/2 collected',
+    waypoint: Vec.create(0.25, -250),
+  })),
+  error: '',
+};
+
+const boardPacket = encodeServerControl(board);
+
+const list = encodeClientMessage({
+  type: 'missions',
+  command: 'LIST',
+  missionId: '',
+});
+
+assert.equal(list[3], 18);
+assert.throws(() => decodeClientMessage(changed(list, 5, 0)));
+assert.deepEqual(decodeServerControl(boardPacket), board);
+
+for (const invalid of [
+  { description: 'a'.repeat(2049) },
+  { shortDescription: 'a'.repeat(241) },
+]) {
+  assert.throws(() =>
+    encodeServerControl({ ...board, offers: [{ ...mission, ...invalid }] }),
+  );
+}
+
+for (const invalid of [
+  changed(boardPacket, 6, 127), // excessive offer count
+  changed(boardPacket, 7, 127), // excessive active count
+  changed(boardPacket, 8, 255), // unknown mission kind
+  changed(boardPacket, boardPacket.length - 17, 32), // unknown flag
+  Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 5), 127]), // truncated targets
+  Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 9), 0]), // empty cargo
+  Uint8Array.from([...changed(boardPacket, boardPacket.length - 17, 17), 0]), // empty duration
+  boardPacket.slice(0, -1),
+  Uint8Array.from([...boardPacket, 0]),
+]) {
+  assert.throws(() => decodeServerControl(invalid));
+}
 
 for (const invalid of [
   Uint8Array.of(0),

@@ -1,3 +1,6 @@
+import type { ShipId } from '../ships';
+import type { ShipSpec } from '../ships/types';
+
 // Timing is in simulation seconds, distances in world units, and angles in radians.
 export const pirateSpec = {
   names: [
@@ -7,6 +10,28 @@ export const pirateSpec = {
     'Captain Flint',
     'Blackbird',
   ],
+
+  // Choose one set of changes to the stock ship. Repeat a set to make it more likely.
+  bountyLoadouts: {
+    mustang: [
+      [{ mount: 0, module: 'autogun' }],
+      [{ mount: 0, module: 'autogun' }],
+      [{ mount: 0, module: 'laser' }],
+      [{ mount: 0, module: 'plasmaAccelerator' }],
+      [{ mount: 2, module: 'autogunTurret' }],
+    ],
+    arrow: [
+      [
+        { mount: 1, module: 'autogun' },
+        { mount: 6, module: 'autogun' },
+      ],
+    ],
+  } satisfies Partial<Record<ShipId, ShipSpec['initialLoadout'][]>>,
+
+  // Keep patrols away from stations and arrivals, within sight of the field marker.
+  patrolClearance: 3000,
+  patrolRadius: 700,
+  patrolSpeed: 30,
 
   // Pause after announcing an attack before firing can begin.
   attackDelay: 3,

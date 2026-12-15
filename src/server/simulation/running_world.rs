@@ -405,11 +405,7 @@ impl MovementWorld for RunningWorld {
         if aftermath.changed || released.is_some() {
             self.world.mark_entity_changed(id);
         }
-        if let Some(item) = released {
-            self.world
-                .add_entity(EntityKind::Item(Box::new(item)), false);
-        }
-        for spawn in aftermath.spawns {
+        for spawn in released.into_iter().chain(aftermath.spawns) {
             let model = match spawn {
                 CraftSpawn::Wreckage(craft) => EntityKind::Craft(craft),
                 CraftSpawn::Item(item) => EntityKind::Item(item),
@@ -726,7 +722,12 @@ impl SteppedWorld for RunningWorld {
 }
 
 impl RunningWorld {
-    fn collect(&mut self, ship_id: i64, item_id: i64, events: &mut Vec<SimulationEvent>) {
+    pub(crate) fn collect(
+        &mut self,
+        ship_id: i64,
+        item_id: i64,
+        events: &mut Vec<SimulationEvent>,
+    ) {
         let Some(Entity {
             model: EntityKind::Ship(ship),
             ..
@@ -986,6 +987,7 @@ impl Effects {
                 events.push(SimulationEvent::AsteroidDestroyed {
                     asteroid_id: id,
                     source_id: asteroid.source_id,
+                    debris: asteroid.object.decay != 0.0,
                     by,
                     contents: asteroid.contents.clone(),
                 });
@@ -1128,7 +1130,11 @@ impl CollisionEntity for Entity {
                             },
                             ..*hitbox
                         };
-                        visit(&[*hitbox, pickup]);
+                        let body = ColliderGeometry {
+                            collision_margin: Some(0.0),
+                            ..*hitbox
+                        };
+                        visit(&[body, pickup]);
                     } else {
                         visit(&[]);
                     }

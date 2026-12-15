@@ -566,10 +566,18 @@ impl HatchPass {
             && item.velocity.length_squared() < 8.0_f64.powi(2)
             && drift.length_squared() > PIVOT_SPEED.powi(2)
             && drift.dot(item.position - context.ship.position) < 0.0;
+        // A verified curve depends on reversing the turn at the planned tick.
+        // Keep checking the actual path for a safe catch. Perturbing the
+        // second input here can cancel the turn halfway through the pass.
+        let completing_curve = self.controls.after.is_some_and(|(_, (_, turn))| {
+            turn * self.controls.initial.1 < 0.0 && controls.after.is_none()
+        });
         (path.seconds < deadline
             && path.safe
             && path.arrived
-            && (turning_back || forecast.reliable_held_pickup(&path, controls, horizon + 0.25)))
+            && (turning_back
+                || completing_curve
+                || forecast.reliable_held_pickup(&path, controls, horizon + 0.25)))
         .then_some((controls, path))
     }
 
@@ -595,7 +603,36 @@ pub(in crate::npc) fn continuing_pickup_pass(
         && relative.cross(direction).abs() < 34.0
 }
 
+fn nearby_pickup_pass(ship: ShipMotion, offset: Vector, relative: Vector) -> bool {
+    offset.length_squared() <= (ship.radius * 2.7).powi(2)
+        && relative.length_squared() <= 48.0_f64.powi(2)
+}
+
 impl Pilot {
+    /// Skip building a contact scene for a new pass outside the search
+    /// envelope or on retry delay. Always recheck committed and moving passes.
+    pub(in crate::npc) fn pickup_search_due(
+        &self,
+        context: FlightContext<'_>,
+        target: &GameObject,
+        shared: bool,
+    ) -> bool {
+        let ship = context.ship;
+        let offset = target.position - ship.position;
+        let relative = ship.velocity - target.velocity;
+        if self.held_pickup_target(context.tick) == Some(target.id)
+            || continuing_pickup_pass(ship, offset, relative)
+        {
+            return true;
+        }
+        let deferred = shared
+            && self
+                .retry_pickup_search
+                .iter()
+                .any(|&(id, tick)| id == target.id && context.tick < tick);
+        !deferred && nearby_pickup_pass(ship, offset, relative)
+    }
+
     pub(in crate::npc) fn held_pickup_target(&self, tick: u64) -> Option<i64> {
         self.hatch_pass
             .filter(|pass| tick < pass.ends_at)
@@ -653,8 +690,7 @@ impl Pilot {
         let target = forecast.target();
         let offset = target.position - ship.position;
         let relative = ship.velocity - target.velocity;
-        let nearby = offset.length_squared() <= (ship.radius * 2.7).powi(2)
-            && relative.length_squared() <= 48.0_f64.powi(2);
+        let nearby = nearby_pickup_pass(ship, offset, relative);
         // Evaluate a ship already on a pickup pass before braking it to the
         // speed needed to pivot in place. Test the real hatch and hull at speed.
         let continuing_pass = continuing_pickup_pass(ship, offset, relative);
@@ -680,7 +716,11 @@ impl Pilot {
                 return None;
             }
             let spin = (ship.spin / ship.maximum_turn_rate.max(0.01)).clamp(-1.0, 1.0);
-            for turn in [0.0, spin * 0.5, -0.09, 0.09] {
+            let turns = [0.0, spin * 0.5, -0.09, 0.09];
+            for (index, &turn) in turns.iter().enumerate() {
+                if turns[..index].contains(&turn) {
+                    continue;
+                }
                 let controls =
                     HeldControls::coast_after((0.0, turn), context.rules.decision_interval * 2.0);
                 let horizon = 2.5_f64;
@@ -699,20 +739,17 @@ impl Pilot {
         }
         // Keep checking fast or committed passes and time-limited opportunities.
         let shared = forecast.shared_search && held.is_none() && !continuing_pass;
-        // Keep the primary item and both alternatives. Otherwise testing the
-        // next piece immediately forgets a miss on the previous one.
-        if shared
-            && self
-                .retry_pickup_search
-                .iter()
-                .any(|&(id, tick)| id == item && context.tick < tick)
-        {
-            return None;
-        }
         let previous = self.pickup_hatch.filter(|(id, _)| *id == item);
         let limit = approach_thrust_limit(ship, context.rules, context.obstacles, 1.0)
             .min(forecast.pickup_thrust_limit());
         let followup = forecast.has_close_pickup_followup(next_positions);
+        if nearby
+            && followup
+            && let Some(pickup) =
+                self.paired_pickup(context, forecast, next_positions, limit, deadline)
+        {
+            return Some(pickup);
+        }
         let slower_pass = has_nearby_pickup(ship, target.position, next_positions);
         let maximum_savings = forecast.maximum_pickup_savings(next_positions);
         struct Approach {
@@ -845,6 +882,8 @@ impl Pilot {
             }
         }
         if shared {
+            // Keep the primary item and both alternatives. Otherwise testing the
+            // next piece immediately forgets a miss on the previous one.
             self.retry_pickup_search.rotate_right(1);
             self.retry_pickup_search[0] = (
                 item,
@@ -880,6 +919,55 @@ impl Pilot {
             (forecast.pickup_center, forecast.pickup_offset) = aim;
         }
         catch
+    }
+
+    // Steering toward either item alone can swing the opposite wing into
+    // the other one. Test one straight pass before searching individual aims.
+    fn paired_pickup(
+        &mut self,
+        context: FlightContext<'_>,
+        forecast: &ContactForecast<'_>,
+        next: &[Vector],
+        thrust: f64,
+        deadline: f64,
+    ) -> Option<VerifiedPickup> {
+        let ship = context.ship;
+        let forward = direction_of(ship.rotation);
+        let offset = forecast.target().position - ship.position;
+        let side = forward.cross(offset);
+        if thrust <= 0.0
+            || forward.dot(offset) <= 0.0
+            || !forecast.centers().iter().any(|p| p.y < 0.0)
+            || !forecast.centers().iter().any(|p| p.y > 0.0)
+            || !next.iter().any(|&point| {
+                let other = point - ship.position;
+                forward.dot(other) > 0.0
+                    && forward.cross(other) * side < 0.0
+                    && other.length_squared() < (ship.model_radius * 3.0).powi(2)
+            })
+        {
+            return None;
+        }
+        let controls = HeldControls::constant((thrust, 0.0));
+        let horizon = deadline.min(1.2);
+        let path = forecast.held_motion(controls, horizon)?;
+        if path.seconds >= deadline
+            || forecast.additional_pickup_savings(&path, next) == 0.0
+            || !forecast.reliable_held_pickup(&path, controls, horizon)
+        {
+            return None;
+        }
+        self.hatch_pass = Some(HatchPass::new(
+            forecast.target().id,
+            controls,
+            path.seconds,
+            context,
+        ));
+        Some(VerifiedPickup {
+            controls: controls.initial,
+            seconds: path.seconds,
+            score: pickup_score(ship, forecast, &path, next),
+        })
     }
 
     fn pivot_pickup(
@@ -1007,6 +1095,7 @@ impl Pilot {
         };
         let (thrust, turn) = pass.controls.initial;
         match pass.controls.after {
+            None if turn == 0.0 && thrust > 0.0 => "Flying straight through a pair of items",
             Some((_, (0.0, 0.0))) if thrust == 0.0 && turn.abs() < 0.1 => {
                 "Coasting through a tested hatch pass"
             }
@@ -1150,6 +1239,65 @@ impl Pilot {
         }
     }
 }
+#[cfg(test)]
+#[test]
+fn verified_curve_keeps_its_counterturn_only_while_the_catch_is_safe() {
+    use crate::npc::test_support::{Fixture, add_mined_gold};
+    use crate::simulation::game_object::ObjectProperties;
+    use crate::specs::Catalog;
+    use std::sync::Arc;
+
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let id = fixture.new_player(Vector::ZERO);
+    let world = &mut fixture.running.world;
+    let item = world.ids.entity();
+    add_mined_gold(
+        world,
+        item,
+        ObjectProperties {
+            position: Vector::new(-74.74085, 67.96015),
+            rotation: 2.26479,
+            ..Default::default()
+        },
+    );
+    let ship = fixture.ship_mut(id);
+    ship.craft.object.rotation = 2.27398;
+    ship.craft.set_module_active("cargoHatch", true);
+    ship.craft.update_modules(1.0, 1.0, Some(0));
+    fixture.warm_up();
+    // Seed 25, at the turn reversal 144.47 seconds into the flight.
+    let ship = fixture.ship_mut(id);
+    ship.craft.object.velocity = Vector::new(-9.8403, -26.96754);
+    ship.craft.object.spin = -3.0;
+    let motion = ShipMotion::from_ship(ship, &catalog, ship.craft.object.radius);
+    let forecast = pickup_forecast(&fixture.running, motion, id, item, true).unwrap();
+    let context = FlightContext {
+        ship: motion,
+        rules: catalog.npc_movement,
+        tick: 24,
+        simulation_step: catalog.simulation.simulation_step,
+        launching: false,
+        obstacles: &[],
+        target: None,
+    };
+    let counterturn = (0.30, 0.2336);
+    let pass = HatchPass {
+        item,
+        controls: HeldControls {
+            initial: (0.11, -1.0),
+            after: Some((0.8, counterturn)),
+        },
+        starts_at: 0,
+        ends_at: 74,
+    };
+    let (controls, path) = pass.verify(context, &forecast, f64::INFINITY).unwrap();
+    assert_eq!(controls.initial, counterturn);
+    let horizon = (pass.ends_at - context.tick) as f64 * context.simulation_step;
+    assert!(!forecast.reliable_held_pickup(&path, controls, horizon + 0.25));
+    assert!(pass.verify(context, &forecast, 0.5).is_none());
+}
+
 #[cfg(test)]
 #[test]
 fn pickup_changes_phase_on_the_tick_the_forecast_used() {

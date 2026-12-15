@@ -166,6 +166,7 @@ pub struct World {
     save_changes: Option<HashMap<i64, EntityChange>>,
     changed_player_ships: Vec<(i64, i64)>,
     destroyed_ships: Vec<Entity>,
+    pub(crate) lost_dispatches: Vec<(i64, Box<str>)>,
 }
 
 impl World {
@@ -186,6 +187,7 @@ impl World {
             save_changes: None,
             changed_player_ships: Vec::new(),
             destroyed_ships: Vec::new(),
+            lost_dispatches: Vec::new(),
         }
     }
 
@@ -248,12 +250,21 @@ impl World {
     }
 
     pub(crate) fn destroy_entity(&mut self, id: i64) {
-        if let Some(entity) = self.remove_entity(id)
-            && matches!(entity.model, EntityKind::Ship(_))
-            && entity.model.object().dead
-            && entity.model.object().player_number.is_some()
-        {
-            self.destroyed_ships.push(entity);
+        let Some(entity) = self.remove_entity(id) else {
+            return;
+        };
+        match &entity.model {
+            EntityKind::Ship(ship)
+                if ship.craft.object.dead && ship.craft.object.player_number.is_some() =>
+            {
+                self.destroyed_ships.push(entity);
+            }
+            EntityKind::Item(item) => {
+                if let Some(owner) = &item.dispatch_owner {
+                    self.lost_dispatches.push((id, owner.clone()));
+                }
+            }
+            _ => {}
         }
     }
 

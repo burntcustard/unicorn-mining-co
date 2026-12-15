@@ -28,7 +28,7 @@ export const kestrel = {
     },
     {
       mount: 2,
-      module: 'thrusterDualLg',
+      module: 'thrusterDualMd',
     },
     {
       mount: 3,
@@ -96,7 +96,7 @@ export const kestrel = {
             // Let the flare overlap the rear hull by just one unit.
             x: rearX + 1,
             y: 0,
-            fits: ['thrusterDualLg'],
+            fits: ['thrusterDualMd', 'thrusterDualLg'],
           },
         ],
       ],

@@ -204,7 +204,8 @@ pub struct Craft {
     pub hulls: Vec<Hull>,
     pub mounts: Vec<Mount>,
     pub cargo_contents: Vec<CargoObject>,
-    pub suppress_drops: bool,
+    /// Observer responsible for the lethal hit, retained until fracture resolves.
+    pub(crate) destroyed_by: Option<i64>,
     pub wreckage: Vec<super::wreckage::WreckagePart>,
     pub cockpit: Option<usize>,
     pub docked_to: Option<i64>,
@@ -266,7 +267,7 @@ impl Craft {
             hulls,
             mounts,
             cargo_contents: Vec::new(),
-            suppress_drops: false,
+            destroyed_by: None,
             wreckage: Vec::new(),
             docked_to: None,
             launching: 0.0,

@@ -1,16 +1,10 @@
-import {
-  mapLabelSize,
-  renderIndicator,
-  renderTargetHexagon,
-} from './indicators';
+import { createMapIndicators, mapLabelSize } from './indicators';
 import { colors } from '../../specs/colors';
 import { senderColor } from './sender-color';
 import { type Ship } from '../objects/ship';
 import { type Pose } from '../types';
 import { type MapMarker } from '../protocol/network';
 import { replication } from '../../specs/replication';
-import { renderLandmarkIcon } from './landmark-icon';
-import { shipOutlines } from './ship-outline';
 import { withAlpha } from '../utilities/color';
 import * as Vec from '../utilities/vector';
 
@@ -26,6 +20,7 @@ export const renderSectorMap = ({
   mapCenter,
   mapMarkers,
   nextPortal,
+  waypoint: missionWaypoint,
   traversedWormholeIds,
   displayName,
   displayScale,
@@ -37,6 +32,7 @@ export const renderSectorMap = ({
   mapCenter: Vec.Value;
   mapMarkers: MapMarker[];
   nextPortal?: MapMarker;
+  waypoint?: Vec.Value;
   traversedWormholeIds?: ReadonlySet<number>;
   displayName: string;
   displayScale: number;
@@ -44,8 +40,17 @@ export const renderSectorMap = ({
 }) => {
   const pose = poses.get(ship.id) || ship;
   const scale = 296 / range;
-  const iconRadius = 7 * displayScale;
-  const outline = withAlpha({ color: '#000', alpha: 0.8 });
+
+  const markers = createMapIndicators({
+    ctx,
+    ship,
+    pose,
+    radius: 298,
+    displayScale,
+    traversedWormholeIds,
+  });
+
+  const { iconRadius, outline } = markers;
   const offset = (position: Vec.Value) =>
     Vec.scale(Vec.subtract(position, mapCenter), scale);
 
@@ -111,8 +116,7 @@ export const renderSectorMap = ({
   mapMarkers.forEach((marker) => {
     if (
       marker.kind === 'field' ||
-      (marker.kind === 'ship' && marker.definitionId) ||
-      (marker.kind === 'ship' && marker.id === ship.id)
+      (marker.kind === 'ship' && (marker.definitionId || marker.id === ship.id))
     ) {
       return;
     }
@@ -127,15 +131,7 @@ export const renderSectorMap = ({
       Vec.lengthSquared(position) >
         (298 + (waypoint ? 0 : 10 * displayScale)) ** 2
     ) {
-      renderIndicator({
-        ctx,
-        offset: position,
-        radius: 298,
-        displayScale,
-        ship: pose.position,
-        target: marker,
-      });
-
+      markers.direction(position, marker);
       return;
     }
 
@@ -143,45 +139,15 @@ export const renderSectorMap = ({
     ctx.translate(position.x, position.y);
 
     if (marker.kind === 'ship') {
-      ctx.beginPath();
-
-      for (let i = 0; i < 3; i++) {
-        const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
-
-        ctx.lineTo(Math.cos(angle) * iconRadius, Math.sin(angle) * iconRadius);
-      }
-
-      ctx.closePath();
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = 4 * displayScale;
-      ctx.stroke();
-      ctx.fillStyle = marker.color;
-      ctx.fill();
+      markers.contact(marker.color);
       label(
         marker.name,
         iconRadius + 5 * displayScale,
         senderColor(marker.senderRole || ''),
       );
     } else {
-      ctx.lineWidth = 2 * displayScale;
-
-      if (waypoint) {
-        renderTargetHexagon({
-          ctx,
-          displayScale,
-          outline,
-          color: colors.orange[2],
-        });
-      }
-
-      renderLandmarkIcon({
-        ctx,
-        object: marker,
-        radius: iconRadius,
-        outline: { color: outline, width: 6 * displayScale },
-        showUnknownWormhole:
-          marker.kind === 'wormhole' && !traversedWormholeIds?.has(marker.id),
-      });
+      if (waypoint) markers.highlight(colors.orange[2]);
+      markers.landmark(marker);
 
       if (marker.kind === 'station') {
         mapMarkers
@@ -203,49 +169,26 @@ export const renderSectorMap = ({
     ctx.restore();
   });
 
-  if (ship.dockedTo) {
+  if (!ship.dockedTo) {
+    const position = offset(pose.position);
+    const ownRole =
+      mapMarkers.find(
+        (marker) => marker.kind === 'ship' && marker.id === ship.id,
+      )?.senderRole || '';
+
+    ctx.save();
+    ctx.translate(position.x, position.y);
+
+    markers.pilot();
+    label(
+      displayName,
+      iconRadius * 2 + 5 * displayScale,
+      senderColor(ownRole, true),
+    );
     ctx.restore();
-    return;
   }
 
-  const position = offset(pose.position);
+  if (missionWaypoint) markers.mission(offset(missionWaypoint));
 
-  ctx.save();
-  ctx.translate(position.x, position.y);
-  ctx.save();
-  ctx.rotate(pose.rotation);
-  const outlines = shipOutlines({ ship, hullOnly: true });
-  const radius = Math.max(
-    1,
-    ...outlines.flat().map(([x, y]) => Math.hypot(x, y)),
-  );
-  const hullScale = (iconRadius * 2) / radius;
-
-  ctx.scale(hullScale, hullScale);
-  ctx.lineWidth = (4 * displayScale) / hullScale;
-  ctx.strokeStyle = outline;
-  ctx.fillStyle = ship.shades[2];
-  ctx.beginPath();
-
-  outlines.forEach((points) => {
-    points.forEach(([x, y], index) =>
-      index ? ctx.lineTo(x, y) : ctx.moveTo(x, y),
-    );
-    ctx.closePath();
-  });
-
-  ctx.stroke();
-  ctx.fill();
-  ctx.restore();
-  const ownRole =
-    mapMarkers.find((marker) => marker.kind === 'ship' && marker.id === ship.id)
-      ?.senderRole || '';
-
-  label(
-    displayName,
-    iconRadius * 2 + 5 * displayScale,
-    senderColor(ownRole, true),
-  );
-  ctx.restore();
   ctx.restore();
 };

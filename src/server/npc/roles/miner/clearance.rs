@@ -19,6 +19,7 @@ use crate::npc::shared::route_pickup::PickupRoute;
 use crate::npc::shared::route_waypoint::plan_route;
 use crate::npc::shared::ship_status::as_ship;
 use crate::npc::shared::steering::heading_error;
+use crate::objects::search_light::SearchBeam;
 use crate::objects::ship::Ship;
 use crate::protocol::Input;
 use crate::simulation::game_object::GameObject;
@@ -32,7 +33,6 @@ use super::drilling::DrillApproach;
 use super::drilling::cut_feed_candidate;
 use super::ore_selection::TargetAttempt;
 use super::seam_route::ore_entrances;
-use super::survey::SearchBeam;
 use super::{Asteroid, MinerEnvironment, Movement, ShipMotion, Vector, rotate_point};
 
 fn edges(rock: &Asteroid) -> impl Iterator<Item = (Vector, Vector)> {
@@ -273,23 +273,33 @@ fn hull_path_clear(
     terrain: &[Obstacle],
     escape: bool,
 ) -> bool {
+    if terrain.is_empty() {
+        return true;
+    }
     let inverse = RotValue::new(-heading);
+    let (sin, cos) = heading.sin_cos();
+    let rotation = RotValue { sin, cos };
     hulls.iter().all(|outline| {
         let radius = outline
             .iter()
-            .map(|point| point.length())
-            .fold(0.0, f64::max);
-        let offsets = outline.iter().map(|&point| rotate_point(point, heading));
-        offsets.clone().zip(offsets.cycle().skip(1)).all(|(a, b)| {
-            clear_segment(from + a, to + a, 1.0, terrain, escape)
-                && clear_segment(to + a, to + b, 1.0, terrain, false)
-        }) && terrain.iter().all(|rock| {
+            .map(|point| point.length_squared())
+            .fold(0.0, f64::max)
+            .sqrt();
+        terrain.iter().all(|rock| {
             if rock
                 .position
                 .distance_squared(closest_point_on_segment(rock.position, from, to))
                 > (rock.radius + radius + 1.0).powi(2)
             {
                 return true;
+            }
+            // Only sweep individual hull edges against rocks within reach.
+            let offsets = outline.iter().map(|&point| rotation.rotate(point));
+            if !offsets.clone().zip(offsets.cycle().skip(1)).all(|(a, b)| {
+                clear_segment(from + a, to + a, 1.0, [rock], escape)
+                    && clear_segment(to + a, to + b, 1.0, [rock], false)
+            }) {
+                return false;
             }
             // A chip can fit between the moving hull vertices' tracks. Also
             // sweep the rock's vertices through the hull in its moving frame.

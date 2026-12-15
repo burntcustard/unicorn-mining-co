@@ -11,6 +11,73 @@ with **P** and Autoguns with **A**, then hold **Space** to fire when ready. Dock
 stations to sell cargo, refuel, repair, and buy equipment or a different hull.
 Your ship and progress are saved to your browser-linked account.
 
+Open **Missions** at any station to accept jobs or manage **Current missions**.
+Each station offers up to five jobs shared by all pilots. Taking a job removes
+it from that station’s board for everyone, even if you cancel it later.
+Every 10 minutes of world time, a new batch replaces all remaining offers.
+Jobs you’ve accepted keep their original deadlines.
+
+The newest job is tracked by default. Select **Track mission** to change which
+job the green radar diamond guides you toward. **Cancel mission** ends the
+selected job immediately at any station, free of charge. The starting station
+offers mostly easy work and one medium job. Other stations can
+specialize in medium or hard work or offer several difficulties.
+
+Each mission currently lasts one hour from acceptance. Check **Current
+missions** for the remaining time. The clock advances while the world runs,
+even if you leave. Expired jobs pay nothing. On cancellation or expiry you
+keep your mined ore and return any cargo you still hold for that delivery.
+
+For a requisition, mine the requested ore in the named sector after accepting
+the job. Sell it at the issuing station in **Trade**, even in several loads,
+or use **Complete mission** there. Either way, you earn the sale price plus
+the reward. Look for diamonds and opals in mixed asteroid fields. A single
+diamond from a neighboring sector can be an easy assignment.
+
+Check the board for the space each shipment needs. Sell the original items
+at the destination through **Trade** or **Missions**. You earn the sale
+price for each item and the mission reward when you deliver the last one.
+Priority dispatches offer a speed bonus. If you miss the bonus window, you
+can still earn the base pay before the mission expires. **High risk** means
+a pirate will intercept you near the next gate or the destination station.
+Easy jobs never dispatch a pirate.
+
+**Release cargo** ejects everything in hold order, including mission items.
+You can recover the original cargo from space or a wreck and still finish
+the job. If a pirate takes it, intercept them before they reach a station.
+Selling at the wrong station pays the regular price and fails the delivery.
+The mission also fails if another pilot sells any of the shipment or an
+item is destroyed.
+
+For a bounty, follow the green diamond to the marked asteroid field. The
+pirate patrols between the rocks until they spot you. Destroy their ship
+to collect the bounty automatically.
+
+Easy targets fly a Courser with two small cannons. Medium targets fly a Mustang
+with one autogun (40%), beam laser (20%), plasma accelerator (20%) or
+autogun turret (20%). Hard targets fly an Arrow with two autoguns. The
+Mustang carries 400 rounds for either autogun, and the Arrow carries 600.
+
+For a survey, fly within 100m of the marked field center. Sweep your search
+light across the full interior of each highlighted asteroid. Return to the
+issuing station and select **Complete mission**.
+
+| Survey | Asteroids | Field distance | Jumps | Chance of a high-risk offer |
+| ------ | --------- | -------------- | ----- | --------------------------- |
+| Easy   | 3–8       | 15–25 km       | 0     | 0%                          |
+| Medium | 3–16      | 15–35 km       | 0–1   | 50%                         |
+| Hard   | 3–24      | 25–40 km       | 1–2   | 100%                        |
+
+Field distance starts at the issuing station for local jobs and at the
+arrival gate for trips to another sector. Check the offer for pirate risk
+before accepting. High-risk surveys include hazard pay for a pirate
+interception near the field. Carrying mined ore can attract pirates separately.
+
+To clear a shipping lane, destroy the marked obstructions between a station
+and another station or a working Jump Gate. Orange markers follow the pieces.
+Each asteroid counts once when you destroy its last piece. Local jobs pay
+200$, one-jump jobs pay 260$ and two-jump jobs pay 320$ automatically.
+
 Explore other sectors through Jump Gates and wormholes. Target a Jump Gate to
 request access in the communications panel. Wormholes are open for travel.
 Press **Enter** to chat in your sector or switch to the Global tab.
@@ -38,16 +105,27 @@ To try the production build locally, run `npm run build`, start
 
 ## Development tools
 
-These tools run without the game server. Open the URL Vite prints, starting
-at port 3100.
+Open the URL Vite prints, starting at port 3100. The tools also work with
+the game server stopped.
 
-| Tool                 | Command                      |
-| -------------------- | ---------------------------- |
-| GameObject Viewer    | `npm run tool:object-viewer` |
-| Module Viewer        | `npm run tool:module-viewer` |
-| World Viewer         | `npm run tool:world-viewer`  |
-| Sound Editor         | `npm run tool:sound-editor`  |
-| Gemetric Font Viewer | `npm run tool:font-viewer`   |
+| Tool                 | Command                       |
+| -------------------- | ----------------------------- |
+| GameObject Viewer    | `npm run tool:object-viewer`  |
+| Mission Viewer       | `npm run tool:mission-viewer` |
+| Module Viewer        | `npm run tool:module-viewer`  |
+| World Viewer         | `npm run tool:world-viewer`   |
+| Sound Editor         | `npm run tool:sound-editor`   |
+| Gemetric Font Viewer | `npm run tool:font-viewer`    |
+
+The Mission Viewer shows available and accepted missions at every station
+in enabled sectors. Select a row to inspect the briefing, preview, time and
+reward. The viewer is read-only. **Local world**
+uses the running development server or the last save in `.data/world.sqlite`.
+The world menu also lists reset archives and periodic backups. Set
+`DATABASE_PATH` and `BACKUP_DIRECTORY` to inspect other local saves.
+The first snapshot builds the Rust exporter. **Auto-refresh** checks for
+changes every five seconds while the tab is visible. Only sectors with
+players rotate their boards at the ten-minute refresh.
 
 See the [content-authoring workflow](.agents/skills/codebase-workflow/references/content-authoring.md) for
 the object, module, and world viewers, and the [font guide](font/README.md) for glyph editing.
@@ -57,6 +135,7 @@ the object, module, and world viewers, and the [font guide](font/README.md) for 
 - `npm run build` type-checks and builds the browser assets in `dist/` and the Rust server in `bin/server`.
 - `npm test` builds and runs the test suite. Pass a test name or path to select tests.
 - `npm run test:server` runs the Rust server and cross-language checks.
+- `npm run benchmark:missions` has an [AI pilot](benchmarking/README.md#missions) fly each mission type and check the payout.
 - `npm run lint` checks TypeScript, CSS, and Rust. `npm run format:check` checks formatting.
 
 See [package.json](package.json) for all scripts and the

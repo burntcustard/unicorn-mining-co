@@ -273,11 +273,16 @@ impl Asteroid {
         self.locked.then_some(self.revision)
     }
 
-    pub fn deferred_extent(&self) -> Option<f64> {
+    pub(crate) fn uncut_extent(&self) -> Option<f64> {
         self.uncut
             .as_ref()
-            .filter(|_| self.locked && self.segments.get().is_none())
+            .filter(|_| self.locked)
             .map(|uncut| uncut.extent)
+    }
+
+    pub fn deferred_extent(&self) -> Option<f64> {
+        self.uncut_extent()
+            .filter(|_| self.segments.get().is_none())
     }
 
     pub(crate) fn segment_state_revision(&self) -> u64 {

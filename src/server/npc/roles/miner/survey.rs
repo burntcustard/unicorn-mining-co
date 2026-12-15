@@ -6,12 +6,13 @@ use crate::npc::roles::miner::ore_selection::{ore_value, wanted};
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::SIGHT_RANGE;
 use crate::npc::shared::pilot::Movement;
+use crate::objects::search_light::search_beams;
 use crate::objects::ship::Ship;
 use crate::protocol::Input;
 use crate::simulation::asteroid::Asteroid;
 use crate::simulation::asteroid_geometry::center_of;
 use crate::simulation::geometry::rotate_point;
-use crate::specs::{Catalog, Point};
+use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
 
 use super::controller::{Activity, SEARCH_LIGHT_IDLE_GRACE};
@@ -108,86 +109,6 @@ impl SurveyedAsteroid {
     }
 }
 
-pub(super) struct SearchBeam {
-    pub(super) offset: Vector,
-    reach: f64,
-    spread: f64,
-    corner: f64,
-    active: bool,
-}
-
-fn first_light_crossing(
-    origin: Vector,
-    direction: Vector,
-    outline: &[Point],
-) -> Option<(f64, Vector)> {
-    outline
-        .iter()
-        .zip(outline.iter().cycle().skip(1))
-        .filter_map(|(&a, &b)| {
-            let start = Vector::new(a[0], a[1]);
-            let edge = Vector::new(b[0], b[1]) - start;
-            let denom = direction.cross(edge);
-            if denom == 0.0 {
-                return None;
-            }
-            let offset = start - origin;
-            let along = offset.cross(direction) / denom;
-            let distance = offset.cross(edge) / denom;
-            ((0.0..=1.0).contains(&along) && distance >= 1e-4).then(|| {
-                let normal = Vector::new(-edge.y, edge.x).normalized() * denom.signum();
-                (distance, normal)
-            })
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-}
-
-/// The cone gives the nominal footprint. The first face must admit the ray,
-/// or a beam aimed along a shallow edge cannot reveal material inside it.
-pub(super) fn light_enters_rock(
-    origin: Vector,
-    seam: Vector,
-    outline: &[Point],
-    minimum_facing: f64,
-) -> bool {
-    let offset = seam - origin;
-    let direction = offset.normalized();
-    first_light_crossing(origin, direction, outline).is_some_and(|(distance, normal)| {
-        distance <= offset.length() && -direction.dot(normal) >= minimum_facing
-    })
-}
-
-impl SearchBeam {
-    pub fn heading_for(&self, offset: Vector) -> Option<f64> {
-        let distance = offset.length();
-        if distance <= self.offset.y.abs() {
-            return None;
-        }
-        let offset_angle = (self.offset.y / distance).asin();
-        let projected = distance * offset_angle.cos() - self.offset.x;
-        (projected > 0.0 && projected < self.reach - 2.0)
-            .then(|| offset.y.atan2(offset.x) - offset_angle)
-    }
-}
-
-pub(super) fn search_beams(ship: &Ship) -> impl Iterator<Item = SearchBeam> + '_ {
-    ship.craft.mounts.iter().filter_map(|mount| {
-        let light = mount.module.as_ref().filter(|module| {
-            module.spec.behavior == "searchLight"
-                && mount.health >= 1.0
-                && ship.craft.hulls[mount.hull].present
-        })?;
-        let beam = light.parts.last()?;
-        Some(SearchBeam {
-            offset: beam.position,
-            reach: light.spec.reach,
-            spread: light.spec.spread,
-            corner: light.spec.corner,
-            active: beam.activation_progress > 0.5,
-        })
-    })
-}
-
 #[derive(Default)]
 pub(super) struct ScanApproach {
     id: i64,
@@ -200,6 +121,10 @@ pub(super) struct ScanApproach {
 }
 
 impl ScanApproach {
+    pub(super) fn has_aimed_at(&self, id: i64) -> bool {
+        self.target() == Some(id) && self.remaining != usize::MAX
+    }
+
     pub(super) fn target(&self) -> Option<i64> {
         (self.id != 0).then_some(self.id)
     }
@@ -307,37 +232,15 @@ impl Controller {
         environment: &impl MinerEnvironment,
         catalog: &Catalog,
     ) {
-        let object = &ship.craft.object;
         for light in search_beams(ship).filter(|light| light.active) {
-            let origin = object.position + rotate_point(light.offset, object.rotation);
-            for rock in environment.asteroids().filter(|r| {
-                !r.object.dead
-                    && !r.exposed_contents()
-                    && origin.distance_squared(r.object.position)
-                        <= (light.reach + r.object.radius).powi(2)
-            }) {
-                let Some(parts) = rock.segments() else {
-                    continue;
-                };
-                let local_origin =
-                    rotate_point(origin - rock.object.position, -rock.object.rotation);
-                let heading = object.rotation - rock.object.rotation;
-                for part in parts {
-                    let local = center_of(&part.outline);
-                    let beam = rotate_point(local - local_origin, -heading);
-                    if inside_beam(beam, light.reach, light.spread, light.corner)
-                        && light_enters_rock(
-                            local_origin,
-                            local,
-                            &rock.outline().points,
-                            catalog.simulation.minimum_asteroid_light_facing,
-                        )
-                        && environment.clear_view(
-                            origin,
-                            rock.object.position + rotate_point(local, rock.object.rotation),
-                            rock.object.id,
-                        )
-                    {
+            let beam = environment.trace_light(ship, &light);
+            for rock in beam
+                .rock_ids()
+                .filter_map(|id| environment.asteroid(id))
+                .filter(|rock| !rock.exposed_contents())
+            {
+                if !self.already_surveyed(rock) {
+                    for (local, part) in beam.illuminated(rock, catalog) {
                         self.survey.record(
                             rock,
                             local,
@@ -456,7 +359,10 @@ impl Controller {
                 let contents = if let Some(parts) = rock.segments() {
                     &parts
                         .iter()
-                        .find(|part| matches(center_of(&part.outline), &part.contents))?
+                        .find(|part| {
+                            !part.contents.is_empty()
+                                && matches(center_of(&part.outline), &part.contents)
+                        })?
                         .contents
                 } else if matches(center_of(rock.outline()), &rock.contents) {
                     &rock.contents
@@ -491,20 +397,6 @@ impl Controller {
             .map(|part| center_of(&part.outline))
             .filter(|&local| !self.has_surveyed(rock, local))
     }
-}
-
-// The search light has straight sides and clipped corners at its far end.
-pub(super) fn inside_beam(point: Vector, reach: f64, spread: f64, corner: f64) -> bool {
-    let shoulder = reach - corner;
-    if point.x <= 0.0 || point.x > reach || shoulder <= 0.0 {
-        return false;
-    }
-    let width = if point.x < shoulder {
-        spread * point.x / shoulder
-    } else {
-        spread - (point.x - shoulder)
-    };
-    point.y.abs() <= width
 }
 
 impl Controller {
@@ -554,56 +446,5 @@ impl Controller {
             },
             area,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn the_search_light_reveals_ore_on_entry_and_leaves_grazing_faces_dark() {
-        let catalog = Catalog::load().unwrap();
-        let light = SearchBeam {
-            offset: Vector::ZERO,
-            reach: 200.0,
-            spread: 45.0,
-            corner: 10.0,
-            active: true,
-        };
-        let front = [[100.0, -50.0], [180.0, -50.0], [180.0, 50.0], [100.0, 50.0]];
-        let tangent = [[-200.0, 20.0], [400.0, 20.0], [400.0, 30.0], [-200.0, 30.0]];
-        let center = Vector::new(145.0, 25.0);
-        assert!(inside_beam(center, light.reach, light.spread, light.corner));
-        let facing = catalog.simulation.minimum_asteroid_light_facing;
-        assert!(light_enters_rock(Vector::ZERO, center, &front, facing));
-        assert!(!light_enters_rock(Vector::ZERO, center, &tangent, facing));
-    }
-
-    #[test]
-    fn scan_uses_the_lamp_footprint_including_its_clipped_tip() {
-        let lit = |x, y| inside_beam(Vector::new(x, y), 100.0, 12.0, 4.0);
-        assert!(lit(48.0, 6.0));
-        assert!(!lit(48.0, 6.1));
-        assert!(lit(100.0, -8.0));
-        assert!(!lit(100.0, -8.1));
-        assert!(!lit(101.0, 0.0));
-        assert!(!lit(-5.0, 0.0));
-    }
-
-    #[test]
-    fn sweep_checks_range_from_the_installed_lamp() {
-        let beam = SearchBeam {
-            offset: Vector::new(15.0, -8.0),
-            reach: 400.0,
-            spread: 35.0,
-            corner: 10.0,
-            active: true,
-        };
-        let offset = Vector::new(320.0, 80.0);
-        let heading = beam.heading_for(offset).unwrap();
-        let point = rotate_point(offset, -heading) - beam.offset;
-        assert!(point.y.abs() < 1e-8);
-        assert!(inside_beam(point, beam.reach, beam.spread, beam.corner));
-        assert!(beam.heading_for(Vector::new(435.0, 0.0)).is_none());
     }
 }

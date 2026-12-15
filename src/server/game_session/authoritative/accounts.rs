@@ -11,6 +11,7 @@ use crate::npc::sector::NpcWorld;
 use crate::objects::saved_ship::SavedShip;
 use crate::persistence::{
     AccountReader, SaveBatch, SaveWriter, SavedPlayer, Store, WorldState, generation_digest,
+    matches_pre_freight_world,
 };
 use crate::simulation::saved_entity::SavedModel;
 
@@ -57,7 +58,10 @@ impl AuthoritativeSession {
             .load_world(self.world_seed)
             .map_err(io::Error::other)?
         {
-            if saved.generation_digest != digest {
+            if saved.generation_digest != digest
+                && !matches_pre_freight_world(&self.catalog, &saved.generation_digest)
+                    .map_err(io::Error::other)?
+            {
                 return Err(io::Error::other(
                     "world generation rules changed; use a fresh world database before starting",
                 ));
@@ -82,6 +86,9 @@ impl AuthoritativeSession {
                 self.sectors.load(index, now, state.tick)?;
                 let sector = &mut self.sectors[index];
                 WorldCheckpoint::restore_sector_state(&mut sector.running.world, state);
+                sector.offer_round = super::missions::saved_offer_round(state, &self.catalog);
+                sector.station_offers.clone_from(&state.station_offers);
+                sector.retired_offers.clone_from(&state.retired_offers);
                 sector.pirate_cooldowns = state.pirate_cooldowns.clone();
                 sector
                     .pirate_cooldowns
@@ -202,6 +209,7 @@ impl AuthoritativeSession {
         self.sectors.load(index, now, self.sectors.tick)?;
         let player_number = previous_player_number.unwrap_or(self.next_player_number);
         let ship_id = saved.ship.id;
+        saved.ship.restore_dispatches(&saved.player_id);
         let mut ship = saved
             .ship
             .restore(player_number, &self.catalog)
@@ -225,6 +233,11 @@ impl AuthoritativeSession {
             .hangar
             .restore(&mut saved.ship, player_number, world)?;
         self.sectors.commit_ids(index);
+        if let Some(log) = saved.ship.missions {
+            account
+                .missions
+                .restore(*log, &self.sectors.map, &self.catalog);
+        }
         account.name = saved.display_name;
         account.role = saved.role;
         account.banned = saved.banned;
@@ -462,6 +475,9 @@ impl AuthoritativeSession {
             self.prepare_npc_players(index);
             let sector = &mut self.sectors[index];
             let mut state = WorldCheckpoint::sector_state(&sector.running.world);
+            state.offer_round = Some(sector.offer_round);
+            state.station_offers.clone_from(&sector.station_offers);
+            state.retired_offers.clone_from(&sector.retired_offers);
             sector
                 .pirate_cooldowns
                 .retain(|_, cooldown| *cooldown > state.tick);
@@ -512,7 +528,14 @@ impl AuthoritativeSession {
                     unlocked_paints: account.unlocked_paints,
                     visited: account.visited.clone(),
                     traversed_wormholes: account.traversed_wormholes.clone(),
-                    ship: account.hangar.capture(ship, &self.catalog),
+                    ship: {
+                        let mut saved = account.hangar.capture(ship, &self.catalog);
+                        let log = &account.missions.log;
+                        if !log.active.is_empty() || log.completed > 0 || !log.notice.is_empty() {
+                            saved.missions = Some(Box::new(log.clone()));
+                        }
+                        saved
+                    },
                     sector_id: sector.sector.id.clone(),
                 })
             })

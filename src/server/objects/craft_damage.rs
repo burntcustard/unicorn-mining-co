@@ -3,7 +3,7 @@
 use std::f64::consts::PI;
 
 use crate::physics::apply_force;
-use crate::simulation::game_object::{GameObject, ObjectProperties};
+use crate::simulation::game_object::GameObject;
 use crate::simulation::geometry::{move_point, rotate_point, shape_outline_extent};
 use crate::simulation::polygon::{ShapeOutline, outer_edges};
 use crate::specs::{Catalog, HULL_Z_INDEX};
@@ -55,6 +55,19 @@ impl Ship {
 }
 
 impl Craft {
+    pub(super) fn intact_core(&self) -> Option<usize> {
+        self.hulls.iter().position(|hull| {
+            hull.plan.core && hull.present && (hull.health >= 1.0 || hull.health.is_nan())
+        })
+    }
+
+    pub(super) fn hull_lost(&self) -> bool {
+        self.hulls
+            .iter()
+            .any(|hull| hull.plan.essential && (!hull.present || hull.health < 1.0))
+            || self.intact_core().is_none()
+    }
+
     pub fn resolve_damage(
         &mut self,
         catalog: &Catalog,
@@ -69,17 +82,7 @@ impl Craft {
             return effects;
         }
 
-        let missing_essential = self
-            .hulls
-            .iter()
-            .any(|hull| hull.plan.essential && (!hull.present || hull.health < 1.0));
-        let core_count = self
-            .hulls
-            .iter()
-            .filter(|hull| {
-                hull.present && (hull.health >= 1.0 || hull.health.is_nan()) && hull.plan.core
-            })
-            .count();
+        let lost = self.hull_lost();
         let broken_hull = self
             .hulls
             .iter()
@@ -88,7 +91,7 @@ impl Craft {
             self.hulls[mount.hull].present && mount.module.is_some() && mount.health < 1.0
         });
 
-        if !broken_mount && core_count > 0 && !broken_hull && !missing_essential {
+        if !broken_mount && !lost && !broken_hull {
             return effects;
         }
         effects.changed = true;
@@ -107,16 +110,13 @@ impl Craft {
             }
         }
 
-        let lost = core_count == 0 || missing_essential;
         if !lost
             && self.cockpit.is_none_or(|index| {
                 let hull = &self.hulls[index];
                 !hull.present || hull.health < 1.0
             })
         {
-            self.cockpit = self.hulls.iter().position(|hull| {
-                hull.present && hull.plan.core && (hull.health >= 1.0 || hull.health.is_nan())
-            });
+            self.cockpit = self.intact_core();
         }
 
         if !lost && !broken_hull {
@@ -130,70 +130,47 @@ impl Craft {
         let (broken, hulls): (Vec<_>, Vec<_>) = order
             .into_iter()
             .partition(|&index| self.hulls[index].health < 1.0);
+        let mut detach = |group: &[usize], center: Vector, broken: bool| {
+            let origin = self.center_of_hulls(group.iter().copied());
+            let parts = group
+                .iter()
+                .map(|&index| self.hull_wreckage_part(index, origin, broken))
+                .collect();
+            let launch = WreckageLaunch {
+                id: next_entity_id(),
+                origin,
+                away: origin - center,
+                parts,
+                shades: None,
+            };
+            let wreckage = self.spawn_wreckage(launch, catalog, random);
+            effects
+                .spawns
+                .push(CraftSpawn::Wreckage(Box::new(wreckage)));
+        };
         let broken_center = self.center_of_hulls(broken.iter().copied());
-        if !self.suppress_drops {
-            for index in broken {
-                let origin = self.center_of_hulls([index]);
-                let part = self.hull_wreckage_part(index, origin, true);
-                effects
-                    .spawns
-                    .push(CraftSpawn::Wreckage(Box::new(self.spawn_wreckage(
-                        WreckageLaunch {
-                            id: next_entity_id(),
-                            origin,
-                            away: origin - broken_center,
-                            parts: vec![part],
-                            shades: None,
-                        },
-                        catalog,
-                        random,
-                    ))));
-            }
+        for index in broken {
+            detach(&[index], broken_center, true);
         }
 
-        let groups = if lost {
-            hulls.iter().map(|&index| vec![index]).collect()
-        } else {
-            self.connected_hull_groups(&hulls)
-        };
-        let kept = if lost {
-            None
-        } else {
-            self.cockpit
-                .and_then(|core| groups.iter().position(|group| group.contains(&core)))
-        };
         let center = self.center_of_hulls(hulls.iter().copied());
-        let mut fragment_count = 0;
-        if !self.suppress_drops {
-            for (index, group) in groups.iter().enumerate() {
-                if kept == Some(index) {
-                    continue;
+        let mut kept = None;
+        if lost {
+            for &index in &hulls {
+                detach(&[index], center, false);
+            }
+        } else {
+            for group in self.connected_hull_groups(&hulls) {
+                if self.cockpit.is_some_and(|core| group.contains(&core)) {
+                    kept = Some(group);
+                } else {
+                    detach(&group, center, false);
                 }
-                let origin = self.center_of_hulls(group.iter().copied());
-                let parts = group
-                    .iter()
-                    .map(|&index| self.hull_wreckage_part(index, origin, false))
-                    .collect();
-                effects
-                    .spawns
-                    .push(CraftSpawn::Wreckage(Box::new(self.spawn_wreckage(
-                        WreckageLaunch {
-                            id: next_entity_id(),
-                            origin,
-                            away: origin - center,
-                            parts,
-                            shades: None,
-                        },
-                        catalog,
-                        random,
-                    ))));
-                fragment_count += 1;
             }
         }
 
         if let Some(kept) = kept {
-            let kept = &groups[kept];
-            if fragment_count > 0 {
+            if kept.len() < hulls.len() {
                 let direction = rotate_point(
                     self.center_of_hulls(kept.iter().copied()) - center,
                     self.object.rotation,
@@ -223,12 +200,9 @@ impl Craft {
             }
             self.cockpit = None;
             self.object.dead = true;
-            let cargo = std::mem::take(&mut self.cargo_contents);
-            if !self.suppress_drops {
-                for object in cargo {
-                    let spawn = self.drop_object(object, catalog, random, &mut next_entity_id);
-                    effects.spawns.push(spawn);
-                }
+            for object in std::mem::take(&mut self.cargo_contents) {
+                let spawn = self.drop_object(object, catalog, random, &mut next_entity_id);
+                effects.spawns.push(spawn);
             }
             effects.destroyed = Some(CraftDeath {
                 position: self.object.position,
@@ -421,7 +395,7 @@ impl Craft {
                 update_ship_mass(self, ship.hull_mass, ship.drag);
             }
         }
-        if self.suppress_drops || parts.is_empty() {
+        if parts.is_empty() {
             return None;
         }
         for part in &mut parts {
@@ -449,44 +423,13 @@ impl Craft {
     ) -> CraftSpawn {
         let force = move_point(Vector::ZERO, random.next_float() * PI * 2.0, 30.0);
         let spin = random.next_float() - 0.5;
-        let mut release = |object: &mut GameObject| {
-            if object.id < 0 {
-                object.id = next_id();
-            }
+        cargo.into_spawn(catalog, next_id, |object| {
             object.position = self.object.position;
             object.velocity = self.object.velocity;
-            object.dead = false;
+            object.dropped_by = None;
             let mass = object.force_mass();
             apply_force(&mut object.velocity, &mut object.spin, mass, force, spin);
-        };
-        match cargo {
-            CargoObject::Item(mut item) => {
-                release(&mut item.object);
-                CraftSpawn::Item(item)
-            }
-            CargoObject::Module(mut module) => {
-                let spec = &module.spec;
-                let mut object = GameObject::new(
-                    module.id,
-                    ObjectProperties {
-                        name: Some(spec.name.clone()),
-                        health: Some(spec.health),
-                        bounciness: spec.bounciness,
-                        friction: spec.friction,
-                        ..ObjectProperties::default()
-                    },
-                    &catalog.simulation,
-                );
-                object.price = spec.price;
-                object.shades.clone_from(&module.shades);
-                release(&mut object);
-                module.id = object.id;
-                CraftSpawn::Module {
-                    object: Box::new(object),
-                    module,
-                }
-            }
-        }
+        })
     }
 }
 
@@ -500,6 +443,7 @@ fn color_index(palette: Option<&Vec<String>>, color: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::game_object::ObjectProperties;
     use crate::specs::{WRECKAGE_DECAY, WRECKAGE_HEALTH};
 
     #[test]
@@ -515,11 +459,15 @@ mod tests {
             .expect("stock ship");
         let core = ship.craft.cockpit.expect("ship has cockpit");
         ship.craft.hulls[core].health = 0.0;
-        let cargo =
-            Item::new(-50, "diamond", ObjectProperties::default(), &catalog).expect("stock item");
+        let mut cargo =
+            Item::new(50, "diamond", ObjectProperties::default(), &catalog).expect("stock item");
+        cargo.dispatch_owner = Some("courier".into());
+        cargo.object.dropped_by = Some(9);
+        cargo.object.dead = true;
         ship.craft
             .cargo_contents
             .push(CargoObject::Item(Box::new(cargo)));
+        ship.craft.object.player_number = Some(1);
 
         let mut random = SeededRandom::new(25.0);
         let mut next_id = 100;
@@ -548,7 +496,10 @@ mod tests {
         let Some(CraftSpawn::Item(cargo)) = effects.spawns.last() else {
             panic!("loose cargo last");
         };
-        assert_eq!(cargo.object.id, next_id - 1);
+        assert_eq!(cargo.object.id, 50);
+        assert_eq!(cargo.dispatch_owner.as_deref(), Some("courier"));
+        assert!(!cargo.object.dead);
+        assert_eq!(cargo.object.dropped_by, None);
         assert_eq!(cargo.object.position, ship.craft.object.position);
         assert!(cargo.object.velocity.length() > 0.0);
         Ok(())

@@ -54,6 +54,9 @@ pub trait Session: 'static {
     fn disconnect(&mut self, client: &Client);
     fn tick(&mut self, ticks: u64);
     fn identity_preview(&mut self, player_id: &str) -> io::Result<Option<serde_json::Value>>;
+    fn mission_snapshot(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
     fn shutdown(&mut self, deadline: Instant) -> impl Future<Output = io::Result<()>> + Send;
 }
 
@@ -81,6 +84,7 @@ impl Lifecycle {
 
 pub struct GameServer {
     address: SocketAddr,
+    events: mpsc::Sender<SocketEvent>,
     lifecycle: Arc<Lifecycle>,
     session_task: JoinHandle<io::Result<()>>,
     http_task: JoinHandle<io::Result<()>>,
@@ -125,6 +129,13 @@ impl GameServer {
         self.address
     }
 
+    /// Let the session answer on its next inbox drain without waking the simulation.
+    pub async fn mission_snapshot(&self) -> Option<serde_json::Value> {
+        let (reply, result) = oneshot::channel();
+        self.events.try_send(SocketEvent::Missions(reply)).ok()?;
+        result.await.ok()
+    }
+
     pub async fn stop(mut self, deadline: Instant) -> io::Result<()> {
         self.lifecycle.stop(deadline);
         let (session, http) = tokio::join!(&mut self.session_task, &mut self.http_task);
@@ -158,6 +169,7 @@ impl OwnerLoop {
 
 struct ListeningServer {
     address: SocketAddr,
+    events: mpsc::Sender<SocketEvent>,
     lifecycle: Arc<Lifecycle>,
     task: JoinHandle<io::Result<()>>,
 }
@@ -166,6 +178,7 @@ impl ListeningServer {
     fn attach(self, session_task: JoinHandle<io::Result<()>>) -> GameServer {
         GameServer {
             address: self.address,
+            events: self.events,
             lifecycle: self.lifecycle,
             session_task,
             http_task: self.task,
@@ -192,7 +205,7 @@ where
     });
     let wake = Arc::new(Notify::new());
     let state = Arc::new(RequestState {
-        events,
+        events: events.clone(),
         identities,
         wake: Arc::clone(&wake),
         stop: lifecycle.stop.clone(),
@@ -216,6 +229,7 @@ where
         owner,
         ListeningServer {
             address,
+            events,
             lifecycle,
             task,
         },
@@ -232,6 +246,7 @@ enum SocketEvent {
     Connected(Client),
     Control { id: ClientId, control: Control },
     Disconnected(ClientId),
+    Missions(oneshot::Sender<serde_json::Value>),
 }
 
 impl SocketEvent {
@@ -569,6 +584,9 @@ fn drain(
                 if let Some(connection) = clients.remove(&id) {
                     session.disconnect(&connection.client);
                 }
+            }
+            Ok(SocketEvent::Missions(reply)) => {
+                let _ = reply.send(session.mission_snapshot());
             }
             Err(_) => break,
         }

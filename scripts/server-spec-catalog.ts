@@ -32,14 +32,17 @@ import { collectorSpec } from '../src/specs/npcs/collector';
 import { collectorDialog } from '../src/specs/dialog/collector';
 import { npcMovement } from '../src/specs/npc-movement';
 import { jumpGateDialog } from '../src/specs/dialog/jump-gate';
+import { itemSilhouettes } from '../src/specs/items/silhouettes';
 import { itemIds, itemSpecs } from '../src/specs/items/index';
+import { missionSpecs } from '../src/specs/missions/index';
+import type { CountRange } from '../src/specs/missions/types';
 import {
   moduleIds,
   moduleSpecs,
   stationModuleIds,
 } from '../src/specs/modules/index';
 import type { ModuleSpec } from '../src/specs/modules/types';
-import { shipSpecs } from '../src/specs/ships/index';
+import { shipSpecs, type ShipId } from '../src/specs/ships/index';
 import type { ShipSpec } from '../src/specs/ships/types';
 import type { StationSpec } from '../src/specs/stations/types';
 import { stationSpecs } from '../src/specs/stations/index';
@@ -65,6 +68,9 @@ import { simulationStep } from '../src/specs/simulation';
 import {
   asteroidDebris,
   minimumAsteroidLightFacing,
+  searchLightIntervals,
+  asteroidRefractiveIndex,
+  searchLightInset,
 } from '../src/specs/asteroid';
 import { startingCredits } from '../src/specs/player';
 import { updateTiers } from '../src/specs/update-tier';
@@ -88,6 +94,9 @@ import {
 const simulation = {
   asteroidDebris,
   minimumAsteroidLightFacing,
+  searchLightIntervals,
+  asteroidRefractiveIndex,
+  searchLightInset,
   physics,
   linearSlop,
   contactSpeedThreshold,
@@ -128,8 +137,18 @@ const catalog = {
   colors,
   paintColors,
   itemDefaults,
+  itemSilhouettes,
   itemIds,
   itemSpecs,
+  // Each server entry is a complete set of terms for one kind and difficulty.
+  // Keep this order stable so rearranging the authored keys cannot change a board.
+  missionSpecs: missionSpecs.flatMap(({ difficulties, ...spec }) =>
+    (['easy', 'medium', 'hard'] as const).map((difficulty) => ({
+      ...spec,
+      difficulty,
+      ...difficulties[difficulty],
+    })),
+  ),
   moduleIds,
   stationModuleIds,
   moduleSpecs: Object.fromEntries(
@@ -163,23 +182,139 @@ const catalog = {
 const unique = (values: readonly (number | string)[]) =>
   new Set(values).size === values.length;
 
+const positiveCount = (value: number) =>
+  Number.isSafeInteger(value) && value > 0;
+
+const validCountRange = ({ min, max }: CountRange) =>
+  positiveCount(min) && positiveCount(max) && min <= max;
+
+const validJumps = ({ min, max }: CountRange) =>
+  Number.isInteger(min) &&
+  Number.isInteger(max) &&
+  0 <= min &&
+  min <= max &&
+  max < sectorNames.length;
+
+const validChance = (chance: number) => chance >= 0 && chance <= 1;
+
+if (
+  missionSpecs.length !== 5 ||
+  !unique(missionSpecs.map(({ kind }) => kind)) ||
+  !missionSpecs.every((spec) => {
+    if (
+      !spec.longDescription.length ||
+      !spec.longDescription.every((text) => text.trim()) ||
+      !Object.values(spec.difficulties).every(
+        ({ jumps, timeLimitMinutes, reward: { amount, perJump } }) =>
+          validJumps(jumps) &&
+          positiveCount(timeLimitMinutes) &&
+          Number.isInteger(amount) &&
+          Number.isInteger(perJump) &&
+          amount >= 0 &&
+          perJump >= 0 &&
+          amount + perJump * sectorNames.length <= 0xffffffff,
+      )
+    ) {
+      return false;
+    }
+
+    switch (spec.kind) {
+      case 'fetch':
+        return Object.values(spec.difficulties).every(
+          ({ minerals, prospectDistance }) =>
+            positiveCount(prospectDistance) &&
+            minerals.length > 0 &&
+            unique(minerals.map(({ item }) => item)) &&
+            minerals.every(
+              ({ item, itemCount, jumps }) =>
+                item in itemSpecs &&
+                validCountRange(itemCount) &&
+                (!jumps || validJumps(jumps)),
+            ),
+        );
+
+      case 'bounty':
+        return (
+          spec.pirates.length > 0 &&
+          spec.pirates.every((name) => name.trim()) &&
+          Object.values(spec.difficulties).every(
+            ({ ship, patrolDistance: { min, max, fallbackMin } }) =>
+              ship in shipSpecs &&
+              0 < fallbackMin &&
+              fallbackMin <= min &&
+              min <= max &&
+              Number.isFinite(max),
+          )
+        );
+
+      case 'clear':
+        return Object.values(spec.difficulties).every(({ maxAsteroids }) =>
+          positiveCount(maxAsteroids),
+        );
+
+      case 'survey':
+        return Object.values(spec.difficulties).every(
+          ({ range, distance, asteroidCount, pirateChance, rates }) =>
+            positiveCount(range) &&
+            validCountRange(distance) &&
+            validCountRange(asteroidCount) &&
+            validChance(pirateChance) &&
+            Object.values(rates).every(
+              (rate) => Number.isSafeInteger(rate) && rate >= 0,
+            ),
+        );
+
+      case 'delivery':
+        return Object.values(spec.difficulties).every(
+          ({ shipments, pirateChance }) =>
+            validChance(pirateChance) &&
+            shipments.length > 0 &&
+            shipments.every(
+              ({ item, title, purpose, slots, bonus, riskPremium }) =>
+                item in itemSpecs &&
+                title.trim() &&
+                purpose.trim() &&
+                validCountRange(slots) &&
+                (bonus === undefined || positiveCount(bonus)) &&
+                (riskPremium === undefined || positiveCount(riskPremium)),
+            ),
+        );
+    }
+  })
+) {
+  throw new Error('Invalid mission specs');
+}
+
+function validLoadout(
+  ship: ShipSpec,
+  loadout: Readonly<ShipSpec['initialLoadout']> = ship.initialLoadout,
+) {
+  const mounts = ship.hullSegments.flatMap((segment) => segment.mounts ?? []);
+
+  return (
+    unique(loadout.map((entry) => entry.mount)) &&
+    loadout.every(
+      ({ mount, module }) =>
+        Number.isInteger(mount) &&
+        mounts[mount]?.some((point) => point.fits.includes(module)),
+    )
+  );
+}
+
 if (
   !unique(moduleIds) ||
   !unique(itemIds) ||
   !itemIds.every((id, index) => itemSpecs[id].resource === index) ||
   !moduleIds.every((id) => id in moduleSpecs) ||
-  !Object.values(shipSpecs).every((ship: ShipSpec) => {
-    const mounts = ship.hullSegments.flatMap((segment) => segment.mounts ?? []);
-
-    return (
-      unique(ship.initialLoadout.map((entry) => entry.mount)) &&
-      ship.initialLoadout.every(
-        ({ mount, module }) =>
-          Number.isInteger(mount) &&
-          mounts[mount]?.some((point) => point.fits.includes(module)),
-      )
-    );
-  }) ||
+  !Object.values(shipSpecs).every((ship) => validLoadout(ship)) ||
+  !Object.entries(pirateSpec.bountyLoadouts).every(
+    ([id, options]) =>
+      options.length > 0 &&
+      options.every(
+        (loadout) =>
+          loadout.length > 0 && validLoadout(shipSpecs[id as ShipId], loadout),
+      ),
+  ) ||
   ![...Object.values(shipSpecs), ...Object.values(stationSpecs)].every(
     (craft: ShipSpec | StationSpec) =>
       craft.hullSegments.every(

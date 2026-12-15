@@ -56,6 +56,7 @@ fn survey_keeps_sleeping_fragments_and_forgets_destroyed_sources() {
     let destroyed = |asteroid_id| SimulationEvent::AsteroidDestroyed {
         asteroid_id,
         source_id,
+        debris: false,
         by: 0,
         contents: Vec::new(),
     };
@@ -378,5 +379,61 @@ fn check_miner_reacquires_ore(distance_scale: f64, time_to_reacquire: f64, free_
     assert_eq!(fixture.ship(ship_id).total_repair_cost(), 0.0);
     if let Some(id) = competing_ore {
         assert!(fixture.running.world.entity(id).is_some());
+    }
+}
+
+#[test]
+fn a_miner_cannot_record_seams_through_loose_cargo() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let ship_id = fixture.new_player(Vector::ZERO);
+    let mut miner =
+        miner::Controller::restore(ship_id, fixture.players[0].observer_id, Default::default());
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let ship = fixture.ship_mut(ship_id);
+    ship.craft.object.rotation = 0.0;
+    let lamp = ship
+        .craft
+        .mounts
+        .iter_mut()
+        .filter_map(|mount| mount.module.as_mut())
+        .find(|module| module.spec.behavior == "searchLight")
+        .unwrap()
+        .parts
+        .last_mut()
+        .unwrap();
+    lamp.activation_progress = 1.0;
+    let lens = lamp.position;
+    let world = &mut fixture.running.world;
+    let rock = world.ids.entity();
+    add_rock(
+        world,
+        Some(rock),
+        AsteroidProperties {
+            object: ObjectProperties {
+                position: lens + Vector::new(300.0, 0.0),
+                radius: Some(50.0),
+                ..Default::default()
+            },
+            contents: vec![2],
+            ..Default::default()
+        },
+    );
+    let cargo = world.ids.entity();
+    add_mined_gold(
+        world,
+        cargo,
+        ObjectProperties {
+            position: lens + Vector::new(25.0, 0.0),
+            ..Default::default()
+        },
+    );
+    for visible in [false, true] {
+        if visible {
+            fixture.running.world.remove_entity(cargo);
+        }
+        let access = WorldAccess::new(fixture.context(), &mut npcs.access);
+        miner.observe_illuminated_ore(access.live_ship(ship_id).unwrap(), &access, &catalog);
+        assert_eq!(miner.survey.sources.contains_key(&rock), visible);
     }
 }

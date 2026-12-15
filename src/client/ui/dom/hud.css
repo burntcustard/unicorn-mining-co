@@ -1,12 +1,15 @@
 @layer components {
   .hud {
     --ui-color: #e6f;
-    --hud-heading-height: 88px;
     display: grid;
     gap: 12px;
     padding: 24px 20px 20px;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    grid-template-rows: var(--hud-heading-height) auto minmax(0, 1fr) auto auto;
+    grid-template-rows: 88px auto minmax(0, 1fr) auto auto;
+
+    &:has(.hud-mission:not([hidden])) {
+      grid-template-rows: 88px auto auto minmax(0, 1fr) auto auto;
+    }
   }
 
   .hud-panels {
@@ -23,7 +26,7 @@
     min-width: 300px;
     max-height: 100%;
     overflow-y: auto;
-    grid-area: 3 / 1;
+    grid-area: -4 / 1;
     place-self: start;
     font: 0.6875rem / 1.4 monospace;
   }
@@ -36,9 +39,9 @@
   .hud-credits,
   .hud-sector {
     align-content: center;
-    height: var(--hud-heading-height);
+    height: 88px;
     padding-block: 8px 6px;
-    padding-inline: calc(20px - var(--ui-border-width));
+    padding-inline: 18px;
   }
 
   .hud-credits {
@@ -46,7 +49,7 @@
   }
 
   .hud-stores {
-    grid-area: 5 / 1 / 6 / -1;
+    grid-area: -2 / 1 / -1 / -1;
     justify-self: start;
     position: relative;
     isolation: isolate;
@@ -213,7 +216,7 @@
   }
 
   .hud-modules {
-    grid-area: 4 / 1 / 5 / -1;
+    grid-area: -3 / 1 / -2 / -1;
     justify-self: start;
     width: max-content;
     max-width: 100%;
@@ -248,8 +251,29 @@
     font-weight: bold;
   }
 
+  .chat-panel,
+  .hud-mission {
+    grid-column: 1;
+    place-self: start;
+    width: min(24rem, 100%);
+  }
+
+  .hud-mission {
+    grid-row: 3;
+
+    & [data-mission-title]::before {
+      content: '';
+      display: inline-block;
+      width: 0.6rem;
+      height: 0.6rem;
+      margin-right: 0.6rem;
+      border: 2px solid currentColor;
+      rotate: 45deg;
+    }
+  }
+
   .hud-target {
-    grid-area: 2 / 3 / 4 / 4;
+    grid-area: 2 / 3 / -3 / 4;
     width: clamp(220px, 26vw, 360px);
     max-height: 45vh;
     overflow: auto;
@@ -262,11 +286,10 @@
 
   .hud-map {
     grid-column: 3;
-    grid-row: 3 / span 3;
+    grid-row: 3 / -1;
     place-self: end;
-    --map-size: clamp(160px, 21vw, 300px);
     position: relative;
-    width: var(--map-size);
+    width: clamp(160px, 21vw, 300px);
     padding: 0;
     transition: width 0.1s ease 0.1s;
   }
@@ -274,7 +297,7 @@
   .hud-map-expanded {
     grid-column: 1 / -1;
     transition-delay: 0s;
-    width: calc(var(--map-size) * 2);
+    width: clamp(320px, 42vw, 600px);
     z-index: 1;
     pointer-events: auto;
   }

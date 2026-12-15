@@ -53,6 +53,7 @@ export const protocolTags = [
   'thrustBooster',
   'leave',
   'galacticMap',
+  'missions',
 ];
 
 /**

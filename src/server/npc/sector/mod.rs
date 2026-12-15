@@ -9,10 +9,12 @@ use crate::simulation::streaming::StreamingRegions;
 use crate::simulation::world::Entity;
 use crate::specs::Catalog;
 use crate::utilities::seeded_random::SeededRandom;
+use crate::utilities::vector::Vector;
 
 use crate::npc::roles::collector::CollectorDispatch;
 use crate::npc::roles::collector::Controller;
 use crate::npc::roles::marauder::{self};
+pub(crate) use crate::npc::roles::pirate::Bounty;
 use crate::npc::roles::pirate::{self};
 
 use crate::npc::roles::miner;
@@ -30,6 +32,8 @@ mod benchmark_access;
 
 #[cfg(test)]
 mod persistence_tests;
+
+#[derive(Default)]
 pub struct NpcPlayer {
     pub account: String,
     pub display_name: String,
@@ -39,6 +43,8 @@ pub struct NpcPlayer {
     pub connected: bool,
     pub encounter_after: u64,
     pub in_sector: bool,
+    pub bounty: Option<Bounty>,
+    pub mission_raid: Option<Vector>,
 }
 
 pub struct NpcMessage {
@@ -69,6 +75,10 @@ pub struct SectorNpcs {
 }
 
 impl SectorNpcs {
+    pub fn pirate_dispatch_due(&self, tick: u64) -> bool {
+        tick >= self.pirates.dispatch_at
+    }
+
     pub fn references_player(&self, account: &str, observer: i64) -> bool {
         self.pirates.references_player(account, observer)
     }
@@ -93,6 +103,7 @@ impl SectorNpcs {
                 launch_miners: catalog.miner_spec.enabled,
                 shared_planning: false,
                 messages: Vec::new(),
+                sold_dispatches: Vec::new(),
                 dialog_random: SeededRandom::new(f64::from(uuid::Uuid::new_v4().as_u128() as u32)),
                 #[cfg(feature = "benchmark-fixtures")]
                 benchmark_miner_positions: Vec::new(),
@@ -106,12 +117,13 @@ impl SectorNpcs {
         self.access.launch_miners = enabled;
     }
 
-    pub fn dispatch(&mut self, world: NpcWorld<'_>) {
+    /// Return pilots intercepted this tick so their contracts can record the encounter.
+    pub fn dispatch(&mut self, world: NpcWorld<'_>) -> Vec<i64> {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut access = WorldAccess::new(world, &mut self.access);
         access.miners =
             (access.state.launch_miners || !self.miners.is_empty()).then_some(&mut self.miners);
-        self.pirates.dispatch(&catalog, &mut access);
+        let intercepted = self.pirates.dispatch(&catalog, &mut access);
         let miners = access.miners.take();
         access.collectors = Some(&mut self.collectors);
         self.collector_dispatch
@@ -128,6 +140,7 @@ impl SectorNpcs {
                 &mut self.miner_launches,
             );
         }
+        intercepted
     }
 
     pub fn update(&mut self, world: NpcWorld<'_>) {

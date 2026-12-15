@@ -34,12 +34,25 @@ impl OreLoad {
         self.slots.saturating_sub(self.loose)
     }
 
-    pub(super) fn enough_observed(&self, source: i64) -> bool {
-        self.observed(source) >= self.mining_space()
+    pub(super) fn survey_goal(&self, capacity: usize, next_trip: bool) -> usize {
+        // Look for the last third of a load as the horn opens the rock.
+        // When scouting for a return trip, the current hold may be nearly full.
+        let batch = capacity - capacity / 3;
+        if next_trip {
+            batch
+        } else {
+            batch.min(self.mining_space())
+        }
     }
 
     pub(super) fn observed(&self, source: i64) -> usize {
         self.waiting.get(&source).copied().unwrap_or(0)
+    }
+
+    pub(super) fn poor_prospect(&self, source: i64, unseen: usize) -> bool {
+        // Estimate one more item per unseen section when deciding whether
+        // to keep scanning. Only observed ore counts toward a cut.
+        (self.observed(source) + unseen) * 2 <= self.mining_space()
     }
 
     pub(super) fn started(&self, source: i64) -> bool {
@@ -867,6 +880,13 @@ impl Controller {
                 // Limit the preference for resuming a batch to four ship radii.
                 let pending = pending_by_source.get(&rock.source_id).copied().unwrap_or(0);
                 let waiting = pending.min(5) as f64 * 0.8;
+                // Mixed rock holds fewer items. Favor shallow seams there
+                // since fewer later cuts will benefit from opening a deep one.
+                let depth_cost = if rock.object.resource.is_some_and(|ore| ore > 3) {
+                    3.5
+                } else {
+                    2.0
+                };
                 self.known_seams(rock, catalog)
                     .filter_map(move |(local, contents)| {
                         let price = ore_value(contents, catalog);
@@ -886,7 +906,7 @@ impl Controller {
                         // cutting approach. Keep the sale-value preference small.
                         let route_cost = distance
                             + turning
-                            + super::clearance::seam_depth(rock, local) * 2.0
+                            + super::clearance::seam_depth(rock, local) * depth_cost
                             + if covered {
                                 motion.model_radius * 2.5
                             } else {
@@ -1040,7 +1060,7 @@ mod tests {
             rocks: Vec::new(),
             loose: 3,
         };
-        assert!(load.enough_observed(10));
+        assert!(load.observed(10) >= load.survey_goal(12, false));
         assert_eq!(load.mining_space(), 1);
         assert!(!load.enough_loose());
         load.loose = 4;
@@ -1050,6 +1070,27 @@ mod tests {
         load.slots -= 1;
         load.loose -= 1;
         assert!(load.enough_loose());
+    }
+
+    #[test]
+    fn partial_survey_estimates_do_not_count_as_observed_ore() {
+        let mut load = OreLoad {
+            slots: 12,
+            released_by_source: HashMap::new(),
+            waiting: [(10, 4), (11, 7)].into(),
+            rocks: Vec::new(),
+            loose: 0,
+        };
+        assert_eq!(load.survey_goal(12, false), 8);
+        assert!(load.poor_prospect(10, 2));
+        assert!(!load.poor_prospect(10, 3));
+        assert_eq!(load.observed(10), 4);
+        assert_eq!(load.mining_space(), 12);
+        assert!(!load.enough_loose());
+        load.loose = 5;
+        assert!(!load.poor_prospect(10, 2));
+        assert_eq!(load.survey_goal(12, false), 7);
+        assert_eq!(load.survey_goal(12, true), 8);
     }
 
     fn square(x: f64, half: f64) -> ShapeOutline {
@@ -1079,6 +1120,48 @@ mod tests {
             &Catalog::load().unwrap(),
             &mut AsteroidOutlines::default(),
         )
+    }
+
+    #[test]
+    fn a_shallower_seam_is_worth_a_longer_approach_in_mixed_rock() {
+        use crate::npc::sector::SectorNpcs;
+        use crate::npc::sector::world_access::WorldAccess;
+        use crate::npc::test_support::{Fixture, ship_motion};
+        use crate::simulation::world::EntityKind;
+        use std::sync::Arc;
+
+        let catalog = Arc::new(Catalog::load().unwrap());
+        let gold = catalog.item_specs["gold"].resource;
+        let motion = ship_motion(&catalog);
+        let segment = |x| AsteroidSegment {
+            contents: vec![gold],
+            health: 8.0,
+            max_health: 8.0,
+            mass: 20.0,
+            outline: square(x, 3.0),
+        };
+        // The far seam adds 20 m of travel but saves 8 m of drilling.
+        for (resource, expected) in [(gold, -6.0), (4, 14.0)] {
+            let mut fixture = Fixture::new(Arc::clone(&catalog));
+            let mut miner = Controller::restore(1, 2, Default::default());
+            let mut asteroid = rock(10, Some(vec![segment(-6.0), segment(14.0)]));
+            asteroid.object.position.x = 300.0;
+            asteroid.object.resource = Some(resource);
+            for x in [-6.0, 14.0] {
+                miner.survey.record(&asteroid, Vector::new(x, 0.0), true);
+            }
+            fixture
+                .running
+                .world
+                .add_entity(EntityKind::Asteroid(Box::new(asteroid)), false);
+            let mut npcs = SectorNpcs::new(0, &catalog);
+            let access = WorldAccess::new(fixture.context(), &mut npcs.access);
+            let load = miner.ore_load(&access, motion, 12, &catalog);
+            let (_, seam) = miner
+                .asteroid_target(&access, motion, &catalog, &load, None, 0.0)
+                .unwrap();
+            assert_eq!(seam.x, expected);
+        }
     }
 
     #[test]
@@ -1303,7 +1386,10 @@ mod tests {
         let mut scan = ScanApproach::default();
         assert!(!scan.stalled(7, 500.0, None, 0.0));
         assert!(!scan.stalled(7, 475.0, None, 6.0));
+        assert!(!scan.has_aimed_at(7));
         assert!(!scan.stalled(7, 245.0, Some((2.0, 8)), 12.0));
+        assert!(scan.has_aimed_at(7));
+        assert!(!scan.has_aimed_at(8));
         assert!(!scan.stalled(7, 245.0, Some((1.7, 8)), 18.0));
         assert!(!scan.stalled(7, 245.0, Some((1.9, 7)), 25.0));
         assert!(scan.stalled(7, 245.0, Some((1.86, 7)), 33.1));

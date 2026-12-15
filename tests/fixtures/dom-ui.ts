@@ -20,6 +20,11 @@ import {
   hangarState,
   setHangarActionDispatcher,
 } from '../../src/client/network/hangar-actions';
+import {
+  missionState,
+  setMissionActionDispatcher,
+} from '../../src/client/network/mission-actions';
+import type { MissionOffer } from '../../src/client/protocol/network';
 import { shipSpecsById, type ShipId } from '../../src/specs/ships';
 import { corralShipOffers } from '../../src/specs/stations/market';
 import { Station } from '../../src/client/objects/station.ts';
@@ -30,6 +35,7 @@ import {
   diamond,
   gold,
   opal,
+  supplies,
 } from '../../src/specs/items';
 import { pirateDialog } from '../../src/specs/dialog/pirate';
 import { cloneEntity } from '../../src/client/simulation/world-state';
@@ -208,7 +214,17 @@ export const checkChat = () => {
   const release = panel.querySelector<HTMLButtonElement>('.cargo-release')!;
   const releaseRequiresCargo = release.disabled;
 
-  ship.cargoContents.push(new Item(diamond));
+  const assigned = new Item(diamond);
+  const previousMissions = missionState.active;
+
+  missionState.active = [
+    {
+      ...missions.find(({ id }) => id === 'courier-1')!,
+      targets: [assigned.id],
+    },
+  ];
+
+  ship.cargoContents.push(assigned);
   chat.update(undefined, true);
   release.click();
   const releaseRequiresDemand =
@@ -269,12 +285,18 @@ export const checkChat = () => {
 
   release.click();
 
-  ship.cargoContents = [
-    new SearchLight(),
-    new Item(autogunAmmo, { rounds: 117 }),
-  ];
+  missionState.active = previousMissions;
+  ship.cargoContents = [new SearchLight()];
   chat.update(undefined, true);
-  const releaseKeepsModulesAndOpenedAmmo =
+  const releaseAllowsModules = !release.disabled && controls.cargoRelease;
+
+  ship.cargoContents = [new Item(autogunAmmo, { rounds: 117 })];
+  chat.update(undefined, true);
+  const releaseAllowsOpenedAmmo = !release.disabled && controls.cargoRelease;
+
+  ship.cargoContents = [];
+  chat.update(undefined, true);
+  const releaseStopsWhenEmpty =
     release.disabled &&
     !controls.cargoRelease &&
     release.ariaPressed === 'false';
@@ -756,7 +778,9 @@ export const checkChat = () => {
     ['releaseEndsWithDemand', releaseEndsWithDemand],
     ['releaseStopsWithoutDemand', releaseStopsWithoutDemand],
     ['releaseAction', releaseAction],
-    ['releaseKeepsModulesAndOpenedAmmo', releaseKeepsModulesAndOpenedAmmo],
+    ['releaseAllowsModules', releaseAllowsModules],
+    ['releaseAllowsOpenedAmmo', releaseAllowsOpenedAmmo],
+    ['releaseStopsWhenEmpty', releaseStopsWhenEmpty],
     ['releaseAllowsUnopenedAmmo', releaseAllowsUnopenedAmmo],
     ['reboundReleaseKey', reboundReleaseKey],
     ['onlyHoldModeVisible', onlyHoldModeVisible],
@@ -838,6 +862,170 @@ player.ship.dockedTo = station.id;
 setCraftActionDispatcher((ship, action) =>
   ship.applyDockAction(action, player),
 );
+
+const baseMission = {
+  faction: 'Unicorn Mining Co.',
+  minutesLeft: 60,
+  progress: '',
+  canComplete: false,
+  item: '',
+};
+
+const missions: MissionOffer[] = [
+  {
+    ...baseMission,
+    id: 'fetch-1',
+    kind: 'fetch',
+    item: 'gold',
+    title: 'Gold requisition',
+    shortDescription: 'Mine 8 gold and return to Corral-5.',
+    description:
+      'Mine 8 gold in Axius and return to Corral-5 in Axius. Use Complete mission or sell the ore in Trade. The reward is in addition to the sale price.',
+    sector: 'Axius',
+    jumps: 0,
+    difficulty: 'Easy',
+    reward: 300,
+  },
+  {
+    ...baseMission,
+    id: 'bounty-1',
+    kind: 'bounty',
+    title: 'Bounty: Silas Rook',
+    shortDescription: 'Hunt the pirate in the asteroid field.',
+    description:
+      'The pirate Silas Rook patrols the marked asteroid field in Mentor. Destroy their ship to claim the bounty.',
+    sector: 'Mentor',
+    jumps: 1,
+    difficulty: 'Medium',
+    reward: 850,
+  },
+  {
+    ...baseMission,
+    id: 'deliver-1',
+    kind: 'delivery',
+    item: 'supplies',
+    title: 'Mining supplies',
+    shortDescription: 'Deliver to Corral-6. 8 cargo slots.',
+    description: [
+      'The mining crew at Corral-6 in Mentor needs fresh drill heads before its next shift.',
+      'Deliver the supplies to Corral-6 at 11736 / -6591. Accepting uses 8 cargo slots. Keep the full shipment together.',
+      'Sell the shipment through Missions or Trade. The mining crew pays the reward on receipt of the full shipment.',
+    ].join('\n\n'),
+    cargoSlots: 8,
+    sector: 'Mentor',
+    jumps: 1,
+    difficulty: 'Medium',
+    reward: 430,
+  },
+  {
+    ...baseMission,
+    id: 'survey-1',
+    kind: 'survey',
+    title: 'Field survey',
+    shortDescription: 'Scan 8 asteroids in the marked field.',
+    description:
+      'Fly within 100m of the field center at −7,190 / −4,060 in Dolon. Scan the 8 marked asteroids with your searchlight, then return to Corral-5.',
+    sector: 'Dolon',
+    jumps: 2,
+    difficulty: 'Hard',
+    reward: 650,
+  },
+  {
+    ...baseMission,
+    id: 'clear-1',
+    kind: 'clear',
+    title: 'Clear shipping lane',
+    shortDescription: 'Destroy 8 whole asteroids.',
+    description:
+      'Clear 8 whole asteroids from the marked field between Corral-5 and the jump gate in Axius. Each asteroid counts once, when its last piece is destroyed.',
+    sector: 'Axius',
+    jumps: 0,
+    difficulty: 'Easy',
+    reward: 200,
+  },
+  {
+    ...baseMission,
+    id: 'courier-1',
+    kind: 'delivery',
+    item: 'diamond',
+    title: 'Courier diamond',
+    shortDescription: 'Take a diamond to Corral-6.',
+    description: 'The assay office needs the exact diamond issued here.',
+    cargoSlots: 1,
+    sector: 'Mentor',
+    jumps: 1,
+    difficulty: 'Medium',
+    reward: 230,
+  },
+];
+
+let availableMissions = missions.slice(0, 5);
+
+export const missionBatch = (...ids: string[]) => {
+  availableMissions = missions.filter(({ id }) => ids.includes(id));
+  missionState.offers = availableMissions;
+  ui.current.update();
+};
+
+setMissionActionDispatcher(({ command, missionId }) => {
+  const active = missionState.active;
+  const index = active.findIndex((mission) => mission.id === missionId);
+
+  if (command === 'ACCEPT') {
+    const offer = availableMissions.find(
+      (mission) => mission.id === missionId,
+    )!;
+
+    availableMissions = availableMissions.filter((entry) => entry !== offer);
+    const cargo = Array.from(
+      { length: offer.cargoSlots ?? 0 },
+      () => new Item(offer.item === 'diamond' ? diamond : supplies),
+    );
+
+    active.unshift({
+      ...offer,
+      minutesLeft: 46,
+      targets: cargo.map(({ id }) => id),
+      progress: cargo.length
+        ? 'Deliver to Corral-6 in Mentor - 1 jump'
+        : offer.shortDescription,
+    });
+
+    player.ship.cargoContents.push(...cargo);
+  } else if (command === 'TRACK') {
+    active.unshift(...active.splice(index, 1));
+  } else if (command === 'ABANDON' || command === 'COMPLETE') {
+    const [removed] = active.splice(index, 1);
+
+    if (removed.kind === 'delivery') {
+      player.ship.cargoContents = player.ship.cargoContents.filter(
+        (object) => !removed.targets?.includes(object.id),
+      );
+    }
+  }
+
+  missionState.offers = availableMissions;
+  missionState.busy = false;
+});
+
+export const setMissionTick = (tick: number) => {
+  player.ship.world!.tick = tick;
+  ui.current.update();
+};
+
+export const readyMission = (missionId: string) => {
+  const mission = missionState.active.find(({ id }) => id === missionId)!;
+
+  mission.canComplete = true;
+  mission.progress = 'Ready to complete at this station';
+  ui.current.update();
+};
+
+export const missionStatus = (busy: boolean, error = '') => {
+  missionState.busy = busy;
+  missionState.error = error;
+  ui.current.update();
+};
 
 setHangarActionDispatcher(({ command, shipId, value }) => {
   const ship = player.ships.find((ship) => ship.id === shipId);
@@ -1777,6 +1965,17 @@ export const fuelState = () => [
 ];
 
 export { clearNotifications, saveHideUi };
+
+export const showSaleAfterWarning = () => {
+  showNotification({ heading: 'Warning', type: 'warning' });
+
+  showNotification({
+    heading: 'Cargo Hatch',
+    surtitle: 'Sold:',
+    creditChange: 120,
+    type: 'success',
+  });
+};
 
 export const showNotificationSamples = (countdown = false) => {
   showNotification({ heading: 'Warning', type: 'warning' });
@@ -2919,6 +3118,45 @@ export const checkHud = () => {
       getComputedStyle(panel).opacity === '1',
   );
 
+  const missionPanel = element.querySelector<HTMLElement>('.hud-mission')!;
+  const hiddenWithoutMission = missionPanel.hidden;
+  const targetMission = element.querySelector<HTMLElement>(
+    '[data-target-mission]',
+  )!;
+  const courier = missions.find(({ id }) => id === 'courier-1')!;
+
+  missionState.active = [
+    {
+      ...missions[2],
+      progress: 'Deliver the sealed cargo to Corral-6 in Mentor',
+      waypoint: Vec.add(ship.position, Vec.create(3000, 4000)),
+    },
+    { ...courier, targets: [target.id] },
+  ];
+
+  update(options);
+  const activeMission =
+    !missionPanel.hidden &&
+    text('[data-mission-title]') === 'Mining supplies (5km)' &&
+    text('[data-mission-progress]') === missionState.active[0].progress;
+  const assignedDiamond =
+    targetMission.getClientRects().length > 0 &&
+    targetMission.textContent.includes('Mission critical') &&
+    text('[data-delivery-title]') === courier.title &&
+    text('[data-value]') === '80$';
+
+  update({ ...options, target: new Item(diamond) });
+  const ordinaryDiamond = targetMission.hidden;
+
+  update(options);
+  const reselectedDiamond = !targetMission.hidden;
+
+  missionState.active = [];
+  update(options);
+  const deliveryCleared = reselectedDiamond && targetMission.hidden;
+  const missionHud =
+    hiddenWithoutMission && activeMission && missionPanel.hidden;
+
   hud.destroy();
 
   const mapRequests: number[] = [];
@@ -3043,6 +3281,10 @@ export const checkHud = () => {
     ['compactModuleControls', compactModuleControls],
     ['storeTooltips', storeTooltips],
     ['sharedPanels', sharedPanels],
+    ['missionHud', missionHud],
+    ['assignedDiamond', assignedDiamond],
+    ['ordinaryDiamond', ordinaryDiamond],
+    ['deliveryCleared', deliveryCleared],
     ['rebinding', rebinding],
     ['activation', activation],
     ['powerChanges', powerChanges],

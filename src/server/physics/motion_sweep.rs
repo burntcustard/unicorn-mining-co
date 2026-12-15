@@ -38,7 +38,12 @@ impl Sweep {
     pub fn rotation0(&mut self) -> RotValue {
         if self.trig_angle != self.a0 {
             self.trig_angle = self.a0;
-            self.rotation0 = RotValue::new(self.a0);
+            // The end of the previous step is usually the next starting pose.
+            self.rotation0 = if self.transform_angle.to_bits() == self.a0.to_bits() {
+                self.transform_rotation
+            } else {
+                RotValue::new(self.a0)
+            };
         }
         self.rotation0
     }

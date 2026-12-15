@@ -266,7 +266,7 @@ assert.deepEqual(debugPanel.textContent.split('\n'), [
   'State: collecting',
   'Visible NPCs: 2',
 ]);
-const progress = 'Ore freed 3 · collected 2 · sold 1';
+const progress = 'Ore freed 3   Collected 2   Sold 1';
 
 runInNewContext(
   npcBrowserCall(installNPCCamera, {

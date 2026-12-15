@@ -7,6 +7,18 @@ use crate::npc::roles::collector::{PickupItem, StationDispatch};
 use crate::npc::sector::world_access::WorldAccess;
 use crate::npc::sector::{NpcWorld, SectorNpcs};
 use crate::utilities::vector::Vector;
+#[cfg(feature = "test-fixtures")]
+use crate::{
+    npc::sector::flight_context::AttackContextOptions,
+    npc::shared::{
+        combat_flight::{AttackOptions, attack_weapon},
+        docking::DockingGuide,
+        pilot::{Movement, Pilot},
+    },
+    objects::ship::Ship,
+    protocol::{Input, StationDescription},
+    simulation::{running_world::RunningWorld, streaming::StreamingRegions, world::Entity},
+};
 
 #[cfg(feature = "benchmark-fixtures")]
 use crate::npc::roles::miner;
@@ -14,6 +26,81 @@ use crate::npc::roles::miner;
 use crate::npc::roles::pirate;
 
 impl SectorNpcs {
+    #[cfg(feature = "test-fixtures")]
+    pub(crate) fn benchmark_attack(
+        &mut self,
+        running: &RunningWorld,
+        ship: &Ship,
+        target_id: i64,
+        pilot: &mut Pilot,
+    ) -> Input {
+        let catalog = &running.world.catalog;
+        let context = self.access.attack_context(
+            running,
+            AttackContextOptions {
+                ship_id: ship.craft.object.id,
+                target_id,
+                pass_distance: 0.0,
+            },
+        );
+        let target = context.target.unwrap();
+        let in_range =
+            context.ship.position.distance(target.position) < catalog.module_specs["laser"].reach;
+        let (thrust, turn, fire) = pilot.attack(
+            context,
+            target,
+            AttackOptions {
+                pass_distance: 0.0,
+                aim_tolerance: catalog.pirate_spec.aim_tolerance,
+                weapon: attack_weapon(ship),
+                aim_prediction_time: 0.0,
+                can_fire: in_range,
+            },
+        );
+        Input {
+            thrust,
+            turn,
+            // Let the turret track while the fixed lasers turn toward the target.
+            fire: fire || (in_range && ship.stored_power > ship.power_rates().capacity * 0.5),
+            target_id: Some(target_id),
+            laser_active: true,
+            ..Default::default()
+        }
+    }
+
+    /// Compute controls for a player without inserting an NPC or submitting any inputs.
+    #[cfg(feature = "test-fixtures")]
+    pub(crate) fn benchmark_steer(
+        &mut self,
+        running: &mut RunningWorld,
+        regions: &mut StreamingRegions<Entity>,
+        id: i64,
+        pilot: &mut Pilot,
+        movement: &Movement,
+        dock: Option<(&mut DockingGuide, i64)>,
+    ) -> Input {
+        let world = NpcWorld {
+            running,
+            regions,
+            players: &mut [],
+            next_observer_id: &mut 0,
+            inputs: &mut Default::default(),
+        };
+        let mut access = WorldAccess::new(world, &mut self.access);
+        let approach;
+        let movement = if let Some((guide, station)) = dock {
+            let home = StationDescription {
+                position: movement.position,
+                ..Default::default()
+            };
+            approach = access.return_movement(id, &home, station, guide);
+            &approach
+        } else {
+            movement
+        };
+        access.flight_input(id, pilot, movement, None, movement.collect)
+    }
+
     #[cfg(feature = "benchmark-fixtures")]
     pub(crate) fn benchmark_roster(
         &self,

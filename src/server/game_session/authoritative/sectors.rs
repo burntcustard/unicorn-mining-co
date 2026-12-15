@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
@@ -10,7 +10,8 @@ use crate::game_session::sector_transit::{
     eligible_gate_access, gate_chat, portal, request_destination_opening, transfer_player,
 };
 use crate::game_session::world_checkpoint::WorldCheckpoint;
-use crate::npc::sector::{NpcPlayer, NpcWorld, SectorNpcs};
+use crate::npc::sector::{Bounty, NpcPlayer, NpcWorld, SectorNpcs};
+use crate::objects::mission::Mission;
 use crate::protocol::{GalacticMap, GalacticMapSector, ServerControl};
 use crate::replication::ReplicationView;
 use crate::replication::snapshot_writer::SnapshotBatch;
@@ -42,6 +43,9 @@ pub(super) struct SectorRuntime {
     #[cfg(feature = "benchmark-fixtures")]
     pub(super) miner_watch: Option<(i64, Simulation)>,
     pub(super) pirate_cooldowns: BTreeMap<String, u64>,
+    pub(super) offer_round: u64,
+    pub(super) station_offers: HashMap<i64, Vec<Mission>>,
+    pub(super) retired_offers: BTreeSet<String>,
     traffic: PortalTraffic,
     effects: PortalEffects,
 }
@@ -84,6 +88,9 @@ impl SectorRuntime {
             #[cfg(feature = "benchmark-fixtures")]
             miner_watch: None,
             pirate_cooldowns: BTreeMap::new(),
+            offer_round: 0,
+            station_offers: HashMap::new(),
+            retired_offers: BTreeSet::new(),
             traffic: PortalTraffic::default(),
             effects: PortalEffects::default(),
         })
@@ -111,8 +118,8 @@ pub(super) struct Sectors {
     seed: f64,
     store_changes: bool,
     catalog: Arc<Catalog>,
-    map: SectorMap,
-    runtimes: Vec<Option<SectorRuntime>>,
+    pub(super) map: SectorMap,
+    pub(super) runtimes: Vec<Option<SectorRuntime>>,
     region_budget: Arc<ColdRegionBudget>,
 }
 
@@ -295,22 +302,12 @@ impl AuthoritativeSession {
     }
 
     pub(super) fn prepare_npc_players(&mut self, sector: usize) {
-        let accounts = self.accounts.values();
-        let mut count = 0;
-        for account in accounts {
-            if count == self.npc_players.len() {
-                self.npc_players.push(NpcPlayer {
-                    account: String::new(),
-                    display_name: String::new(),
-                    observer_id: 0,
-                    ship_id: 0,
-                    ship_dead: false,
-                    connected: false,
-                    encounter_after: 0,
-                    in_sector: false,
-                });
-            }
-            let player = &mut self.npc_players[count];
+        let runtime = &self.sectors[sector];
+        let sector_id = &runtime.sector.id;
+        let dispatch = runtime.npcs.pirate_dispatch_due(runtime.running.world.tick);
+        self.npc_players
+            .resize_with(self.accounts.len(), NpcPlayer::default);
+        for (account, player) in self.accounts.values().zip(&mut self.npc_players) {
             if player.observer_id != account.player_number {
                 player.account.clone_from(&account.player_id);
                 player.display_name.clone_from(&account.name);
@@ -324,9 +321,36 @@ impl AuthoritativeSession {
             player.connected = account.socket.is_some();
             player.encounter_after = account.encounter_after;
             player.in_sector = account.sector == sector;
-            count += 1;
+            let active = player.in_sector && account.playing && player.connected;
+            player.mission_raid = (active && dispatch)
+                .then(|| {
+                    let position = runtime
+                        .running
+                        .world
+                        .entity(account.ship_id)?
+                        .model
+                        .object()
+                        .position;
+                    account
+                        .missions
+                        .mission_raid(sector_id, &self.sectors.map, position)
+                })
+                .flatten();
+            let bounty = active.then(|| account.missions.bounty(sector_id)).flatten();
+            if bounty
+                != player
+                    .bounty
+                    .as_ref()
+                    .map(|b| (b.name.as_str(), b.ship.as_str(), b.field, b.loadout))
+            {
+                player.bounty = bounty.map(|(name, ship, field, loadout)| Bounty {
+                    name: name.into(),
+                    ship: ship.into(),
+                    field,
+                    loadout,
+                });
+            }
         }
-        self.npc_players.truncate(count);
     }
 
     pub(super) fn run_npcs(&mut self, index: usize, phase: NpcPhase) {
@@ -338,8 +362,9 @@ impl AuthoritativeSession {
             next_observer_id: &mut self.next_player_number,
             inputs: &mut self.inputs,
         };
+        let mut intercepted = Vec::new();
         match phase {
-            NpcPhase::Dispatch => sector.npcs.dispatch(world),
+            NpcPhase::Dispatch => intercepted = sector.npcs.dispatch(world),
             NpcPhase::Update => sector.npcs.update(world),
             NpcPhase::AfterTick if !self.events.is_empty() => {
                 sector.npcs.after_tick(world, &self.events)
@@ -383,6 +408,22 @@ impl AuthoritativeSession {
                     }
                 }
             }
+        }
+        for observer in intercepted {
+            let account = self.accounts.get_mut(&observer).expect("active pilot");
+            let sector = &self.sectors[index];
+            let position = sector
+                .running
+                .world
+                .entity(account.ship_id)
+                .expect("intercepted ship")
+                .model
+                .object()
+                .position;
+            account
+                .missions
+                .mark_raided(&sector.sector.id, &self.sectors.map, position);
+            self.mark_dirty(observer, true);
         }
     }
 

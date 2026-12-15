@@ -20,6 +20,15 @@ impl CargoObject {
 }
 
 impl Ship {
+    pub(crate) fn dispatches(&self) -> impl Iterator<Item = (i64, Box<str>)> + '_ {
+        self.craft.cargo_contents.iter().filter_map(|cargo| {
+            let CargoObject::Item(item) = cargo else {
+                return None;
+            };
+            Some((item.object.id, item.dispatch_owner.clone()?))
+        })
+    }
+
     pub fn apply_dock_action(
         &mut self,
         action: &DockAction,
@@ -82,6 +91,9 @@ impl Ship {
                 }
                 if let Some(station) = station {
                     for mut object in sold {
+                        if let CargoObject::Item(item) = &mut object {
+                            item.dispatch_owner = None;
+                        }
                         if let CargoObject::Module(module) = &mut object {
                             if !catalog.station_module_ids.contains(&module.definition_id) {
                                 continue;

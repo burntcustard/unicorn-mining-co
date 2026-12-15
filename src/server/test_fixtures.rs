@@ -116,3 +116,24 @@ impl FixtureReplication {
         Ok(hex(packet))
     }
 }
+
+/// Compare the server's survey with segments reconstructed from the packet.
+pub fn illuminated_segments(
+    world: &World,
+    ship: &Ship,
+    rock: &crate::simulation::asteroid::Asteroid,
+) -> Vec<usize> {
+    let parts = rock.segments().unwrap();
+    let mut visible = Vec::new();
+    for lamp in crate::objects::search_light::search_beams(ship).filter(|lamp| lamp.active) {
+        let beam = lamp.trace(ship, world);
+        if beam.reaches(rock) {
+            for (_, part) in beam.illuminated(rock, &world.catalog) {
+                visible.push(parts.iter().position(|p| std::ptr::eq(p, part)).unwrap());
+            }
+        }
+    }
+    visible.sort_unstable();
+    visible.dedup();
+    visible
+}

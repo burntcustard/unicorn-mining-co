@@ -185,12 +185,7 @@ export const createChat = ({
       const canRelease =
         (controls.cargoRelease || !cargoHidden) &&
         flying &&
-        ship.cargoContents.some(
-          (object: GameObject) =>
-            object.item &&
-            (object.rounds === undefined ||
-              object.rounds === object.item.rounds),
-        );
+        ship.cargoContents.length > 0;
 
       if (controls.cargoRelease && !canRelease) onCargoRelease(false);
 

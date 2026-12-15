@@ -27,6 +27,7 @@ pub(in crate::npc) struct WorldAccessState {
     pub(in crate::npc) other_npcs: Vec<i64>,
     pub(in crate::npc) positions: Vec<Vector>,
     pub(in crate::npc) messages: Vec<NpcMessage>,
+    pub(super) sold_dispatches: Vec<(i64, Box<str>)>,
     pub(in crate::npc) dialog_random: SeededRandom,
     #[cfg(feature = "benchmark-fixtures")]
     pub(in crate::npc) benchmark_miner_positions: Vec<Vector>,
@@ -113,6 +114,22 @@ impl WorldAccess<'_, '_> {
         )
     }
 
+    pub(in crate::npc) fn sync_spawn_regions(&mut self, include: Option<Vector>) {
+        let world = &mut self.world.running.world;
+        self.state.positions.clear();
+        #[cfg(feature = "benchmark-fixtures")]
+        self.state
+            .positions
+            .extend_from_slice(&self.state.benchmark_miner_positions);
+        for player in self.world.players.iter().filter(|player| player.in_sector) {
+            if let Some(ship) = world.entity(player.ship_id) {
+                self.state.positions.push(ship.model.object().position);
+            }
+        }
+        self.state.positions.extend(include);
+        self.world.regions.sync(world, &self.state.positions);
+    }
+
     pub(in crate::npc) fn spawn_ship(
         &mut self,
         definition: &str,
@@ -136,22 +153,8 @@ impl WorldAccess<'_, '_> {
             ship_id: id,
             observer_range: SIGHT_RANGE,
         });
-        self.state.positions.clear();
-        #[cfg(feature = "benchmark-fixtures")]
-        self.state
-            .positions
-            .extend_from_slice(&self.state.benchmark_miner_positions);
-        self.state
-            .positions
-            .extend(self.world.players.iter().filter_map(|player| {
-                if !player.in_sector {
-                    return None;
-                }
-                world
-                    .entity(player.ship_id)
-                    .map(|entity| entity.model.object().position)
-            }));
-        self.world.regions.sync(world, &self.state.positions);
+        self.sync_spawn_regions(None);
+        let world = &mut self.world.running.world;
         if let Some(home) = docked_to {
             let mut random = world.random;
             let bearing = world
@@ -169,7 +172,13 @@ impl WorldAccess<'_, '_> {
     pub(in crate::npc) fn remove(&mut self, ship: i64, observer: i64) {
         let world = &mut self.world.running.world;
         world.remove_player(observer);
-        world.remove_entity(ship);
+        // Hull destruction drops cargo into space and docking sells it.
+        // Only items still in the hold disappear with a retiring pilot.
+        if let Some(entity) = world.remove_entity(ship)
+            && let Some(ship) = as_ship(&entity)
+        {
+            world.lost_dispatches.extend(ship.dispatches());
+        }
         self.world.inputs.remove(&observer);
         self.state.obstacles.remove(&ship);
         self.state.destroyed_pirates.remove(&ship);
@@ -252,6 +261,10 @@ impl WorldAccess<'_, '_> {
                         None
                     }
                 });
+                let dispatches = pilot
+                    .dispatches()
+                    .filter(|(id, _)| Some(*id) != exclude)
+                    .collect::<Vec<_>>();
                 if pilot.apply_dock_action(
                     &DockAction::Sell { object_ids: cargo },
                     credits,
@@ -259,6 +272,7 @@ impl WorldAccess<'_, '_> {
                     &catalog,
                     || ids.entity(),
                 ) {
+                    self.state.sold_dispatches.extend(dispatches);
                     world.ids = ids;
                     if let Some(dock) = dock {
                         world.mark_entity_changed(dock);
@@ -280,6 +294,7 @@ impl<'a, 'world> WorldAccess<'a, 'world> {
         }
     }
 }
+
 pub(in crate::npc) fn add_ammunition(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
     let id = world.ids.entity();
     if let Some(item) = Item::new(id, definition, ObjectProperties::default(), &world.catalog) {

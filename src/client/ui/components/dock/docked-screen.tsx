@@ -7,9 +7,9 @@ import { DockSidebar } from './dock-sidebar';
 export const DockedScreen = () => (
   <div
     id="dock"
-    class="dock-screen pt-7 px-10 pb-4 ui-surface ui-backdrop h-full grid"
+    class="dock-screen pt-7 pb-4 ui-surface ui-backdrop h-full grid"
   >
-    <header class="dock-header flex items-center justify-between gap-6">
+    <header class="dock-header flex items-center justify-between">
       <div class="flex items-center gap-6">
         <span class="dock-station-icon" />
         <div class="ui-heading-pair grid">
@@ -17,8 +17,8 @@ export const DockedScreen = () => (
           <span class="uppercase text-muted text-sm">Docked</span>
         </div>
       </div>
-      <nav class="ui-tabs h-full gap-6 uppercase flex">
-        {['Overview', 'Outfitting', 'Trade', 'Hangar']
+      <nav class="ui-tabs uppercase flex">
+        {['Overview', 'Outfitting', 'Trade', 'Hangar', 'Missions']
           .map((label) => (
             <button
               commandfor="dock"
@@ -36,7 +36,7 @@ export const DockedScreen = () => (
         <div class="text-lg" data-balance />
       </div>
     </header>
-    <div class="dock-workspace grid mb-4">
+    <div class="dock-workspace mb-4">
       <h2
         class="dock-summary flex items-center text-xl uppercase"
         data-ship-name
@@ -64,7 +64,7 @@ export const DockedScreen = () => (
       <p class="ml-3 mr-auto" data-launch-unavailable hidden>
         Unavailable - no ship
       </p>
-      <div class="flex items-center gap-8 uppercase">
+      <div class="items-center gap-8 uppercase">
         <span class="ui-control">
           <span class="gap-1 flex items-center">
             <kbd>↑</kbd>

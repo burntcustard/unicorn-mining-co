@@ -69,7 +69,7 @@ fn send_movement(sender: &MovementSender, account: &Account, world: &World, visi
 
 pub(super) fn send_snapshot(
     account: &mut Account,
-    sector: &mut SectorRuntime,
+    sectors: &mut Sectors,
     catalog: &Catalog,
     world_seed: f64,
     committed: u64,
@@ -82,7 +82,9 @@ pub(super) fn send_snapshot(
     if !socket.is_open() || account.save_sequence > committed {
         return;
     }
+    let sector = &sectors[account.sector];
     if std::mem::take(&mut account.welcome_pending) {
+        account.missions.refresh_active();
         send_control(
             socket,
             ServerControl::Welcome {
@@ -126,6 +128,10 @@ pub(super) fn send_snapshot(
     if !account.playing {
         return;
     }
+    account
+        .missions
+        .send(socket, sectors, account.sector, account.ship_id, catalog);
+    let sector = &mut sectors[account.sector];
     if std::mem::take(&mut account.respawn_pending) {
         send_control(
             socket,

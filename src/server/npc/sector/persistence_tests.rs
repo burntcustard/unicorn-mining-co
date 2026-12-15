@@ -10,8 +10,59 @@ use crate::objects::item::Item;
 use crate::objects::ship::Ship;
 use crate::persistence::SectorState;
 use crate::simulation::game_object::ObjectProperties;
+use crate::simulation::world::EntityKind;
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
+
+#[test]
+fn marauders_leave_wreckage_and_cargo_before_and_after_reload() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let position = Vector::new(catalog.marauder_spec.minimum_distance + 1000.0, 0.0);
+    fixture.new_player(position);
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.set_benchmark_miners(false);
+    // Marauders dispatch after two consecutive checks in deep space.
+    for _ in 0..2 {
+        fixture.running.world.tick = npcs.marauders.dispatch.check_at;
+        npcs.dispatch(fixture.context());
+    }
+    let mut saved = SectorState::default();
+    npcs.capture(fixture.context(), &mut saved).unwrap();
+    let id = saved
+        .npcs
+        .iter()
+        .find(|npc| npc.kind == "marauder")
+        .unwrap()
+        .id;
+    let mut restored = Fixture::new(Arc::clone(&catalog));
+    restored.new_player(position);
+    restored.running.world.ids = fixture.running.world.ids;
+    SectorNpcs::new(0, &catalog)
+        .restore(restored.context(), &saved)
+        .unwrap();
+
+    for scene in [&mut fixture, &mut restored] {
+        let craft = &mut scene.ship_mut(id).craft;
+        let cargo: Vec<_> = craft.cargo_contents.iter().map(CargoObject::id).collect();
+        assert!(!cargo.is_empty());
+        let hulls = craft.hulls.len();
+        craft.hulls[craft.cockpit.unwrap()].health = 0.0;
+        scene.step();
+        let world = &scene.running.world;
+        assert!(world.entity(id).is_none());
+        let wreckage = world.entities().filter(
+            |entity| matches!(&entity.model, EntityKind::Craft(craft) if craft.is_wreckage()),
+        );
+        assert!(wreckage.count() >= hulls);
+        for item in cargo {
+            assert!(matches!(
+                &world.entity(item).unwrap().model,
+                EntityKind::Item(_)
+            ));
+        }
+    }
+}
 
 #[test]
 fn station_miner_restores_its_home_trip_and_stock_loadout() {

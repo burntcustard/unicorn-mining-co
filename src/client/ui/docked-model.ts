@@ -3,6 +3,25 @@ import { type Ship } from '../objects/ship';
 import { type Mount } from '../types';
 import { stationModuleIds, type ModuleId } from '../../specs/modules';
 import { moduleTypesById } from '../objects/modules';
+import { deliveryFor } from '../network/mission-actions';
+import type { MissionOffer } from '../protocol/network';
+import type { ItemSpec } from '../../specs/items/types';
+
+export type TradeEntry = [Module | ItemSpec, number, MissionOffer?];
+
+export const tradeName = ([item, , delivery]: TradeEntry) =>
+  delivery?.title || item.name;
+
+export const readyDelivery = ([, count, delivery]: TradeEntry) =>
+  delivery?.canComplete && delivery.cargoSlots === count ? delivery : undefined;
+
+export const tradePrice = (entry: TradeEntry) => {
+  const [item, count] = entry;
+  const price = item.price ?? 0;
+  const delivery = readyDelivery(entry);
+
+  return delivery ? price * count + delivery.reward : price;
+};
 
 const powerPlantDisplayOrder: readonly ModuleId[] = [
   'powerPlant4A',
@@ -27,16 +46,29 @@ const outfittingModuleTypes = [
   ...new Set([...powerPlantDisplayOrder, ...moduleTypesById.keys()]),
 ].map((id) => moduleTypesById.get(id)!);
 
-export const cargoMenuEntriesOf = (ship: any) =>
-  [
-    ...ship.cargoContents
-      .map((object: any) => object.item || object)
-      .reduce(
-        (types: Map<any, number>, item: any) =>
-          types.set(item, (types.get(item) || 0) + 1),
-        new Map(),
-      ),
-  ].sort(([a], [b]) => a.name.localeCompare(b.name, 'en-US'));
+export const cargoMenuEntriesOf = (
+  craft: Pick<Ship, 'kind' | 'cargoContents'>,
+) => {
+  const groups = new Map<Module | ItemSpec | MissionOffer, TradeEntry>();
+
+  for (const object of craft.cargoContents) {
+    const item: Module | ItemSpec = object.item || object;
+    const delivery =
+      craft.kind === 'station' ? undefined : deliveryFor(object.id);
+    const key = delivery ?? item;
+    const entry = groups.get(key);
+
+    if (entry) {
+      entry[1]++;
+    } else {
+      groups.set(key, delivery ? [item, 1, delivery] : [item, 1]);
+    }
+  }
+
+  return [...groups.values()].sort((a, b) =>
+    tradeName(a).localeCompare(tradeName(b), 'en-US'),
+  );
+};
 
 const moduleRows = new WeakMap<Ship, number[]>();
 

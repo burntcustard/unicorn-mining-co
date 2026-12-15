@@ -5,6 +5,7 @@ import { targetKinds } from '../target-kinds';
 import './hud.css';
 
 import { ui } from './ui';
+import { Item } from '../../objects/item';
 import { Ship } from '../../objects/ship';
 import { type GameObject } from '../../objects/game-object';
 import { type Module } from '../../objects/modules/module';
@@ -13,7 +14,9 @@ import { moduleRowsOf } from '../controls';
 import { bindingLabel, defaultKeybindings } from '../../input/keybindings';
 import { comparePowerEntries, PowerParts } from '../components/power-parts';
 import { renderMinimap } from '../minimap';
+import { formatIndicatorDistance } from '../indicators';
 import { mapRange, renderSectorMap } from '../sector-map';
+import { deliveryFor, missionState } from '../../network/mission-actions';
 import { createMapFields } from '../map-fields';
 import { type MapMarker } from '../../protocol/network';
 import { JumpGate } from '../../objects/jump-gate';
@@ -429,6 +432,7 @@ export const createHud = ({
       // Avoid flushing pending instrument or world styles on every frame.
       if (!mapWidth) mapWidth = mapCanvas.clientWidth;
       const displayScale = 300 / (mapWidth || 300);
+      const mission = isPlayerShip ? missionState.active[0] : undefined;
 
       mapOptions = {
         ctx: map,
@@ -438,6 +442,8 @@ export const createHud = ({
         target,
         asteroidPositions,
         nextPortal,
+        waypoint: mission?.waypoint,
+        targets: mission?.targets,
         stationMarkers,
         traversedWormholeIds,
         displayScale,
@@ -478,6 +484,18 @@ export const createHud = ({
         text('[data-pilot]', displayName);
         text('[data-credits]', `${credits.toLocaleString('en-US')}$`);
         text('[data-sector]', sectorName);
+
+        hidden(node('.hud-mission'), !mission);
+
+        if (mission) {
+          const distance = mission.waypoint
+            ? ` (${formatIndicatorDistance(Vec.distance(ship.position, mission.waypoint))})`
+            : '';
+
+          text('[data-mission-title]', mission.title + distance);
+          text('[data-mission-progress]', mission.progress);
+        }
+
         const x = String(Math.round(ship.position.x));
         const y = String(Math.round(ship.position.y));
         const coordinateWidth = Math.max(6, x.length, y.length);
@@ -621,6 +639,14 @@ export const createHud = ({
       hidden(targetPanel, !target);
 
       if (target) {
+        const delivery =
+          isPlayerShip && target instanceof Item
+            ? deliveryFor(target.id)
+            : undefined;
+
+        hidden(node('[data-target-mission]'), !delivery);
+        text('[data-delivery-title]', delivery?.title || '');
+
         const description =
           target instanceof JumpGate &&
           Vec.distanceSquared(ship.position, target.position) >

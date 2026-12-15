@@ -10,6 +10,7 @@ const scenario = `
 import assert from 'node:assert/strict';
 import { Targeting, targetBounds } from '${root}/src/client/ui/targeting.ts';
 import { camera } from '${root}/src/client/camera.ts';
+import { colors } from '${root}/src/specs/colors.ts';
 import { playedSounds } from 'targeting-test-sound';
 const object = (id, x, y, extra = {}) => ({ id, position: {x, y}, velocity: {x: 0, y: 0}, rotation: 0, radius: 10, kind: 'asteroid', name: 'Asteroid', ...extra });
 const ship = object(1, 0, 0);
@@ -269,6 +270,28 @@ hoverController.clearHover();
 asteroid.velocity.x = -5;
 updateHover(false, 101);
 assert.equal(hoverController.hoveredObject, asteroid, 'linear velocity can start hover between rendered position changes');
+
+const mission = new Targeting();
+mission.update({game, ship, objects: [asteroid, far, dead, hidden, outside, object(41, 30, 0)], poses});
+const missionTargets = [asteroid.id, far.id, dead.id, hidden.id, outside.id];
+const styles = [];
+Object.defineProperty(game.ctx, 'strokeStyle', {set: value => styles.push(value)});
+commands.length = calls.length = playedSounds.length = 0;
+mission.render(game, missionTargets);
+assert.equal(commands.filter(([kind]) => kind === 'move').length, 6, 'only visible mission asteroids get corners');
+assert(styles.includes(colors.orange[2]));
+assert.equal(calls.length + playedSounds.length, 0, 'mission markers add no labels or acquisition sounds');
+assert.equal(mission.target, undefined);
+mission.cycleTarget();
+assert.equal(mission.target, asteroid);
+commands.length = styles.length = 0;
+mission.render(game, missionTargets);
+assert.equal(commands.filter(([kind]) => kind === 'move').length, 12, 'target and mission corners coexist');
+assert(styles.includes(colors.orange[2]) && styles.includes(colors.violet[2]));
+styles.length = 0;
+mission.render(game, []);
+assert(!styles.includes(colors.orange[2]), 'completed objectives immediately lose their markers');
+assert.equal(mission.target, asteroid, 'progress preserves the player target');
 console.log('Target cycling, click targeting, acquisition audio, persistent targets, hover opacity, labels and rendered bounds passed');
 `;
 

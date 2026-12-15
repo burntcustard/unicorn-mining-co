@@ -12,6 +12,7 @@ use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::shared::ship_status::ShipStatus;
 use crate::npc::shared::work_environment::WorkEnvironment;
+use crate::objects::search_light::{Illumination, SearchBeam, search_beams};
 use crate::objects::ship::{Ship, ShipLoadout};
 use crate::protocol::{Input, SimulationEvent, StationDescription};
 use crate::simulation::asteroid::Asteroid;
@@ -173,6 +174,8 @@ pub(crate) trait MinerEnvironment: WorkEnvironment {
     fn asteroid(&self, id: i64) -> Option<&Asteroid>;
     fn drill_detour_frame(&self, ship: i64, target: i64) -> Option<DrillDetourFrame>;
     fn has_asteroid_source(&self, source: i64) -> bool;
+    fn sharing_field(&self, ship: i64, position: Vector) -> bool;
+    fn trace_light(&self, ship: &Ship, light: &SearchBeam) -> Illumination;
     fn clear_view(&self, from: Vector, to: Vector, id: i64) -> bool;
     fn staging_hatches_would_deflect(
         &self,
@@ -1083,28 +1086,26 @@ impl Controller {
         }
 
         let reach = catalog.module_specs["searchLight"].reach;
-        // An incidental sweep can expose a promising seam while the rest
-        // of its source is still hidden. Keep looking if we haven't seen
-        // enough ore for the space available on this trip.
-        let survey_before_cut = committed
-            .is_none()
-            .then(|| {
-                closest.map(|(rock, _)| rock).filter(|rock| {
-                    !load.started(rock.source_id)
-                        && !load.enough_observed(rock.source_id)
-                        && !rock.exposed_contents()
-                        && !self.already_surveyed(rock)
-                })
-            })
-            .flatten();
-        let completing_survey = committed.is_none()
-            && closest.is_some_and(|(rock, _)| {
-                self.scan_approach.target() == Some(rock.object.id)
-                    && !self.already_surveyed(rock)
-                    && !load.enough_observed(rock.source_id)
-                    && position.distance(rock.object.position) - rock.object.radius
-                        < reach + ship.motion.model_radius
-            });
+        // An incidental sweep can expose one promising seam before we've
+        // seen enough to justify a cut.
+        let partial_survey = closest.map(|(rock, _)| rock).filter(|rock| {
+            if committed.is_some() || self.already_surveyed(rock) {
+                return false;
+            }
+            let observed = load.observed(rock.source_id);
+            // Another pilot can take part of the batch. Check for a full
+            // load before starting a cut in a shared field.
+            observed < load.survey_goal(ship.cargo_space, self.loaded_site.is_some())
+                || observed < load.mining_space()
+                    && environment.sharing_field(self.ship_id, position)
+        });
+        let survey_before_cut =
+            partial_survey.filter(|rock| !load.started(rock.source_id) && !rock.exposed_contents());
+        let completing_survey = partial_survey.is_some_and(|rock| {
+            self.scan_approach.target() == Some(rock.object.id)
+                && position.distance(rock.object.position) - rock.object.radius
+                    < reach + ship.motion.model_radius
+        });
         // Estimate useful cargo from the size and the field type. Mixed
         // fields contain some ore we wouldn't pick up.
         let expected_cargo = |rock: &Asteroid| {
@@ -1138,21 +1139,35 @@ impl Controller {
                 && rock.object.position.distance(home) < rules.operating_radius
                 && !miner.already_surveyed(rock)
         };
-        // Early in a trip, look for a fuller batch before committing to a
-        // long cut. Don't keep skipping a rock we deferred on this trip.
+        // Mixed fields cap the number of items per rock and amethyst
+        // has at most one. Small batches are worth pursuing there.
+        let expect_batch = |rock: &Asteroid| {
+            rock.object
+                .resource
+                .is_some_and(|resource| resource != 1 && resource <= 3)
+        };
+        // Keep flying into the field past a small, previously surveyed
+        // batch. Allow the same comparison for fresh and remembered rock.
+        let early_in_trip = slots * 3 >= ship.cargo_space * 2;
+        let comparing_prospects = early_in_trip
+            && self.state.prospect.is_some_and(|point| {
+                position.distance(point) > crate::npc::shared::perception::SIGHT_RANGE * 1.15
+            });
+        // Don't keep skipping a rock we deferred on this trip.
         if committed.is_none()
-            && slots * 3 >= ship.cargo_space * 2
+            && early_in_trip
             && let Some((rock, _)) = closest
             && !load.started(rock.source_id)
             && !self.is_deferred(rock.object.id, self.state.launch_after)
             && load.observed(rock.source_id) * 3 <= load.mining_space() * 2
             && self.already_surveyed(rock)
-            && environment.asteroids().any(|other| {
-                position.distance(other.object.position)
-                    < crate::npc::shared::perception::SIGHT_RANGE
-                    && can_survey(self, other)
-                    && expected_cargo(other) > (load.observed(rock.source_id) as f64).max(2.0)
-            })
+            && (comparing_prospects && expect_batch(rock)
+                || environment.asteroids().any(|other| {
+                    position.distance(other.object.position)
+                        < crate::npc::shared::perception::SIGHT_RANGE
+                        && can_survey(self, other)
+                        && expected_cargo(other) > (load.observed(rock.source_id) as f64).max(2.0)
+                }))
         {
             return self.defer_target(rock.object.id, now);
         }
@@ -1642,11 +1657,6 @@ impl Controller {
                         <= reach + ship.motion.model_radius * 2.0
             }))
             .or_else(|| {
-                let comparing_prospects = slots * 3 >= ship.cargo_space * 2
-                    && self.state.prospect.is_some_and(|point| {
-                        position.distance(point)
-                            > crate::npc::shared::perception::SIGHT_RANGE * 1.15
-                    });
                 let mut prospects = environment
                     .asteroids()
                     .filter(|r| {
@@ -1728,7 +1738,7 @@ impl Controller {
             let light = if within_light {
                 environment
                     .ship(self.ship_id)
-                    .and_then(|ship| super::survey::search_beams(ship).next())
+                    .and_then(|ship| search_beams(ship).next())
             } else {
                 None
             };
@@ -1761,6 +1771,16 @@ impl Controller {
                 && let Some(point) = self.scan_approach.viewpoint(obj.id, ship.motion, now)
             {
                 return self.fly_scan_viewpoint(environment, obj.id, point, area);
+            }
+            // Give small prospects another chance if we come back this trip.
+            if remaining > 0
+                && self.loaded_site.is_none()
+                && self.scan_approach.has_aimed_at(obj.id)
+                && load.poor_prospect(rock.source_id, remaining)
+                && expect_batch(rock)
+                && !self.is_deferred(obj.id, self.state.launch_after)
+            {
+                return self.defer_target(obj.id, now);
             }
             if self.scan_approach.stalled(
                 obj.id,

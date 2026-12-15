@@ -32,6 +32,7 @@ import {
 } from './input/input';
 import { defaultKeybindings, matchesBinding } from './input/keybindings';
 import { network } from './network/network';
+import { missionState } from './network/mission-actions';
 import { camera, centerCamera, followTarget, holeZoom } from './camera';
 import { itemTypes } from '../specs/items';
 import { maxPredictionTicks } from '../specs/prediction';
@@ -103,7 +104,9 @@ const presentItemPickup = ({
   resource: number;
 }) => {
   const { random, tick } = network.world;
-  const name = itemTypes[resource]?.name;
+  const name =
+    player.ship.cargoContents.find(({ id }) => id === itemId)?.name ||
+    itemTypes[resource]?.name;
 
   if (pickupWorld !== random) {
     pickupWorld = random;
@@ -839,7 +842,14 @@ const gameLoop = GameLoop({
 
       game.ctx = view.ctx = hudContext();
 
-      if (!network.shipDestroyed) targeting.render(view);
+      if (!network.shipDestroyed) {
+        targeting.render(
+          view,
+          game.uiVisible && !observedShip
+            ? missionState.active[0]?.targets
+            : undefined,
+        );
+      }
 
       hud.update({
         ship: renderedShip,

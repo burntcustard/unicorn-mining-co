@@ -112,14 +112,23 @@ impl Body {
     }
 
     pub(super) fn set_transform(&mut self, position: Vector, angle: f64) {
-        self.xf = TransformValue::new(position, angle);
         self.pose_version += 1;
         if (-PI..=PI).contains(&angle) {
             self.sweep.c = position;
             self.sweep.c0 = position;
             self.sweep.a = angle;
             self.sweep.a0 = angle;
+            // Reuse the starting rotation when the solver sweeps the fixtures.
+            self.xf.p = position;
+            if angle == 0.0 {
+                // The sweep cache treats both signs of zero as equal.
+                self.xf.q.sin = angle;
+                self.xf.q.cos = 1.0;
+            } else {
+                self.xf.q = self.sweep.rotation0();
+            }
         } else {
+            self.xf = TransformValue::new(position, angle);
             self.sweep.set_transform(self.xf);
         }
     }

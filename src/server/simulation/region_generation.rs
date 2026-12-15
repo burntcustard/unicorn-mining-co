@@ -275,7 +275,7 @@ impl RegionGenerator {
         self.sector_spec.gate_arrival_distance + self.sector_spec.gate_clearance
     }
 
-    fn near_connection(&self, position: Vector, radius: f64) -> bool {
+    pub(super) fn near_connection(&self, position: Vector, radius: f64) -> bool {
         let clearance = self.connection_clearance() + radius;
         self.connection_obstacles()
             .any(|site| position.distance(site.position) < clearance)
@@ -443,8 +443,9 @@ impl RegionGenerator {
         index: usize,
         random: &mut SeededRandom,
         region: Vector,
-        resource: i32,
+        field: &FieldDescription,
     ) -> AsteroidDescription {
+        let resource = field.resource;
         let (base, range) = match resource {
             1 => (
                 self.spec.asteroid_amethyst_radius,
@@ -487,6 +488,7 @@ impl RegionGenerator {
         }
         AsteroidDescription {
             contents,
+            field_id: field.id,
             id: description_id(seed, 1, index as u32),
             point_count: if resource == 1 { 6 } else { 0 },
             position: random_position(random, region, self.region_size),
@@ -547,8 +549,7 @@ impl RegionGenerator {
             };
             let count = self.spec.asteroid_counts.get(kind).copied().unwrap_or(0);
             for index in 0..count {
-                let mut asteroid =
-                    self.make_asteroid(seed, index, &mut random, region, field.resource);
+                let mut asteroid = self.make_asteroid(seed, index, &mut random, region, &field);
                 if asteroid.position.distance(field.position) < field.radius - asteroid.radius {
                     asteroid.r#type = "asteroid".to_owned();
                     asteroids.push(asteroid);

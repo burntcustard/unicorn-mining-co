@@ -5,11 +5,8 @@
   /* Base and theme. */
   :root {
     --ui-row-height: 40px;
-    --ui-border-width: 2px;
     --ui-accent: #4df;
-    --ui-dimmer: rgb(from #111 r g b / 0.7);
     --ui-panel: rgb(from #222 r g b / 0.8);
-    --ui-dock: rgb(from #334 r g b / 0.9);
     color-scheme: dark;
   }
 
@@ -91,7 +88,7 @@
     }
 
     &:has(> .ui-backdrop:not([hidden]))::before {
-      background-color: var(--ui-dimmer);
+      background-color: rgb(from #111 r g b / 0.7);
       backdrop-filter: var(--ui-backdrop-filter, blur(4px));
     }
 
@@ -119,14 +116,14 @@
 
   .ui-card {
     padding: 16px;
-    border: var(--ui-border-width) solid var(--ui-line);
+    border: 2px solid var(--ui-line);
     background: var(--ui-panel);
     backdrop-filter: var(--ui-backdrop-filter, blur(4px));
   }
 
   .ui-focus-panel:focus-visible {
-    outline: var(--ui-border-width) solid var(--ui-color);
-    outline-offset: calc(-1 * var(--ui-border-width));
+    outline: 2px solid var(--ui-color);
+    outline-offset: -2px;
     box-shadow:
       0 0 8px rgb(from var(--ui-color) r g b / 0.2),
       inset 0 0 8px rgb(from var(--ui-color) r g b / 0.2);
@@ -154,7 +151,7 @@
     width: 100%;
     margin: 0;
     border: 0;
-    border-top: var(--ui-border-width) solid var(--ui-line);
+    border-top: 2px solid var(--ui-line);
   }
 
   .ui-scroll {
@@ -279,7 +276,7 @@
     &::before {
       content: '';
       position: absolute;
-      border: var(--ui-border-width) solid var(--ui-line);
+      border: 2px solid var(--ui-line);
       inset: 0;
       transition:
         border-color 0.1s,
@@ -481,7 +478,7 @@
     color: inherit;
 
     &::backdrop {
-      background: var(--ui-dimmer);
+      background: rgb(from #111 r g b / 0.7);
     }
   }
 

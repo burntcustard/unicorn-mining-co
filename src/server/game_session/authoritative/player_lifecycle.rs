@@ -82,6 +82,9 @@ impl AuthoritativeSession {
             world.wake(entity);
         }
         account.playing = true;
+        let mission_update =
+            account.expire_missions(world) || !account.missions.log.notice.is_empty();
+        account.missions.refresh_active();
         account.played_at = Some(Instant::now());
         world.set_player(Player {
             player_number: id,
@@ -90,6 +93,9 @@ impl AuthoritativeSession {
         });
         if let Some(client) = &account.socket {
             client.socket.advertise_movement();
+        }
+        if mission_update {
+            self.mark_dirty(id, false);
         }
         self.sync_regions(sector, None);
         self.send_snapshot(id);
@@ -200,7 +206,9 @@ impl AuthoritativeSession {
             return;
         };
         let source_world = &mut self.sectors[source].running.world;
-        source_world.remove_entity(ship_id);
+        if let Some(mut entity) = source_world.remove_entity(ship_id) {
+            source_world.drop_dispatches(&mut entity);
+        }
         let source_tick = source_world.tick;
         if relocating {
             source_world.remove_player(id);
@@ -283,7 +291,7 @@ impl AuthoritativeSession {
 
     pub(super) fn keep_destroyed_ships(&mut self, index: usize) {
         let destroyed = self.sectors[index].running.world.take_destroyed_ships();
-        for entity in destroyed {
+        for mut entity in destroyed {
             self.sectors[index].npcs.remember_destroyed_ship(&entity);
             let object = entity.model.object();
             #[cfg(feature = "benchmark-fixtures")]
@@ -303,6 +311,10 @@ impl AuthoritativeSession {
                     player.ship_dead = true;
                 }
                 account.position = object.position;
+                self.sectors[index]
+                    .running
+                    .world
+                    .drop_dispatches(&mut entity);
                 account.hidden = Some(entity);
                 self.mark_dirty(id, false);
             }

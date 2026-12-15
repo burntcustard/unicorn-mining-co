@@ -3,7 +3,13 @@ import { withAlpha } from './color';
 import * as Vec from './vector';
 import { directionOf, rotatePoint, rotatePoints } from './geometry';
 import { shapePath, strip } from './drawing';
-import { minimumAsteroidLightFacing } from '../../specs/asteroid';
+import {
+  minimumAsteroidLightFacing,
+  searchLightIntervals as rays,
+  asteroidRefractiveIndex as rockIndex,
+  searchLightInset as inset,
+} from '../../specs/asteroid';
+import { itemSilhouettes } from '../../specs/items/silhouettes';
 import { colors } from '../../specs/colors';
 import { renderSurface } from './composited-surface';
 import {
@@ -59,6 +65,7 @@ const interiors = new WeakMap<
   Beam,
   {
     path: Path2D;
+    slices: Map<number, Vec.Value[][]>;
     bounds: { left: number; right: number; top: number; bottom: number };
   }
 >();
@@ -120,10 +127,6 @@ const spectrum = [
   colors.violet[0],
 ];
 
-// How much rock bends light
-const rockIndex = 1.2;
-const rays = 64;
-
 // How wide the stripes fan apart, measured against how far the rock bent the
 // light on its way through. A rock that hardly bends it hardly splits it, so
 // there is no width to swap ends when which end is the red one changes over
@@ -142,10 +145,6 @@ const spreading = 1.2;
 // Narrower than this and a sheet is a thread a pixel or so across, too thin to
 // read as a rainbow and not worth the seven stripes it would be cut into
 const thin = 4;
-
-// How far along a ray a crossing has to be to count, so that the face a ray is
-// setting off from is not found again as the face it runs into
-const inset = 1e-4;
 
 // How long a stretch of its end a sheet of light gives out over. A set distance
 // rather than a share of its length, so that a stub of a rainbow fades over the
@@ -734,6 +733,8 @@ const interiorOf = (beam: Beam) => {
     bounds.bottom = Math.max(bounds.bottom, y);
   };
 
+  const slices = new Map<number, Vec.Value[][]>();
+
   runsOf(beam).forEach((run) => {
     const { middle, span } = sheetOf(run);
     const edge = Vec.scale(span, 0.5);
@@ -746,14 +747,114 @@ const interiorOf = (beam: Beam) => {
 
     far.forEach(include);
 
-    path.addPath(strip(run));
-    path.addPath(strip(run, far));
+    const near = run.map((ray) => ray.at);
+    const strips = [
+      [...near, ...run.map((ray) => ray.out.at).reverse()],
+      [...near, far[1], far[0]],
+    ];
+    const rock = obstacles
+      .get(beam)
+      ?.find(({ shapeOutline }) => shapeOutline === run[0].hit);
+
+    for (const polygon of strips) {
+      path.moveTo(polygon[0].x, polygon[0].y);
+
+      for (let i = 1; i < polygon.length; i++) {
+        path.lineTo(polygon[i].x, polygon[i].y);
+      }
+
+      path.closePath();
+    }
+
+    if (rock) {
+      const polygons = slices.get(rock.object.id) || [];
+
+      polygons.push(...strips);
+      slices.set(rock.object.id, polygons);
+    }
   });
 
-  const interior = { path, bounds };
+  const interior = { path, bounds, slices };
 
   interiors.set(beam, interior);
   return interior;
+};
+
+// Clip a strip edge to the convex painted outline, as in search_light/prism.rs.
+const crossesBody = (a: Vec.Value, b: Vec.Value, outline: Vec.Value[]) => {
+  let start = 0;
+  let end = 1;
+  let p = outline[outline.length - 1];
+
+  for (const q of outline) {
+    const side = Vec.subtract(q, p);
+    const from = Vec.cross(side, Vec.subtract(a, p));
+    const to = Vec.cross(side, Vec.subtract(b, p));
+
+    if (from <= 0 && to <= 0) return false;
+
+    if (from <= 0) start = Math.max(start, from / (from - to));
+
+    if (to <= 0) end = Math.min(end, from / (from - to));
+
+    if (start >= end) return false;
+    p = q;
+  }
+
+  return true;
+};
+
+export const revealsItem = (
+  beam: Beam,
+  id: number,
+  point: Vec.Value,
+  resource?: number,
+  rotation = 0,
+) => {
+  const strips = interiorOf(beam).slices.get(id);
+
+  if (!strips) return false;
+  const shape = resource === undefined ? undefined : itemSilhouettes[resource];
+  let outline: Vec.Value[] | undefined;
+  let winding = 0;
+
+  for (const polygon of strips) {
+    let a = polygon[polygon.length - 1];
+
+    for (const b of polygon) {
+      if (
+        a.y > point.y !== b.y > point.y &&
+        point.x < a.x + ((point.y - a.y) * (b.x - a.x)) / (b.y - a.y)
+      ) {
+        winding += b.y > a.y ? 1 : -1;
+      }
+
+      if (shape) {
+        const x = b.x - a.x;
+        const y = b.y - a.y;
+        const length = x * x + y * y;
+        const dx = point.x - a.x;
+        const dy = point.y - a.y;
+        const t = Math.max(0, Math.min(1, (dx * x + dy * y) / length));
+
+        if (
+          length &&
+          (dx - t * x) ** 2 + (dy - t * y) ** 2 < shape.radius ** 2
+        ) {
+          if (!shape.points.length) return true;
+          outline ??= shape.points.map(([u, v]) =>
+            Vec.add(point, rotatePoint(Vec.create(u, v), rotation)),
+          );
+
+          if (crossesBody(a, b, outline)) return true;
+        }
+      }
+
+      a = b;
+    }
+  }
+
+  return winding !== 0;
 };
 
 export const insidePath = (beam: Beam) => interiorOf(beam).path;

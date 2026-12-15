@@ -89,18 +89,23 @@ fn shortest_pickup_order(
     for (index, &time) in entry.iter().enumerate() {
         times[(1 << items[index]) * poses + index] = time * weights[0];
     }
+    let mut remaining = Vec::with_capacity(poses);
     for (visited, &weight) in weights.iter().enumerate().take(full).skip(1) {
+        // Every arrival at this set has the same unvisited destinations.
+        remaining.clear();
+        for (next, &item) in items.iter().enumerate() {
+            let bit = 1 << item;
+            if visited & bit == 0 {
+                remaining.push((next, (visited | bit) * poses + next));
+            }
+        }
         for last in 0..poses {
             let time = times[visited * poses + last];
             if !time.is_finite() {
                 continue;
             }
-            for (next, &leg) in legs[last].iter().enumerate() {
-                let bit = 1 << items[next];
-                if visited & bit != 0 {
-                    continue;
-                }
-                let joint = (visited | bit) * poses + next;
+            for &(next, joint) in &remaining {
+                let leg = legs[last][next];
                 let arrival = time + leg * weight;
                 if arrival < times[joint] {
                     times[joint] = arrival;

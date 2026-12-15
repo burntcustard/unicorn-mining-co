@@ -7,7 +7,7 @@ export const objectLineWidth = 3;
 
 // Stroke width in game units. Finer than a ship's, because an item is a small
 // thing and a heavy shape outline swallows it
-export const itemLineWidth = 2;
+export { itemLineWidth } from '../../specs/items/silhouettes';
 
 const circles = new Map<number, Path2D>();
 
