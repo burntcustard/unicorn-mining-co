@@ -1100,6 +1100,11 @@ export const damageHangarShip = () => {
 
 export const dock = () => syncDockedUi({ ship: player.ship, available: true });
 
+export const confirmLaunch = () => {
+  player.ship.dockedTo = undefined;
+  dock();
+};
+
 export const reopenDock = () => {
   ui.clear();
   syncDockedUi({ ship: player.ship, available: true });
@@ -1136,7 +1141,7 @@ export const inspect = () => [
   player.credits,
   player.ship.cargoContents.length,
   player.ship.mounts[0].module instanceof Autogun,
-  Boolean(player.ship.launchRequested),
+  Boolean(player.launchRequested),
 ];
 
 export const beamLaser = () => {
@@ -1308,7 +1313,7 @@ export const navigationState = () => [
     object.shades,
   ]),
   player.unlockedPaints,
-  Boolean(player.ship.launchRequested),
+  Boolean(player.launchRequested),
 ];
 
 export const fillCargo = () => {

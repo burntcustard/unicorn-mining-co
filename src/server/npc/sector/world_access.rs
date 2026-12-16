@@ -10,7 +10,7 @@ use crate::npc::sector::{NpcMessage, NpcWorld};
 use crate::npc::shared::perception::{
     ObstacleGeometryCache, ObstacleSnapshot, SIGHT_RANGE, can_see,
 };
-use crate::npc::shared::ship_status::{as_ship, as_station};
+use crate::npc::shared::ship_status::as_ship;
 use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
 use crate::objects::ship::Ship;
@@ -155,17 +155,8 @@ impl WorldAccess<'_, '_> {
             observer_range: SIGHT_RANGE,
         });
         self.sync_spawn_regions(None);
-        let world = &mut self.world.running.world;
-        if let Some(home) = docked_to {
-            let mut random = world.random;
-            let bearing = world
-                .entity(home)
-                .and_then(as_station)
-                .and_then(|station| station.launch_bearing(|| random.next_float()));
-            world.random = random;
-            if let Some(ship) = self.live_ship_mut(id) {
-                ship.launch(bearing);
-            }
+        if docked_to.is_some() {
+            self.world.running.world.request_launch(id);
         }
         Some((id, observer_id))
     }

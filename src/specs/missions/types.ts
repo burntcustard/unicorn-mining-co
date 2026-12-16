@@ -2,6 +2,7 @@ import type { ItemId } from '../items';
 import type { ShipId } from '../ships';
 
 type Difficulty = 'easy' | 'medium' | 'hard';
+type Destination = 'nearest' | 'any' | 'farthest';
 
 export type CountRange = { min: number; max: number };
 
@@ -37,6 +38,7 @@ export type MissionSpec = {
       kind: 'escort';
       pilots: string[];
       difficulties: Difficulties<{
+        destination: Destination;
         ship: ShipId;
         gold: number;
         radius: number;
@@ -79,7 +81,7 @@ export type MissionSpec = {
       kind: 'delivery';
       difficulties: Difficulties<{
         shipments: ShipmentSpec[];
-        destination: 'nearest' | 'any' | 'farthest';
+        destination: Destination;
         pirateChance: number;
       }>;
     }

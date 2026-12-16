@@ -13,6 +13,19 @@ pub struct RouteOptions {
     pub simulation_step: f64,
     pub tick: u64,
     pub rules: NpcMovement,
+    pub traveling: bool,
+}
+
+/// Track progress toward the end of a section, even if local waypoints keep
+/// changing as a ship circles the same rocks.
+struct RouteProgress {
+    destination: Vector,
+    distance: f64,
+    since: u64,
+    position: Vector,
+    moved_at: u64,
+    last_tick: u64,
+    blocked: Option<Vector>,
 }
 
 #[derive(Default)]
@@ -22,11 +35,101 @@ pub struct RoutePlan {
     target: Vector,
     tick: u64,
     partial: bool,
+    progress: Option<RouteProgress>,
 }
 
 impl RoutePlan {
-    /// Return the next visible leg beyond a waypoint reached at a real bend.
-    pub(in crate::npc) fn onward_leg(&self, waypoint: Vector, radius: f64) -> Option<Vector> {
+    pub(in crate::npc) fn traveling(&self) -> bool {
+        self.progress.is_some()
+    }
+
+    pub(super) fn pause(&mut self) {
+        // A pause ends a temporary bypass. An ordinary detour can still
+        // guide the final approach while the next section remains clear.
+        if self.progress.take().is_some_and(|p| p.blocked.is_some()) {
+            self.points.clear();
+        }
+    }
+
+    fn bypass(&mut self, options: RouteOptions, radius: f64) -> Option<Obstacle> {
+        let RouteOptions {
+            position,
+            target,
+            tick,
+            simulation_step,
+            rules,
+            ..
+        } = options;
+        if !options.traveling {
+            self.pause();
+            return None;
+        }
+        let distance = position.distance(target);
+        let elapsed = |then| tick.wrapping_sub(then) as f64 * simulation_step;
+        if self
+            .progress
+            .as_ref()
+            .is_some_and(|progress| elapsed(progress.last_tick) > rules.decision_interval * 2.0)
+        {
+            self.pause();
+        }
+        let progress = self.progress.get_or_insert(RouteProgress {
+            destination: target,
+            distance,
+            since: tick,
+            position,
+            moved_at: tick,
+            last_tick: tick,
+            blocked: None,
+        });
+        progress.last_tick = tick;
+        // A pinned ship needs a new route sooner than one taking a wide turn.
+        if position.distance_squared(progress.position) > 2.0_f64.powi(2) {
+            progress.position = position;
+            progress.moved_at = tick;
+        }
+        // A moving destination changes the remaining distance even while
+        // the ship is pinned. Only the ship can reset the movement timer.
+        if progress.destination.distance_squared(target) > rules.replan_distance.powi(2)
+            || distance < progress.distance - radius * 0.5
+        {
+            progress.destination = target;
+            progress.distance = distance;
+            progress.since = tick;
+        }
+        if elapsed(progress.moved_at) >= 3.0
+            || distance > radius * 4.0 && elapsed(progress.since) >= rules.prediction_time * 5.0
+        {
+            // Keep the failed approach out of the next search. Starting just
+            // inside this circle lets the ship turn back and leave it, but
+            // prevents a shortcut through the same gap on the return trip.
+            let course = (target - position).normalized();
+            progress.blocked = Some(position.add_scaled(course, radius * 1.2));
+            progress.position = position;
+            progress.moved_at = tick;
+            progress.since = tick;
+            self.points.clear();
+        }
+        if let Some(blocked) = progress.blocked {
+            let obstacle = Obstacle::circle(blocked, radius * 1.3);
+            let remaining = blocked.distance(target) - radius * 3.0;
+            // A short section can end inside the blocked area. In that case
+            // retry the destination as soon as the ship has backed clear.
+            let bypass = if remaining > 0.0 {
+                distance > remaining
+            } else {
+                position.distance_squared(blocked) < (obstacle.radius + radius).powi(2)
+            };
+            if bypass {
+                return Some(obstacle);
+            }
+            progress.blocked = None;
+        }
+        None
+    }
+
+    /// Return the direction to the farthest visible point beyond the bend.
+    pub(in crate::npc) fn onward_direction(&self, waypoint: Vector, radius: f64) -> Option<Vector> {
         if self.points.first().copied() != Some(waypoint) {
             return None;
         }
@@ -47,12 +150,18 @@ impl RoutePlan {
             simulation_step,
             tick,
             rules,
+            ..
         } = options;
         let radius = ship_radius + rules.clearance_distance;
+        let bypass = self.bypass(options, radius);
         self.obstacles.clear();
-        let route_obstacles = obstacles.iter().filter(|obstacle| {
-            obstacle.polygon.is_some() || obstacle.velocity.length_squared() < minimum_speed_squared
-        });
+        let route_obstacles = obstacles
+            .iter()
+            .filter(|obstacle| {
+                obstacle.polygon.is_some()
+                    || obstacle.velocity.length_squared() < minimum_speed_squared
+            })
+            .chain(bypass.iter());
         if clear_segment(position, target, radius, route_obstacles.clone(), true) {
             self.points.clear();
             self.partial = false;
@@ -73,6 +182,12 @@ impl RoutePlan {
             || !clear_segment(position, self.points[0], radius, obstacles, true)
         {
             self.points = plan_route(position, target, radius, obstacles);
+            if self.points.is_empty() && bypass.is_some() {
+                // A cul-de-sac may contain no point closer to the destination.
+                // Plan the retreat as its own section so the search can go backwards.
+                let retreat = position.add_scaled((position - target).normalized(), radius * 4.0);
+                self.points = plan_route(position, retreat, ship_radius, obstacles);
+            }
             self.target = target;
             self.tick = tick;
             self.partial = position.distance(target) > 1800.0;

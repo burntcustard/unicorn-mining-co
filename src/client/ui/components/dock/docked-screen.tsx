@@ -58,7 +58,9 @@ export const DockedScreen = () => (
     <footer class="dock-footer flex items-center justify-between text-muted text-sm">
       <button commandfor="dock" command="--launch" class="ui-control uppercase">
         <kbd>Esc</kbd>
-        <span data-back-label>Launch</span>
+        <span data-back-label aria-live="polite">
+          Launch
+        </span>
         <canvas class="dock-launch-icon ui-icon" />
       </button>
       <p class="ml-3 mr-auto" data-launch-unavailable hidden>

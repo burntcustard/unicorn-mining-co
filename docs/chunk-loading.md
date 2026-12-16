@@ -15,7 +15,7 @@ chunk transforms.
 | `ship-preview`                    | After the main menu's first paint. Play cancels a pending preview.                                                                                                                                                              |
 | `gameplay`                        | After the ship preview paints, or immediately on Play. Authenticates the connection; Play enters the world and starts the game loop.                                                                                            |
 | `sound`                           | Loads after the first main menu paint, on an earlier menu press or arrow-key move, or during gameplay preparation. Loading begins idle buffer preparation. A menu press, a successful arrow-key move, or Play can enable audio. |
-| `docked`, its CSS, and SVG assets | Gameplay preparation loads the assets. The screen opens when the predicted ship is docked, launch is not pending, and no other HTML screen is open.                                                                             |
+| `docked`, its CSS, and SVG assets | Gameplay preparation loads the assets. The screen opens when the connected player's predicted ship is docked and no other HTML screen is open. It stays open through the station's launch queue until departure is confirmed.   |
 | Sector Map and its CSS            | Gameplay preparation loads the screen module. The Sector Map binding opens the canvas with the latest prepared layout.                                                                                                          |
 | Sector Map layout worker          | Starts when the first map data arrives after the first playable snapshot. It fits the labels in the background and prepares updates when the map changes.                                                                       |
 
@@ -34,6 +34,12 @@ no nearby physics, and accumulate no playtime. Returning ships remain hidden
 until Play too.
 Loading gameplay does not start the game loop or change Play to Resume.
 The font remains preloaded by HTML.
+
+Each production build marks its HTML and `version.json` with the same ID.
+The client checks the uncached ID in parallel with each game socket connection,
+including reconnects, and on Vite preload errors. A different ID triggers a
+page reload before the client sends a greeting. The tab remembers the target
+ID to prevent a reload loop if it receives stale HTML.
 
 Sound preparation works through navigation, loop, and combat buffers before
 opening the audio context. Small idle slices share one queue, and a cue needed

@@ -136,8 +136,10 @@ impl Manager {
         }
         let tick = environment.tick();
         let now = tick as f64 * catalog.simulation.simulation_step;
-        self.pirates
-            .retain_mut(|npc| npc.update(tick, now, catalog, environment, &docked));
+        self.pirates.retain_mut(|npc| {
+            environment.launch_queued(npc.ship_id)
+                || npc.update(tick, now, catalog, environment, &docked)
+        });
     }
 
     pub fn ship_ids(&self) -> impl Iterator<Item = i64> + '_ {

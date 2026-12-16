@@ -48,6 +48,14 @@ impl SectorNpcs {
         }
         saved.miner_dispatch_at = self.miner_dispatch_at;
         saved.miner_launches.clone_from(&self.miner_launches);
+        // A restart disconnects human pilots. Only NPCs keep their place,
+        // but even an empty queue still enforces the last departure's delay.
+        saved.launches.clone_from(&world.launches);
+        for queue in saved.launches.values_mut() {
+            queue
+                .waiting
+                .retain(|&id| npcs.iter().any(|npc| npc.id == id));
+        }
         saved.pirate_dispatch_at = self.pirates.dispatch_at;
         saved.npc_dispatch = serde_json::to_value(self.collector_dispatch.stations())
             .map_err(|error| error.to_string())?;
@@ -62,6 +70,12 @@ impl SectorNpcs {
         self.pirates.dispatch_at = saved.pirate_dispatch_at;
         self.miner_dispatch_at = saved.miner_dispatch_at;
         self.miner_launches.clone_from(&saved.miner_launches);
+        access
+            .world
+            .running
+            .world
+            .launches
+            .clone_from(&saved.launches);
         if !saved.npc_dispatch.is_null() {
             let stations: Vec<StationDispatch> = serde_json::from_value(saved.npc_dispatch.clone())
                 .map_err(|error| format!("collector dispatch: {error}"))?;

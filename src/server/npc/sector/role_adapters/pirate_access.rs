@@ -77,6 +77,10 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
         self.tick()
     }
 
+    fn launch_queued(&self, id: i64) -> bool {
+        self.live().launch_queued(id)
+    }
+
     fn pilots(&self) -> impl Iterator<Item = pirate::PilotView> {
         self.world
             .players

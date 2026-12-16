@@ -59,7 +59,7 @@ struct Wingman {
 }
 
 // A contract has either friendly guards on a loop or hostile interceptors on
-// a delivery leg. Save the shared orders once with the transport. Observer
+// a delivery route. Save the shared orders once with the transport. Observer
 // numbers and cached controls are regenerated after load and sector transfer.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Convoy {
@@ -88,6 +88,8 @@ pub struct Convoy {
     pilot: Pilot,
     #[serde(skip, default = "DockingGuide::miner")]
     docking: DockingGuide,
+    #[serde(skip)]
+    approach_since: Option<f64>,
     #[serde(skip)]
     input: Input,
     #[serde(skip)]

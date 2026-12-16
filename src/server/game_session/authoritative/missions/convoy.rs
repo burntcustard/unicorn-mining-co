@@ -19,23 +19,28 @@ impl MissionBoard {
         Some((id, world.entity(id)?.model.object().position))
     }
 
-    // The pilot is at the center of the gate as the jump completes. Only a
-    // transport already in its approach and within escort range may follow.
+    // The portal pulls a pilot to its center, which can stretch the escort
+    // gap. Let a transport already on the same gate's approach follow.
     pub(in crate::game_session::authoritative) fn follow_gate(
         &mut self,
         world: &World,
         gate: &Portal,
-    ) {
-        let Some(rules) = &gate.gate else { return };
+    ) -> bool {
+        let Some(rules) = &gate.gate else {
+            return false;
+        };
+        let mut following = false;
         for mission in &mut self.log.active {
             if let Objective::Convoy(plan) = &mut mission.objective
                 && plan.uses_gate(gate)
                 && let Some(ship) = plan.state.transport.and_then(|id| world.entity(id))
             {
                 let distance = ship.model.object().position.distance(gate.object.position);
-                plan.state.following_gate = distance <= plan.radius.min(rules.approach_radius);
+                plan.state.following_gate = distance <= rules.approach_radius;
+                following |= plan.state.following_gate;
             }
         }
+        following
     }
 
     pub(in crate::game_session::authoritative) fn crossing_transport(
@@ -108,7 +113,7 @@ impl Convoy {
             }
             (spawn, None, 1)
         } else {
-            (self.state.leg_start, Some(origin), 0)
+            (self.state.section_start, Some(origin), 0)
         };
         let Some(id) = npcs.spawn_convoy(
             world,
@@ -157,7 +162,12 @@ impl Convoy {
             let sign = (stop.position - exit).dot(axis).signum();
             return (Order::Fly(exit.add_scaled(axis, sign * 680.0)), false);
         }
-        if !state.following_gate
+        // Once inside the gate, finish crossing before waiting for the pilot.
+        let entering = stop.station.is_none()
+            && position.distance_squared(stop.position)
+                < world.catalog.jump_gate_spec.radius.powi(2);
+        if !entering
+            && !state.following_gate
             && !pilot.is_some_and(|p| p.distance_squared(position) <= self.radius * self.radius)
         {
             return (Order::Wait, false);
@@ -178,11 +188,11 @@ impl Convoy {
             return false;
         };
         let end = self.route[state.next].position;
-        let leg = end - state.leg_start;
-        let along = (position - state.leg_start).dot(leg.normalized());
-        let clearance = (leg.length() * 0.15).min(2000.0);
+        let displacement = end - state.section_start;
+        let along = (position - state.section_start).dot(displacement.normalized());
+        let clearance = (displacement.length() * 0.15).min(2000.0);
         along >= clearance
-            && along <= leg.length() - clearance
+            && along <= displacement.length() - clearance
             && state.traveled + along >= *trigger
     }
 }

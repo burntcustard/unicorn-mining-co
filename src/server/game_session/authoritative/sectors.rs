@@ -7,7 +7,8 @@ use std::time::Instant;
 use crate::game_session::sector_transit::{
     GateNotice, PortalEffects, PortalEndpoint, PortalPlayer, PortalTraffic, SectorArrival,
     TransitAction, advance_gate_access, arrival_text, build_sector_portals, connect_portals,
-    eligible_gate_access, gate_chat, portal, request_destination_opening, transfer_player,
+    eligible_gate_access, gate_chat, portal, portal_mut, request_destination_opening,
+    transfer_player,
 };
 use crate::game_session::world_checkpoint::WorldCheckpoint;
 use crate::npc::sector::{Bounty, NpcPlayer, NpcWorld, SectorNpcs, convoy::Order};
@@ -19,7 +20,7 @@ use crate::simulation::region_manager::ColdRegionBudget;
 use crate::simulation::running_world::RunningWorld;
 use crate::simulation::sector_generation::{Sector, SectorLink, SectorMap, generate_sector_map};
 use crate::simulation::streaming::StreamingRegions;
-use crate::simulation::world::{Entity, EntityKind};
+use crate::simulation::world::{Entity, EntityKind, World};
 use crate::specs::Catalog;
 #[cfg(feature = "benchmark-fixtures")]
 use crate::specs::Simulation;
@@ -281,6 +282,19 @@ enum GatePhase {
     Finish,
 }
 
+// The transport lines up just outside the gate hull. Keep its approach
+// clear and give the pilot behind it the usual open hold to follow.
+fn hold_convoy_gate(world: &mut World, id: i64) -> bool {
+    let now = world.tick as f64 * world.catalog.simulation.simulation_step;
+    let hold = world.catalog.jump_gate_spec.state_hold_duration / 1000.0;
+    let Some(gate) = portal_mut(world, id).filter(|gate| gate.opening_target == 1.0) else {
+        return false;
+    };
+    gate.request_opening(1.0);
+    gate.close_after = gate.close_after.max(now + hold);
+    true
+}
+
 pub(super) enum NpcPhase {
     Dispatch,
     Update,
@@ -466,14 +480,15 @@ impl AuthoritativeSession {
                     return None;
                 };
                 let id = world.portal_ids().find(|&id| {
-                    portal(world, id).is_some_and(|gate| {
-                        gate.object.position == point && gate.opening_target == 0.0
-                    })
+                    portal(world, id).is_some_and(|gate| gate.object.position == point)
                 })?;
                 eligible_gate_access(world, group.ship_id, id).then_some((group.ship_id, id))
             })
             .collect::<smallvec::SmallVec<[_; 2]>>();
         for (ship_id, gate_id) in requests {
+            if hold_convoy_gate(world, gate_id) {
+                continue;
+            }
             let group = runtime.npcs.convoy_mut(ship_id).unwrap();
             group.gate_access.request(gate_id);
             let (_, endpoint) =
@@ -543,11 +558,11 @@ impl AuthoritativeSession {
                         .as_ref()
                         .map(|entity| entity.model.object().position),
                 });
-            // Only include transports approaching their assigned gate or leaving
-            // its counterpart. Passing a wormhole must not divert a convoy.
+            // A waiting transport still occupies a gate. Only check crossings on
+            // the assigned approach or during transit, never at stray wormholes.
             let players = players.chain(runtime.npcs.convoys().filter(|group| {
-                matches!(group.order, Order::Gate(point) if point.distance(group.position) < 1000.0)
-                    || (matches!(phase, GatePhase::Update(_)) && matches!(group.order, Order::Fly(_)))
+                matches!(phase, GatePhase::Update(_))
+                    || matches!(group.order, Order::Gate(point) if point.distance(group.position) < 1000.0)
                     || runtime.running.world.entity(group.ship_id).and_then(super::hangar::ship_ref)
                         .is_some_and(|ship| ship.craft.transit_gate.is_some())
             }).map(|group| PortalPlayer {
@@ -725,9 +740,9 @@ impl AuthoritativeSession {
             // clears the exit before waiting for the escort to catch up.
             group.position = arrival.position;
             let owner = account.player_number;
-            let leg = &plan.route[plan.state.next];
-            plan.state.traveled += plan.state.leg_start.distance(leg.position);
-            plan.state.leg_start = arrival.position;
+            let next_stop = &plan.route[plan.state.next];
+            plan.state.traveled += plan.state.section_start.distance(next_stop.position);
+            plan.state.section_start = arrival.position;
             plan.state.next += 1;
             plan.state.following_gate = false;
             account.missions.refresh_active();
@@ -737,8 +752,11 @@ impl AuthoritativeSession {
             self.mark_dirty(owner, false);
             return;
         }
-        if let Some(gate) = portal(&source.running.world, departure.id) {
-            account.missions.follow_gate(&source.running.world, gate);
+        if let Some(gate) = portal(&source.running.world, departure.id)
+            && account.missions.follow_gate(&source.running.world, gate)
+        {
+            // The new order takes effect on the next tick.
+            hold_convoy_gate(&mut source.running.world, departure.id);
         }
         account.sector = destination_index;
         account.arrival_message = arrival_message;

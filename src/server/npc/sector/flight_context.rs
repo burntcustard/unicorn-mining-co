@@ -123,9 +123,9 @@ impl WorldAccess<'_, '_> {
             None
         };
         // A checked hatch approach can pass a wall that the navigation
-        // envelope treats as solid. Test the short leg to its next waypoint
+        // envelope treats as solid. Test the short path to its next waypoint
         // with the real hull and the loose ore still in the scene.
-        let hatch_leg = steady_stage.is_none()
+        let hatch_approach = steady_stage.is_none()
             && pickup.is_some()
             && movement.arrival_heading.is_some()
             && !movement.staged_cut
@@ -136,16 +136,14 @@ impl WorldAccess<'_, '_> {
                 (ship.model_radius * 1.2..=ship.model_radius * 4.3)
                     .contains(&ship.position.distance(waypoint.position))
             });
-        // A conservative convoy can run out of room to turn at a bend.
-        // Check a pivot with the real hull after it has stopped making
-        // progress, except when deliberately waiting or lining up to dock.
-        let cruising = movement.cruise.is_some_and(|cruise| cruise.speed >= 10.0)
-            && !movement.reserve_station_envelope;
-        let stalled_waypoint = if guarded_flight && !cruising {
+        // Check a pivot with the real hull when a pilot runs out of room
+        // at a bend. Close work has its own contact forecasts.
+        let traveling = pilot.navigation.traveling();
+        let stalled_waypoint = if guarded_flight && !traveling {
             false
         } else if movement.pass_distance == 0.0
             && movement.controls.is_none()
-            && (cruising
+            && (traveling
                 || pilot.route_waypoint.is_some_and(|point| {
                     point.position.distance_squared(movement.position) > ship.model_radius.powi(2)
                 }))
@@ -159,7 +157,7 @@ impl WorldAccess<'_, '_> {
                 )
                 .is_some_and(|seconds| {
                     seconds
-                        >= if cruising {
+                        >= if traveling {
                             context.rules.prediction_time
                         } else {
                             1.0
@@ -174,10 +172,10 @@ impl WorldAccess<'_, '_> {
         } else if movement.escape_terrain
             || movement.staged_cut
             || approach_to_cut
-            || hatch_leg
+            || hatch_approach
             || stalled_waypoint
         {
-            let guarded_movement = hatch_leg.then(|| Movement {
+            let guarded_movement = hatch_approach.then(|| Movement {
                 protected_pickup: Some(movement.ignore_id),
                 ..movement.clone()
             });
@@ -375,7 +373,11 @@ fn guard_flight(
             return input;
         }
     }
-    let horizon = if movement.cruise.is_some() { 2.25 } else { 1.4 };
+    let horizon = if pilot.navigation.traveling() {
+        2.25
+    } else {
+        1.4
+    };
     flight_recovery::protect_hull(running, id, context, controls, horizon)
 }
 
@@ -443,10 +445,8 @@ pub(crate) fn flight_context<'a>(
         obstacles: &[],
         target: None,
     };
-    if movement.cruise.is_some() {
-        // A convoy needs some margin on bends for the rotation of the rocks
-        // and for formation corrections while a navigation input is held.
-        context.rules.clearance_distance += 23.0;
+    if let Some(cruise) = movement.cruise {
+        context.rules.clearance_distance += cruise.clearance;
     }
     let Some(entity) = world.entity(id) else {
         return context;

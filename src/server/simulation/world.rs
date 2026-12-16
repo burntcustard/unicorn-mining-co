@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use smallvec::SmallVec;
@@ -19,6 +19,7 @@ use crate::utilities::vector::Vector;
 use super::asteroid::Asteroid;
 use super::asteroid_geometry::AsteroidOutlines;
 use super::game_object::{GameObject, ObjectProperties};
+use super::launch::LaunchQueue;
 use super::local_movement::MovementParent;
 use super::region_generation::field_message;
 use super::streaming::{GeneratedEntity, StreamingWorld};
@@ -156,6 +157,7 @@ pub struct World {
     pub random: SeededRandom,
     pub(crate) entities: OrderedMap<i64, Entity>,
     pub(crate) players: OrderedMap<i64, Player>,
+    pub(crate) launches: BTreeMap<i64, LaunchQueue>,
     pub(crate) outlines: AsteroidOutlines,
     entity_epoch: u64,
     // Retain registry order and keep slots for temporarily detached entities.
@@ -178,6 +180,7 @@ impl World {
             random: SeededRandom::new(seed),
             entities: OrderedMap::default(),
             players: OrderedMap::default(),
+            launches: BTreeMap::new(),
             outlines: AsteroidOutlines::default(),
             entity_epoch: 0,
             indexed_entities: SmallVec::new(),
@@ -221,7 +224,9 @@ impl World {
         self.players.set(player.player_number, player);
     }
     pub fn remove_player(&mut self, player_number: i64) -> Option<Player> {
-        self.players.remove(&player_number)
+        let player = self.players.remove(&player_number)?;
+        self.cancel_launch(player.ship_id);
+        Some(player)
     }
 
     pub fn add_entity(&mut self, model: EntityKind, generated: bool) {
@@ -245,6 +250,9 @@ impl World {
 
     pub fn remove_entity(&mut self, id: i64) -> Option<Entity> {
         let entity = self.unload_entity(id)?;
+        if matches!(entity.model, EntityKind::Ship(_)) {
+            self.cancel_launch(id);
+        }
         self.record_change(&entity, true);
         Some(entity)
     }

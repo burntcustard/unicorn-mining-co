@@ -227,12 +227,16 @@ const bundle = await rolldown({
                missionState.active.map(mission => [mission.id, mission.progress, mission.waypoint?.x, mission.canComplete]),
              ];
              export const boardListed = () => missionState.listed;
-             export const confirmDock = (serverTick = 2, dockedTo = 100) => network.receive({message: {
+             export const confirmDock = (serverTick = 2, dockedTo = 100, client = network) => client.receive({message: {
                type: 'snapshot', serverTick, nextEntityId: 9,
-               fullEntities: [{id: network.shipId, kind: 'ship', dockedTo, position: {x: 0, y: 0},
+               fullEntities: [{id: client.shipId, kind: 'ship', dockedTo, position: {x: 0, y: 0},
                  velocity: {x: 0, y: 0}, rotation: 0, spin: 0, radius: 10}],
              }});
-             export const applyDock = () => network.updateFrame({input: emptyPlayerInput(), now: performance.now() + 1, dt: 0});
+             export const applyDock = (client = network, dt = 0) => client.updateFrame({input: emptyPlayerInput(), now: performance.now() + 1, dt});
+             export const requestLaunch = client => {
+               client.player.launchRequested = {shipId: client.shipId, stationId: 100, sent: false};
+             };
+             export const launchPending = client => Boolean(client.player.launchRequested);
              export default (url = 'test', deferred = false) => new NetworkClient({url, deferred});
              export const startPlaying = client => client.enterWorld();
              export const returnToMenu = client => client.leaveWorld();
@@ -914,6 +918,147 @@ assert(!boardListed(), 'a reconnect invalidates the previous board');
 queuedList(nextRound);
 missionSocket.close(4001);
 assert.deepEqual(inspectMissions(), [false, '', [], []]);
+
+{
+  const client = connect();
+  const socket = sockets.at(-1)!;
+  const launchCount = () =>
+    socket.sent
+      .map((packet) => decodeClientMessage(packet))
+      .filter((message) => message.type === 'input' && message.input.launch)
+      .length;
+
+  socket.onmessage!(welcome);
+  socket.onmessage!(loadSnapshot(1));
+  built.requestLaunch(client);
+  built.applyDock(client);
+  assert.equal(launchCount(), 0, 'wait for the server to confirm the dock');
+  confirmDock(2, 100, client);
+  built.applyDock(client);
+  assert.equal(launchCount(), 1);
+
+  for (let tick = 3; tick < 160; tick++) {
+    confirmDock(tick, 100, client);
+    built.applyDock(client, simulationStep);
+  }
+
+  assert(built.launchPending(client));
+  assert.equal(launchCount(), 1, 'a long queue sends one launch request');
+  confirmDock(160, null, client);
+  built.applyDock(client);
+  assert(!built.launchPending(client), 'departure clears the request');
+  confirmDock(161, 100, client);
+  built.applyDock(client);
+  assert.equal(launchCount(), 1, 'docking again does not relaunch the ship');
+  built.requestLaunch(client);
+  built.applyDock(client);
+  assert.equal(launchCount(), 2);
+
+  socket.onmessage!({
+    data: encodeServerControl({ type: 'respawn', shipId: 8 }),
+  });
+
+  assert(
+    !built.launchPending(client),
+    'another ship cannot inherit the request',
+  );
+  confirmDock(162, 100, client);
+  built.applyDock(client);
+  built.requestLaunch(client);
+  built.applyDock(client);
+  assert.equal(launchCount(), 3);
+  socket.close(4001);
+  assert(
+    !built.launchPending(client),
+    'a disconnected client leaves the queue',
+  );
+}
+
+{
+  timers.clear();
+  const originalFetch = globalThis.fetch;
+  let current = '0123456789abcdef';
+  let deployed = current;
+  let reloads = 0;
+  const storage = new Map<string, string>();
+  const requests: [string, string][] = [];
+
+  Object.assign(document, {
+    documentElement: {
+      getAttribute: (name: string) => (name === 'data-build' ? current : null),
+    },
+  });
+
+  Object.assign(location, { reload: () => reloads++ });
+
+  Object.assign(globalThis, {
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key),
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    fetch: async (path: string, { cache }: RequestInit) => {
+      requests.push([path, cache]);
+
+      if (!deployed) throw new Error('Version check unavailable');
+      return Response.json(deployed);
+    },
+  });
+
+  connect(socketUrl, true);
+  const prepared = sockets.at(-1)!;
+
+  await prepared.onopen!();
+  assert.equal(decodeClientMessage(prepared.sent[0]).type, 'prepare');
+  assert.equal(reloads, 0);
+  prepared.onmessage!(welcome);
+  deployed = 'fedcba9876543210';
+  prepared.onclose!({ code: 1006, reason: '' });
+  advanceTimers(600);
+  const stale = sockets.at(-1)!;
+
+  assert.notEqual(stale, prepared);
+  await stale.onopen!();
+  assert.equal(stale.sent.length, 0, 'no greeting with an outdated codec');
+  assert.equal(reloads, 1);
+  connect(socketUrl);
+  const cached = sockets.at(-1)!;
+
+  await cached.onopen!();
+  assert.equal(cached.sent.length, 0);
+  assert.equal(reloads, 1, 'a cached page cannot cause a reload loop');
+  current = deployed;
+  connect(socketUrl);
+  const updated = sockets.at(-1)!;
+
+  await updated.onopen!();
+  assert.equal(decodeClientMessage(updated.sent[0]).type, 'hello');
+  deployed = '';
+  connect(socketUrl);
+  const unavailable = sockets.at(-1)!;
+
+  await unavailable.onopen!();
+  assert.equal(decodeClientMessage(unavailable.sent[0]).type, 'hello');
+  assert.equal(reloads, 1);
+
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    get() {
+      throw new Error('Storage unavailable');
+    },
+  });
+
+  deployed = '0123456789abcdef';
+  connect(socketUrl);
+  const blocked = sockets.at(-1)!;
+
+  await blocked.onopen!();
+  assert.deepEqual(blocked.closed, [1000]);
+  assert.equal(status.textContent, 'GAME UPDATED - RELOAD TO RECONNECT');
+  assert.equal(blocked.sent.length, 0);
+  assert.equal(reloads, 1);
+  assert.deepEqual(requests, Array(6).fill(['/version.json', 'no-store']));
+  globalThis.fetch = originalFetch;
+}
 
 Object.assign(globalThis, {
   setTimeout: originalSetTimeout,

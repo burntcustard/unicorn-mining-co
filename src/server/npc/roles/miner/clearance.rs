@@ -484,7 +484,7 @@ pub(super) fn pickup_batch_route(
         return None;
     }
     let turn_rate = ship.maximum_turn_rate.max(0.1);
-    let leg = |from: Vector, heading: f64, to: &PickupPose| {
+    let travel_time = |from: Vector, heading: f64, to: &PickupPose| {
         let offset = to.stage - from;
         let distance = offset.length();
         let course = if distance > 6.0 {
@@ -516,24 +516,24 @@ pub(super) fn pickup_batch_route(
     } else {
         Vec::new()
     };
-    let has_open_leg = reachable.iter().any(|&clear| clear);
-    if accessible == 1 && !has_open_leg {
+    let has_clear_approach = reachable.iter().any(|&clear| clear);
+    if accessible == 1 && !has_clear_approach {
         return None;
     }
     let entry = poses
         .iter()
         .enumerate()
         .map(|(index, to)| {
-            if has_open_leg && !reachable[index] {
+            if has_clear_approach && !reachable[index] {
                 return f64::INFINITY;
             }
             let course = (to.stage - ship.position).normalized();
             let drift = (ship.velocity.length() - ship.velocity.dot(course))
                 / (ship.drag.max(0.01) * ship.maximum_speed.max(1.0));
-            leg(ship.position, ship.rotation, to) + drift
+            travel_time(ship.position, ship.rotation, to) + drift
         })
         .collect();
-    let legs = poses
+    let travel_times = poses
         .iter()
         .map(|from| {
             poses
@@ -542,7 +542,7 @@ pub(super) fn pickup_batch_route(
                     if from.item == to.item {
                         f64::INFINITY
                     } else {
-                        leg(from.catch, from.heading, to)
+                        travel_time(from.catch, from.heading, to)
                     }
                 })
                 .collect()
@@ -559,7 +559,7 @@ pub(super) fn pickup_batch_route(
     Some(PickupRoute {
         items: poses.iter().map(|pose| pose.item).collect(),
         entry,
-        legs,
+        travel_times,
         exit,
     })
 }
@@ -1654,11 +1654,11 @@ fn first_cut(
             // A slanted edge can cross the flight line at its far end even
             // when its closest point to the ship is well off to one side.
             let end = from.add_scaled(course, (length - reach).max(0.0));
-            let leg = end - from;
+            let displacement = end - from;
             edges(rock)
                 .flat_map(|(a, b)| {
                     let crossing = segment_crossing(from, end, a, b, 1e-9)
-                        .map(|fraction| from.add_scaled(leg, fraction));
+                        .map(|fraction| from.add_scaled(displacement, fraction));
                     [a, b, closest_point_on_segment(end, a, b)]
                         .into_iter()
                         .chain(crossing)
@@ -1852,7 +1852,7 @@ pub(super) fn seam_blockers<'a>(
         (ship.position, face),
         (ship.position, seam),
     ];
-    let legs = approach
+    let approach_sections = approach
         .as_ref()
         .map_or(fallback.as_slice(), std::slice::from_ref);
     let width = ship.model_radius * 0.93;
@@ -1867,7 +1867,7 @@ pub(super) fn seam_blockers<'a>(
         .filter_map(|fragment| {
             let body = &fragment.object;
             let local = |point| rotate_point(point - body.position, -body.rotation);
-            let obstructs = legs.iter().any(|&(from, to)| {
+            let obstructs = approach_sections.iter().any(|&(from, to)| {
                 let (start, end) = (local(from), local(to));
                 closest_point_on_segment(Vector::ZERO, start, end).length_squared()
                     < (body.radius + width).powi(2)
@@ -2085,7 +2085,7 @@ pub(super) fn survey_face_penalty(
     (reach - north.max(south)) * 1.1 + (width - north.min(south)).max(0.0) * 0.6
 }
 
-/// Leave a cutting pocket on a short open leg before taking the route home.
+/// Leave a cutting pocket on a short clear path before taking the route home.
 pub(super) fn return_flank(
     ship: ShipMotion,
     home: Vector,
@@ -2421,7 +2421,7 @@ struct PickupRecovery {
     item: i64,
     closest: f64,
     progress_at: f64,
-    route_leg: Option<PickupRouteLeg>,
+    waypoint_progress: Option<PickupWaypointProgress>,
     flank: Vector,
     exit: Option<(Vector, f64)>,
     cutting: Option<(i64, f64)>,
@@ -2429,7 +2429,7 @@ struct PickupRecovery {
 }
 
 #[derive(Clone, Copy)]
-struct PickupRouteLeg {
+struct PickupWaypointProgress {
     point: Vector,
     gap: f64,
     started_at: f64,
@@ -2443,7 +2443,7 @@ pub(super) struct PickupCut {
 impl PickupApproach {
     pub fn record_progress(&mut self, now: f64) {
         self.recovery.progress_at = now;
-        self.recovery.route_leg = None;
+        self.recovery.waypoint_progress = None;
         self.recovery.attempts = 0;
         self.failed_hatch = None;
     }
@@ -2454,7 +2454,7 @@ impl PickupApproach {
         }
         self.hatch_route = None;
         self.hatch_route_retry = now;
-        self.recovery.route_leg = None;
+        self.recovery.waypoint_progress = None;
     }
 
     pub fn observe_hatch_route(
@@ -2464,27 +2464,29 @@ impl PickupApproach {
         waypoint: Option<Vector>,
     ) -> bool {
         let recovery = &mut self.recovery;
-        let previous = recovery.route_leg.take();
+        let previous = recovery.waypoint_progress.take();
         let Some(waypoint) = waypoint.filter(|&point| point != ship.position) else {
             return false;
         };
-        let moved = previous.is_some_and(|leg| {
-            leg.gap - ship.position.distance(leg.point) > ship.model_radius * 0.15
+        let moved = previous.is_some_and(|progress| {
+            progress.gap - ship.position.distance(progress.point) > ship.model_radius * 0.15
         });
         if moved {
             // A checked route can lead away from the item and its staging
             // point before it rounds the wall. Moving along it is progress.
             recovery.progress_at = now;
         }
-        let leg = previous
-            .filter(|leg| !moved && leg.point.distance_squared(waypoint) <= 6.0_f64.powi(2))
-            .unwrap_or(PickupRouteLeg {
+        let progress = previous
+            .filter(|progress| {
+                !moved && progress.point.distance_squared(waypoint) <= 6.0_f64.powi(2)
+            })
+            .unwrap_or(PickupWaypointProgress {
                 point: waypoint,
                 gap: ship.position.distance(waypoint),
                 started_at: now,
             });
-        recovery.route_leg = Some(leg);
-        now - leg.started_at >= 1.0
+        recovery.waypoint_progress = Some(progress);
+        now - progress.started_at >= 1.0
     }
 
     fn started_cut(&mut self, id: i64, now: f64) {
@@ -3684,7 +3686,7 @@ pub(in crate::npc) fn verified_pocket_escape(
             let clearance = offset.dot(away);
             let score = if let Some(pickup) = pickup {
                 // Leave room to turn toward the hatch without spending
-                // the next leg slowing down and retracing the escape.
+                // the next section slowing down and retracing the escape.
                 let to_pickup = pickup - path.ship.position;
                 let speed_away = -path.ship.velocity.dot(to_pickup.normalized());
                 clearance.min(ship.model_radius * 1.2) * 0.45

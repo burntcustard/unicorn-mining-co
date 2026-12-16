@@ -57,8 +57,8 @@ has a global entity ID. Escort routes list departure gates in travel order
 and end at the destination station. Ambush routes list each station once
 and loop back to the first. The mission keeps the transport ID, next stop,
 distance traveled and interception schedule. The ship and its crew use
-the world entity records and per-sector NPC state. A gate transfer keeps
-the same transport, cargo and damage and advances the route by one leg.
+the world entity records and per-sector NPC state. When a transport jumps, it
+keeps its identity, cargo and damage. The convoy then heads toward the next stop.
 
 The server restores older single-message dispatches, assigns fields to old
 point surveys and reads older clearance records. It also accepts older
@@ -107,7 +107,9 @@ route determines `perJump` pay, even when the pilot takes a shortcut.
 - Bounties specify a ship and patrol distances in meters. Sparse sectors
   can use a closer field down to `fallbackMin`.
 - Escort and Ambush share [transport specs](../src/specs/missions/convoy.ts).
-  The full gold shipment sells for about 70% of the base reward. Escort sets
+  The full gold shipment sells for about 70% of the base reward. For Escort,
+  `destination` selects the nearest or farthest other station from the
+  issuing station, or from the arrival gate after a jump. Escort sets
   the trigger radius in meters, the number of interceptions in `raids` and
   the number of pirates per interception in `raiders`. Each interception
   has a distance threshold along the entire route, including all sectors.

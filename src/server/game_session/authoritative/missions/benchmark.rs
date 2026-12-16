@@ -212,7 +212,7 @@ pub fn run_mission(
         let index = player.sector;
         let sector = session.sectors.runtimes[index].as_mut().unwrap();
         // Keep normal encounter timing and miner assignments while using
-        // fast docking for background traffic on each leg.
+        // fast docking for background traffic on each route section.
         sector.npcs.use_fast_docking();
         let world = &sector.running.world;
         let Some(ship) = world

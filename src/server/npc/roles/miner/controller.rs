@@ -596,7 +596,7 @@ impl Controller {
         self.last_cargo = cargo;
         if caught {
             // Taking an easier piece can interrupt another pickup approach.
-            // Time spent making that catch is progress, even for the next leg.
+            // Time spent making that catch is progress, even for the next section.
             self.pickup_approach.record_progress(now);
             let coast =
                 clearance::pickup_coast_seconds(&ship.craft.object, environment.asteroids());
@@ -895,7 +895,7 @@ impl Controller {
                 && destination.distance_squared(item.position) < ship.motion.model_radius.powi(2)
             {
                 // Hand the remembered piece to the pickup planner even
-                // when a fragment hides it on the inbound leg.
+                // when a fragment hides it on the approach.
                 self.state.target_id = Some(id);
             }
             self.released_site = None;
@@ -1641,9 +1641,9 @@ impl Controller {
             + 2.0 * pirate.countdown_pause
             + pirate.attack_delay;
         let cruise = ship.motion.maximum_speed * 0.75;
-        let safe_leg = cruise * (demand_window - 8.0).max(0.0);
+        let safe_distance = cruise * (demand_window - 8.0).max(0.0);
         let survey_cost = |point: Vector| {
-            position.distance(point) + (point.distance(home) - safe_leg).max(0.0) * 1.5
+            position.distance(point) + (point.distance(home) - safe_distance).max(0.0) * 1.5
         };
         let prior_scan = self
             .scan_approach

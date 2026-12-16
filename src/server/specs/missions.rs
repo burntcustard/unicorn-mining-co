@@ -42,6 +42,7 @@ pub enum Reward {
 pub enum Task {
     Escort {
         pilots: Vec<String>,
+        destination: Destination,
         ship: String,
         gold: usize,
         radius: f64,

@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::objects::mission::{Convoy, ConvoyProgress, ConvoyStop};
-use crate::protocol::MapMarker;
 
 pub(super) fn weighted_index(weights: &[u32], random: &mut SeededRandom) -> usize {
     let mut roll = (random.next_float() * f64::from(weights.iter().sum::<u32>())) as u32;
@@ -80,20 +79,21 @@ impl Issuer {
         };
         let waypoint = match task {
             Task::Escort {
+                destination,
                 raids,
                 raiders,
                 radius,
                 ..
             } => {
-                let destination = destinations
-                    .min_by_key(|marker| marker.position.distance_squared(trip.arrival) as u64)?;
+                let destination =
+                    destination.station(destinations, trip.arrival, self.round as usize)?;
                 convoy.route = self.departure_gates(map, target, trip);
                 convoy.route.push(station(destination));
                 convoy.radius = *radius;
                 convoy.raids = count(raids, random);
                 convoy.raiders = (0..convoy.raids).map(|_| count(raiders, random)).collect();
                 convoy.state = ConvoyProgress {
-                    leg_start: self.position,
+                    section_start: self.position,
                     total: trip.distance + trip.arrival.distance(destination.position),
                     ..Default::default()
                 };

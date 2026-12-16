@@ -1425,8 +1425,8 @@ console.log(
   assert(Math.abs(after.spin) < 0.1);
 }
 
-// Escape is recorded before a fixed tick. An older docked snapshot must not
-// bring back the menu while frame prediction is already launching.
+// Launch is a station request. Neither a fractional frame nor a replay can
+// choose a departure time or bay before the server releases this ship.
 {
   const world = createWorld();
   const station = addEntity(
@@ -1441,7 +1441,11 @@ console.log(
 
   prediction.setLocalPlayer({ playerNumber: 1 });
 
-  const send = () => {};
+  const requests: boolean[] = [];
+
+  const send = ({ input }: { input: { launch: boolean } }) => {
+    requests.push(input.launch);
+  };
 
   prediction.step({ input: emptyPlayerInput(), send });
   const authoritative = cloneEntity({ entity: ship });
@@ -1454,10 +1458,11 @@ console.log(
   const launch = { ...emptyPlayerInput(), launch: true };
 
   prediction.recordInput({ input: launch, offset: simulationStep / 4, send });
-  assert(
-    !prediction
+  assert.equal(
+    prediction
       .predictFrame({ elapsed: simulationStep / 2 })
       .entities.get(ship.id)!.dockedTo,
+    station.id,
   );
 
   prediction.reconcile({
@@ -1466,17 +1471,28 @@ console.log(
     tick: world.tick,
   });
 
-  assert(
-    !prediction
+  assert.equal(
+    prediction
       .predictFrame({ elapsed: simulationStep * 0.75 })
       .entities.get(ship.id)!.dockedTo,
-    'pending launch survives an older docked snapshot',
+    station.id,
   );
   prediction.step({ input: launch, send });
-  assert(
-    !world.entities.get(ship.id)!.dockedTo,
-    'the fixed tick adopts the same predicted launch',
-  );
+  prediction.step({ input: emptyPlayerInput(), send });
+  assert.deepEqual(requests, [false, true, false]);
+  assert.equal(world.entities.get(ship.id)!.dockedTo, station.id);
+
+  authoritative.dockedTo = undefined;
+  authoritative.launching = 1;
+
+  prediction.reconcile({
+    entities: [authoritative],
+    entityIds: [...world.entities.keys()],
+    tick: world.tick - 1,
+  });
+
+  assert(!world.entities.get(ship.id)!.dockedTo);
+  assert(world.entities.get(ship.id)!.launching > 0);
 }
 
 // A fire edge can produce a display shot before its tick commits.

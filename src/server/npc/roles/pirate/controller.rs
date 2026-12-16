@@ -188,6 +188,9 @@ pub trait PirateEnvironment {
     fn all_player_identities(&self) -> impl Iterator<Item = (String, i64)>;
     fn observer_ship(&self, observer: i64) -> Option<ShipView>;
     fn ship(&self, id: i64) -> Option<ShipView>;
+    fn launch_queued(&self, _id: i64) -> bool {
+        false
+    }
     fn loot(&self, id: i64) -> Option<LootView>;
     fn can_see(&self, ship: i64, target: i64) -> bool;
     fn patrol_point(&mut self, field: Vector, ship: &ShipView) -> Option<Vector>;
@@ -746,7 +749,7 @@ impl Pirate {
                 return Input::default();
             };
             state.destination = point;
-            // Try another leg if moving rocks block the route.
+            // Try another path if moving rocks block the route.
             state.patrol_until = now + 3.0 * rules.patrol_radius / rules.patrol_speed;
         }
         state.activity = Activity::Patrolling;

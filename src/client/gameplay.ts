@@ -820,7 +820,10 @@ const gameLoop = GameLoop({
     syncDockedUi({
       ship: renderedShip,
       available: Boolean(
-        !observedShip && game.uiVisible && !network.shipDestroyed,
+        !observedShip &&
+        game.uiVisible &&
+        network.connected &&
+        !network.shipDestroyed,
       ),
     });
 
@@ -944,12 +947,6 @@ const gameLoop = GameLoop({
       targeting.target,
       gameStarted && !ui.current && network.connected,
     );
-
-    if (player.ship.launchRequested) {
-      playerInput.launch = true;
-      player.ship.launchRequested = 0;
-      network.recordInput({ input: playerInput });
-    }
 
     const updated = network.updateFrame({ input: playerInput, dt, now });
 

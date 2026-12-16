@@ -673,7 +673,7 @@ fn add_gold(session: &mut AuthoritativeSession, job: &Mission) -> Vec<i64> {
 }
 
 #[test]
-fn mining_route_follows_the_next_leg_and_cancel_preserves_the_pilots_cargo() {
+fn mining_route_follows_the_next_stop_and_cancel_preserves_the_pilots_cargo() {
     let mut session = fixture();
     let start = session.sectors.start;
     let survey = accept(&mut session, "survey");

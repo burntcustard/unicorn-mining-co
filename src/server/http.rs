@@ -81,7 +81,7 @@ async fn serve_assets(State(root): State<PathBuf>, request: Request) -> Response
     let extension = pathname
         .extension()
         .and_then(|extension| extension.to_str());
-    let cache = if name.ends_with("index.html") {
+    let cache = if name.ends_with("index.html") || name == "version.json" {
         "no-cache"
     } else if matches!(extension, Some("js" | "css" | "woff2")) && has_asset_hash(name) {
         "public, max-age=31536000, immutable"

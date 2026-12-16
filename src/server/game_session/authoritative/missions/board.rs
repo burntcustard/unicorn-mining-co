@@ -11,7 +11,7 @@ use super::*;
 pub(super) struct Route {
     pub(super) jumps: usize,
     // Source sector and departure gate of the last jump. Follow these
-    // backwards to recover the exact route used to price a multi-leg trip.
+    // backwards to recover the exact route used to price a trip with multiple stops.
     pub(super) via: Option<(usize, Vector)>,
     pub(super) first_gate: Vector,
     pub(super) arrival: Vector,
@@ -191,7 +191,6 @@ impl Mission {
                 item.clone_from(&convoy.ship);
                 let ship = &catalog.ship_specs[&item].name;
                 let pilot = &convoy.pilot;
-                targets.extend(convoy.state.transport);
                 let local = |id: &str| {
                     active
                         && map
@@ -202,9 +201,9 @@ impl Mission {
                 values.extend([("{pilot}", pilot.clone()), ("{ship}", ship.clone())]);
                 if convoy.ambush {
                     let guards = if convoy.guards == 1 {
-                        "one escort".to_owned()
+                        "one guard".to_owned()
                     } else {
-                        format!("{} escorts", convoy.guards)
+                        format!("{} guards", convoy.guards)
                     };
                     let defenses = match convoy.turrets {
                         0 => "",
@@ -217,6 +216,7 @@ impl Mission {
                         ("{defenses}", defenses.to_owned()),
                     ]);
                     if local(target) {
+                        targets.extend(convoy.state.transport);
                         route.extend(convoy.route.iter().map(|stop| stop.position));
                     }
                     format!("Destroy {pilot}’s {ship} in {sector}")
@@ -236,19 +236,34 @@ impl Mission {
                         ("{risk}", risk.into()),
                         ("{warning}", warning.into()),
                     ]);
-                    let stop = &convoy.route[convoy.state.next];
-                    if active {
-                        target = &stop.sector;
-                    }
-                    if local(target) {
+                    let stop_index = convoy.state.next;
+                    let stop = &convoy.route[stop_index];
+                    let next = convoy.route.get(stop_index + 1);
+                    if !active {
+                        String::new()
+                    } else if local(&stop.sector) {
+                        targets.extend(convoy.state.transport);
                         escort_radius = convoy.radius;
                         escort_pilot.clone_from(pilot);
                         waypoint = Some(stop.position);
-                    }
-                    if stop.station.is_some() {
-                        format!("Escort {pilot} to {station} in {sector}")
+                        if let Some(next) = next {
+                            target = &next.sector;
+                            format!("Escort {pilot} through the Jump Gate to {}", stop.name)
+                        } else {
+                            format!("Escort {pilot} to {station} in {sector}")
+                        }
                     } else {
-                        format!("Escort {pilot} to the Jump Gate to {}", stop.name)
+                        // If the pilot went first, the transport may already be
+                        // following. Don't send the pilot back through the exit.
+                        let rendezvous =
+                            next.filter(|_| convoy.state.following_gate).unwrap_or(stop);
+                        target = &rendezvous.sector;
+                        waypoint = None;
+                        if local(target) {
+                            format!("Wait for {pilot} just outside the Jump Gate")
+                        } else {
+                            format!("Rejoin {pilot} in {}", map.sector(target).unwrap().name)
+                        }
                     }
                 }
             }
@@ -405,7 +420,7 @@ impl Mission {
                     _ => format!("We need {sample}."),
                 };
                 let distance = if *distance == 0 {
-                    // Older accepted surveys did not record their outbound leg.
+                    // Older accepted surveys did not record their outbound route.
                     String::new()
                 } else {
                     let km = (u64::from(*distance) + 500) / 1_000;
@@ -465,7 +480,7 @@ impl Mission {
             waypoint = None;
         } else if let Some(route) = routes[target_index] {
             jumps = route.jumps;
-            if jumps > 0 {
+            if jumps > 0 && escort_radius == 0.0 {
                 waypoint = Some(route.first_gate);
                 let unit = if jumps == 1 { "jump" } else { "jumps" };
                 progress.push_str(&format!(" - {jumps} {unit}"));

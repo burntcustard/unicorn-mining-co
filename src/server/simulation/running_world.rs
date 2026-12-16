@@ -73,6 +73,7 @@ impl RunningWorld {
     }
 
     pub fn update(&mut self, options: WorldStepOptions<'_>, events: &mut Vec<SimulationEvent>) {
+        self.world.advance_launches();
         let catalog = Arc::clone(&self.world.catalog);
         let mut tick = std::mem::take(&mut self.tick);
         tick.update(self, &catalog.simulation, options, events);
@@ -420,37 +421,15 @@ impl MovementWorld for RunningWorld {
     }
 
     fn control(&mut self, id: i64, input: Input, events: &mut Vec<SimulationEvent>) {
-        let Some(entity) = self.world.entity(id) else {
-            return;
-        };
-        let EntityKind::Ship(ship) = &entity.model else {
-            return;
-        };
-        let launch_from = input.launch.then_some(ship.craft.docked_to).flatten();
-        let world = &mut self.world;
-        let launch_bearing = if let Some(Entity {
-            model: EntityKind::Station(station),
-            ..
-        }) = launch_from.and_then(|station| world.entities.get(&station))
-        {
-            station.launch_bearing(|| world.random.next_float())
-        } else {
-            None
-        };
+        if input.launch {
+            self.world.request_launch(id);
+        }
         if let Some(Entity {
             model: EntityKind::Ship(ship),
             ..
-        }) = world.entity_mut(id)
+        }) = self.world.entity_mut(id)
         {
-            ship.control(input, launch_bearing, events);
-        }
-        if input.launch
-            && let Some(Entity {
-                model: EntityKind::Station(station),
-                ..
-            }) = launch_from.and_then(|station| world.entity_mut(station))
-        {
-            station.end_trade_visit(id);
+            ship.control(input, events);
         }
     }
 

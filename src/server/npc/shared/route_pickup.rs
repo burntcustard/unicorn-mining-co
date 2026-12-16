@@ -39,7 +39,7 @@ pub(in crate::npc) fn pickup_departure_time(
 pub(in crate::npc) struct PickupRoute {
     pub items: Vec<usize>,
     pub entry: Vec<f64>,
-    pub legs: Vec<Vec<f64>>,
+    pub travel_times: Vec<Vec<f64>>,
     pub exit: Vec<f64>,
 }
 
@@ -48,7 +48,7 @@ impl PickupRoute {
         shortest_pickup_order(
             &self.items,
             &self.entry,
-            &self.legs,
+            &self.travel_times,
             &self.exit,
             prices,
             value_weight,
@@ -59,7 +59,7 @@ impl PickupRoute {
 fn shortest_pickup_order(
     items: &[usize],
     entry: &[f64],
-    legs: &[Vec<f64>],
+    travel_times: &[Vec<f64>],
     end: &[f64],
     prices: Option<&[f64]>,
     value_weight: f64,
@@ -105,8 +105,8 @@ fn shortest_pickup_order(
                 continue;
             }
             for &(next, joint) in &remaining {
-                let leg = legs[last][next];
-                let arrival = time + leg * weight;
+                let travel_time = travel_times[last][next];
+                let arrival = time + travel_time * weight;
                 if arrival < times[joint] {
                     times[joint] = arrival;
                     from[joint] = Some(last);
@@ -137,12 +137,12 @@ mod route_tests {
 
     #[test]
     fn a_long_pickup_order_brings_the_more_valuable_piece_in_first() {
-        let legs = vec![vec![0.0, 3.0], vec![3.0, 0.0]];
+        let travel_times = vec![vec![0.0, 3.0], vec![3.0, 0.0]];
         assert_eq!(
             shortest_pickup_order(
                 &[0, 1],
                 &[1.0, 1.0],
-                &legs,
+                &travel_times,
                 &[0.0; 2],
                 Some(&[30.0, 80.0]),
                 0.35
@@ -153,10 +153,10 @@ mod route_tests {
 
     #[test]
     fn a_quick_first_catch_can_outweigh_a_slightly_longer_route() {
-        let legs = vec![vec![0.0, 3.2], vec![1.0, 0.0]];
+        let travel_times = vec![vec![0.0, 3.2], vec![1.0, 0.0]];
         for (weight, expected) in [(0.0, [1, 0]), (0.35, [0, 1])] {
             assert_eq!(
-                shortest_pickup_order(&[0, 1], &[1.0, 3.0], &legs, &[0.0; 2], None, weight),
+                shortest_pickup_order(&[0, 1], &[1.0, 3.0], &travel_times, &[0.0; 2], None, weight),
                 expected
             );
         }
@@ -164,7 +164,7 @@ mod route_tests {
 
     #[test]
     fn a_different_hatch_pose_can_make_the_rest_of_the_pickup_route_shorter() {
-        let legs = vec![
+        let travel_times = vec![
             vec![0.0, 0.0, 10.0, 1.0],
             vec![0.0, 0.0, 1.0, 6.0],
             vec![8.0, 8.0, 0.0, 1.0],
@@ -174,7 +174,7 @@ mod route_tests {
             shortest_pickup_order(
                 &[0, 0, 1, 2],
                 &[0.2, 0.9, 4.0, 5.0],
-                &legs,
+                &travel_times,
                 &[0.0; 4],
                 None,
                 0.35

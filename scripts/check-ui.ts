@@ -7249,7 +7249,21 @@ checkUi: try {
   );
   await pressKey('Escape');
   assert.equal((await check(`fixture.inspect()`))[3], true);
-  assert(!(await check(`!!document.querySelector('[data-loadout]')`)));
+  assert(
+    await check(`document.querySelector('[command="--launch"]').disabled`),
+  );
+  await pause(350);
+  await pressKey('Escape');
+  assert(
+    await check(`(() => {
+      fixture.refresh();
+      return fixture.inspect()[3] && document.querySelector('.dock-workspace').inert
+        && document.querySelector('[data-back-label]').textContent === 'Launch queued';
+    })()`),
+    'a delayed launch keeps the ship docked and ignores repeated Escape',
+  );
+  await check('fixture.confirmLaunch()');
+  assert(!(await check(`!!document.querySelector('.dock-screen')`)));
   await c.send('Page.reload');
   await pause(250);
   await check(
@@ -7263,7 +7277,9 @@ checkUi: try {
     true,
     'Escape requests launch even without a focused station control',
   );
-  assert(!(await check(`!!document.querySelector('[data-loadout]')`)));
+  assert(
+    await check(`document.querySelector('[command="--launch"]').disabled`),
+  );
 
   for (const tab of dockTabs) {
     for (const activation of ['Enter', ' ', 'Escape']) {
@@ -7279,7 +7295,7 @@ checkUi: try {
       await pressKey(activation);
       assert(
         await check(
-          `fixture.inspect()[3] && !document.querySelector('.dock-screen')`,
+          `fixture.inspect()[3] && document.querySelector('[command="--launch"]').disabled`,
         ),
         `${activation} launches from the ${tab} footer without a selected detail`,
       );

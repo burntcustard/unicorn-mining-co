@@ -223,6 +223,31 @@ fn escort_waits_with_real_cargo_and_only_the_pirate_hit_switches_targets() {
 }
 
 #[test]
+fn transport_only_tries_a_moving_pass_after_a_sustained_station_approach() {
+    let (mut fixture, mut npcs, id) = convoy(false, Difficulty::Hard);
+    let step = fixture.running.world.catalog.simulation.simulation_step;
+    let order = Order::Dock {
+        station: -1,
+        position: START + Vector::new(600.0, 0.0),
+    };
+    let mut careful = |seconds: f64, order| {
+        fixture.running.world.tick = (seconds / step).round() as u64;
+        npcs.convoy_mut(id).unwrap().order = order;
+        npcs.update(fixture.context());
+        npcs.convoy(id).unwrap().docking.careful
+    };
+    assert!(careful(0.0, order));
+    assert!(careful(9.0, order));
+    assert!(!careful(10.0, order));
+    assert!(careful(11.0, Order::Wait));
+    assert!(careful(30.0, order));
+    assert!(!careful(46.0, order));
+    assert!(careful(60.0, order));
+    assert!(!careful(70.0, order));
+    assert!(careful(71.0, Order::Wait));
+}
+
+#[test]
 fn escorts_slow_down_in_fields_by_the_same_fraction_on_every_difficulty() {
     let mut baseline = None;
     for difficulty in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard] {

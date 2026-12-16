@@ -18,6 +18,7 @@ use tokio::sync::mpsc as inbox;
 
 use crate::game_session::compare_names;
 use crate::objects::mission::Mission;
+use crate::simulation::launch::LaunchQueue;
 use crate::specs::Catalog;
 
 mod backups;
@@ -71,6 +72,8 @@ pub struct SectorState {
     pub miner_dispatch_at: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub miner_launches: BTreeMap<i64, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) launches: BTreeMap<i64, LaunchQueue>,
     pub pirate_cooldowns: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer_round: Option<u64>,

@@ -9,6 +9,7 @@ export const escort = {
     easy: {
       ...transports.easy,
       jumps: { min: 0, max: 0 },
+      destination: 'nearest',
       radius: 500,
       raids: { min: 0, max: 0 },
       raiders: { min: 0, max: 0 },
@@ -16,7 +17,8 @@ export const escort = {
     },
     medium: {
       ...transports.medium,
-      jumps: { min: 1, max: 1 },
+      jumps: { min: 0, max: 0 },
+      destination: 'farthest',
       radius: 500,
       raids: { min: 1, max: 1 },
       raiders: { min: 1, max: 1 },
@@ -24,7 +26,8 @@ export const escort = {
     },
     hard: {
       ...transports.hard,
-      jumps: { min: 2, max: 2 },
+      jumps: { min: 1, max: 1 },
+      destination: 'nearest',
       radius: 500,
       raids: { min: 2, max: 3 },
       raiders: { min: 2, max: 3 },

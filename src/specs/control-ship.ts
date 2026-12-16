@@ -7,6 +7,8 @@ export const flight = {
   massPerPhysicsUnit: 4175 / 9,
   steeringEase: 0.5,
   spinDivisor: 16,
+  // Seconds between departures from the same station, across all its bays.
+  stationLaunchInterval: 5,
   launchDuration: 3,
   launchHalfThreshold: 0.05,
   launchHalfEnd: 2,

@@ -80,7 +80,7 @@ pub struct ConvoyProgress {
     pub triggers: Vec<f64>,
     pub traveled: f64,
     pub total: f64,
-    pub leg_start: Vector,
+    pub section_start: Vector,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

@@ -3,17 +3,12 @@ use crate::protocol::{Input, SimulationEvent};
 use super::ship::Ship;
 
 impl Ship {
-    pub fn control(
-        &mut self,
-        input: Input,
-        launch_bearing: Option<f64>,
-        events: &mut Vec<SimulationEvent>,
-    ) {
+    pub fn control(&mut self, input: Input, events: &mut Vec<SimulationEvent>) {
         if self.cargo_release_held && !input.cargo_release {
             self.cancel_cargo_release();
         }
         self.cargo_release_held = input.cargo_release;
-        self.control_flight(input, launch_bearing);
+        self.control_flight(input);
         if self.craft.transit_time != 0.0 {
             return;
         }

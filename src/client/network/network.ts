@@ -63,6 +63,7 @@ import {
 } from './mission-actions';
 import { shipSpecsById } from '../../specs/ships';
 import { MovementChannel } from './movement-channel';
+import { checkForUpdate } from './version';
 import { playerIdStorageKey } from '../ui/dom/identity';
 import { showNotification } from '../ui/dom/notifications';
 
@@ -438,7 +439,10 @@ export class NetworkClient {
   private deferred: boolean;
   private playing: boolean;
   private leaving = false;
-  readonly player: Pick<typeof player, 'credits' | 'unlockedPaints'>;
+  readonly player: Pick<
+    typeof player,
+    'credits' | 'unlockedPaints' | 'launchRequested'
+  >;
   // Separate from predicted objects: decoding must never mutate live state or
   // rollback history. Retain only the current interest set between packets.
   private authoritativeEntities = new Map<number, GameObject>();
@@ -673,6 +677,7 @@ export class NetworkClient {
       this.movementCapable &&
       typeof RTCPeerConnection !== 'undefined';
     const movementQuery = movementCapable ? '&movement=1' : '';
+    const update = checkForUpdate();
     const socket = new WebSocket(
       snapshotDeltas ? `${url}?${snapshotDeltaQuery}${movementQuery}` : url,
     );
@@ -685,8 +690,22 @@ export class NetworkClient {
     socket.binaryType = 'arraybuffer';
     const handshakeTimer = setTimeout(() => socket.close(), 15000);
 
-    socket.onopen = () => {
+    socket.onopen = async () => {
       opened = true;
+      const outdated = update && (await update);
+
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      if (outdated) {
+        clearTimeout(handshakeTimer);
+        socket.onclose = null;
+        socket.close();
+        this.showConnectionStatus('GAME UPDATED - RELOAD TO RECONNECT');
+        return;
+      }
+
       const storedPlayerId = localStorage.getItem(playerIdStorageKey);
       const playerId = isPlayerId(storedPlayerId) ? storedPlayerId : null;
 
@@ -780,6 +799,7 @@ export class NetworkClient {
       }
 
       this.connected = false;
+      this.player.launchRequested = undefined;
       this.remoteMotion.clearMovement();
       this.leaving = false;
       this.pendingProfile?.reject(
@@ -845,11 +865,15 @@ export class NetworkClient {
   constructor({
     url,
     deferred = false,
-    player: state = { credits: 0, unlockedPaints: [] },
+    player: state = {
+      credits: 0,
+      unlockedPaints: [],
+      launchRequested: undefined,
+    },
   }: {
     url: string;
     deferred?: boolean;
-    player?: Pick<typeof player, 'credits' | 'unlockedPaints'>;
+    player?: NetworkClient['player'];
   }) {
     this.player = state;
     this.socketUrl = url;
@@ -889,6 +913,7 @@ export class NetworkClient {
 
   leaveWorld() {
     this.playing = false;
+    this.player.launchRequested = undefined;
     this.connected = false;
     this.galacticMap = undefined;
     this.remoteMotion.clearMovement();
@@ -1116,6 +1141,7 @@ export class NetworkClient {
       }
 
       this.changingDockedShip = false;
+      this.player.launchRequested = undefined;
       this.snapshotReceivedAt = 0;
       this.mapMarkers = [];
       this.mapReady = false;
@@ -1190,6 +1216,7 @@ export class NetworkClient {
     }
 
     if (message.type === 'respawn') {
+      this.player.launchRequested = undefined;
       const previous = this.world.entities.get(this.shipId!);
 
       this.changingDockedShip = Boolean(previous?.dockedTo && !previous.dead);
@@ -1640,6 +1667,28 @@ export class NetworkClient {
   }) {
     if (!this.connected) return false;
     const previousTick = this.world.tick;
+
+    const launch = this.player.launchRequested;
+
+    if (launch) {
+      const dock = this.entityRecords.get(launch.shipId)?.dockedTo;
+
+      // The docking screen can open before a snapshot confirms the station.
+      if (
+        launch.shipId !== this.shipId ||
+        this.ownedShips?.length === 0 ||
+        ((launch.sent || dock) && dock !== launch.stationId)
+      ) {
+        this.player.launchRequested = undefined;
+      } else if (
+        !launch.sent &&
+        dock === launch.stationId &&
+        !this.awaitingDock
+      ) {
+        launch.sent = true;
+        this.recordInput({ input: { ...input, launch: true } });
+      }
+    }
 
     // A nearby snapshot can still exceed the last confirmed prediction horizon.
     // Adopt it directly rather than trying to step past that hard limit.

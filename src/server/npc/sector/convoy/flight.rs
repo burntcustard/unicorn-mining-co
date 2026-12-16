@@ -235,7 +235,7 @@ impl Convoy {
         }
     }
 
-    // Sort by progress along the current leg. A change of course, detour,
+    // Sort by progress along the current route section. A change of course, detour,
     // or return from combat can put a different ship in the lead. Favor the
     // current side slightly to prevent repeated swaps while flying abreast.
     fn assign_slots(&mut self, access: &WorldAccess<'_, '_>, course: Vector) {
@@ -269,8 +269,25 @@ impl Convoy {
             shield_generator: true,
             ..Default::default()
         };
-        self.docking.careful = access.state.careful_docking;
+        // The gate controls the ship during transit. Start timing progress
+        // toward the exit once the pilot can steer again.
+        if ship.craft.transit_time != 0.0 {
+            return input;
+        }
         let now = access.tick() as f64 * access.live().catalog.simulation.simulation_step;
+        // A rotating bay can keep moving out of alignment while the transport
+        // tries to stop. Give it ten seconds to settle, then twenty to try
+        // a moving pass verified by the hull forecast before lining up again.
+        let moving_pass = if let Order::Dock { position, .. } = self.order
+            && self.position.distance_squared(position) < 900.0_f64.powi(2)
+        {
+            let elapsed = now - *self.approach_since.get_or_insert(now);
+            elapsed % 30.0 >= 10.0
+        } else {
+            self.approach_since = None;
+            false
+        };
+        self.docking.careful = access.state.careful_docking && !moving_pass;
         if let Some(departure) = self.docking.departure(now, ship.craft.launching) {
             return Input {
                 shield_generator: true,
@@ -460,6 +477,8 @@ fn cruise(access: &mut WorldAccess<'_, '_>, position: Vector, speed: f64, top: f
     Cruise {
         speed: speed.min(top * thrust),
         thrust,
+        // Leave room to adjust formation around a bend.
+        clearance: 23.0,
     }
 }
 

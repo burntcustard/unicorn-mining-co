@@ -153,7 +153,11 @@ impl SectorNpcs {
         let now = world.running.world.tick as f64 * catalog.simulation.simulation_step;
         let mut access = WorldAccess::new(world, &mut self.access);
         access.miners = (!self.miners.is_empty()).then_some(&mut self.miners);
-        self.convoys.retain_mut(|group| group.update(&mut access));
+        // A queued ship is still docked. Its controller must not treat that
+        // as a completed trip or start servicing it again.
+        self.convoys.retain_mut(|group| {
+            access.live().launch_queued(group.ship_id) || group.update(&mut access)
+        });
         self.pirates.update(&catalog, &mut access);
         let mut miners = access.miners.take();
         if let Some(miners) = &mut miners {
@@ -176,10 +180,15 @@ impl SectorNpcs {
                 })
                 .nth(1)
                 .is_some();
-            miners.retain_mut(|controller| controller.update(now, &catalog, &mut access));
+            miners.retain_mut(|controller| {
+                access.live().launch_queued(controller.ship_id)
+                    || controller.update(now, &catalog, &mut access)
+            });
         }
-        self.collectors
-            .retain_mut(|controller| controller.update(now, &catalog, &mut access));
+        self.collectors.retain_mut(|controller| {
+            access.live().launch_queued(controller.ship_id)
+                || controller.update(now, &catalog, &mut access)
+        });
         access.state.other_npcs.clear();
         access.state.other_npcs.extend(self.pirates.ship_ids());
         access

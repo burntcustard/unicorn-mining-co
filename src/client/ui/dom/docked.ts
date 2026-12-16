@@ -148,6 +148,7 @@ const createDocked = () => {
   let hangarPaint = false;
   let selectedOffer = '';
   let capturingMission = false;
+  let launchRequestedAt = 0;
 
   let pendingPurchase: { ids: number[]; price: number } | undefined;
 
@@ -586,6 +587,8 @@ const createDocked = () => {
 
     const trading = selection.tab === 'trade';
     const missions = selection.tab === 'missions';
+    const launching = Boolean(player.launchRequested);
+    const queued = launching && performance.now() - launchRequestedAt >= 300;
 
     // A reconnect or round change can invalidate the board while it is open.
     if (missions && !missionState.listed) applyMissionAction('LIST');
@@ -603,6 +606,8 @@ const createDocked = () => {
         : 0;
     const view = JSON.stringify([
       resetMinutes,
+      launching,
+      queued,
       selection,
       ship.definitionId,
       ship.name,
@@ -677,10 +682,18 @@ const createDocked = () => {
       tradeEntry = rows.get(selection.inspected || selection.key);
     }
 
-    text('[data-back-label]', inDetails || selection.key ? 'Back' : 'Launch');
-    launchButton.disabled = !hasShip && !inDetails && !selection.key;
+    const backLabel = inDetails || selection.key ? 'Back' : 'Launch';
+    const launchLabel = queued ? 'Launch queued' : 'Requesting launch';
+
+    text('[data-back-label]', launching ? launchLabel : backLabel);
+    query('nav').inert = query('.dock-workspace').inert = launching;
+    query('.dock-footer > div').hidden = launching;
+    launchButton.disabled =
+      launching || (!hasShip && !inDetails && !selection.key);
+    launchButton.querySelector('kbd').hidden = launching;
     launchIcon.hidden = !hasShip || Boolean(inDetails || selection.key);
-    query('[data-launch-unavailable]').hidden = !launchButton.disabled;
+    query('[data-launch-unavailable]').hidden =
+      launching || !launchButton.disabled;
 
     const hullIndexOf = (mountIndex: number) =>
       ship.hullSegments.indexOf(mounts[mountIndex].hull.module);
@@ -1274,12 +1287,21 @@ const createDocked = () => {
   };
 
   const back = () => {
+    if (player.launchRequested) return;
+
     if (!inDetails && !selection.key) {
       if (!player.ships.length) {
         query<HTMLDialogElement>('#launch-dialog').showModal();
-      } else {
-        player.ship.launchRequested = 1;
-        ui.clear();
+      } else if (player.ship.dockedTo) {
+        launchRequestedAt = performance.now();
+
+        player.launchRequested = {
+          shipId: player.ship.id,
+          stationId: player.ship.dockedTo,
+          sent: false,
+        };
+
+        update();
       }
 
       return;
@@ -1971,6 +1993,8 @@ const createDocked = () => {
   screen.signal.addEventListener('abort', preview.destroy);
 
   screen.signal.addEventListener('abort', () => {
+    // A predicted docking can be corrected before the request is sent.
+    if (!player.launchRequested?.sent) player.launchRequested = undefined;
     thumbnailObserver.disconnect();
     shipPreview.clearItemThumbnail(detailPreview);
   });

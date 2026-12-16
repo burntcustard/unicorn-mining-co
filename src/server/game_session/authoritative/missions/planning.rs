@@ -4,6 +4,7 @@ mod convoy;
 
 use crate::game_session::sector_transit::sector_offset;
 use crate::objects::mission::MissionTerms;
+use crate::protocol::MapMarker;
 use crate::simulation::region_manager::RegionManager;
 use crate::specs::missions::{CountRange, Destination, MissionSpec, Shipment};
 
@@ -14,6 +15,26 @@ pub(super) const BOARD_SIZE: usize = 7;
 
 fn count(range: &CountRange, random: &mut SeededRandom) -> usize {
     range.min + (random.next_float() * (range.max - range.min + 1) as f64) as usize
+}
+
+impl Destination {
+    fn station<'a>(
+        self,
+        stations: impl Iterator<Item = &'a MapMarker>,
+        arrival: Vector,
+        rotation: usize,
+    ) -> Option<&'a MapMarker> {
+        let distance = |station: &&MapMarker| station.position.distance_squared(arrival) as u64;
+        match self {
+            Self::Nearest => stations.min_by_key(distance),
+            Self::Farthest => stations.max_by_key(distance),
+            Self::Any => {
+                let mut stations: Vec<_> = stations.collect();
+                stations.sort_by_key(distance);
+                Some(stations[rotation.checked_rem(stations.len())?])
+            }
+        }
+    }
 }
 
 impl From<&MissionSpec> for MissionTerms {
@@ -478,19 +499,13 @@ impl Issuer {
                     destination,
                     pirate_chance,
                 } => {
-                    let mut stations: Vec<_> = regions
+                    let stations = regions
                         .map_stations()
                         .iter()
-                        .filter(|s| target != self.index || s.id != self.id - self.offset)
-                        .collect();
-                    stations.sort_by_key(|s| s.position.distance_squared(route.arrival) as u64);
-                    if stations.is_empty() {
+                        .filter(|s| target != self.index || s.id != self.id - self.offset);
+                    let Some(station) = destination.station(stations, route.arrival, rotation)
+                    else {
                         continue;
-                    }
-                    let station = match destination {
-                        Destination::Nearest => stations[0],
-                        Destination::Any => stations[rotation % stations.len()],
-                        Destination::Farthest => stations[stations.len() - 1],
                     };
                     // Roll once for the offer. The saved contract keeps this exact load.
                     let template = &shipments[variant];
@@ -692,7 +707,7 @@ impl Mission {
         let arrival = routes(map, origin, self.origin_position)[target]
             .map_or(Vector::ZERO, |route| route.arrival);
         // Older field surveys already have a contracted site and count.
-        // Preserve both and reconstruct the origin of the outbound leg.
+        // Preserve both and reconstruct the origin of the outbound route.
         if let Objective::Survey {
             arrival: from,
             distance,

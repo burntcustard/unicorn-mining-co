@@ -30,7 +30,7 @@ export const syncDockedUi = ({
   ship: Ship;
   available: boolean;
 }) => {
-  wanted = available && Boolean(ship.dockedTo) && !ship.launchRequested;
+  wanted = available && Boolean(ship.dockedTo);
 
   if (!wanted && dockedScreen && ui.current === dockedScreen) {
     ui.back();

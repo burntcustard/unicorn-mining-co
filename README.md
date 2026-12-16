@@ -11,6 +11,10 @@ with **P** and Autoguns with **A**, then hold **Space** to fire when ready. Dock
 stations to sell cargo, refuel, repair, and buy equipment or a different hull.
 Your ship and progress are saved to your browser-linked account.
 
+Each station launches one ship every five seconds. Players and NPCs share
+the same queue. If you see **Launch queued**, your ship will leave
+automatically when it's your turn. Disconnecting gives up your place.
+
 Open **Missions** at any station to accept jobs or manage **Current missions**.
 Each station offers up to seven jobs shared by all pilots. Taking a job removes
 it from that station’s board for everyone, even if you cancel it later.
@@ -56,7 +60,10 @@ item is destroyed.
 For **Escort**, launch and meet the transport outside the issuing station.
 Stay inside its dashed orange 500m ring to keep it moving. The ring has
 no gravity. If you fall behind, the pilot cuts thrust until you catch up.
-Follow the transport through any Jump Gates. You get paid when it docks
+On hard missions, follow the transport through the Jump Gate to the
+neighboring sector. If you jump first and the transport is already approaching
+the gate, wait clear of the exit for it to follow. If you get separated, the
+green diamond guides you back to the transport. You get paid when it docks
 at the destination.
 A disabled transport can still be pushed into the docking bay. If the ship
 is destroyed the job fails, and even a full recovery of its gold pays less
@@ -70,11 +77,11 @@ to defend it. The contract pays when the transport is destroyed, even if
 another pilot finishes it. The guards can survive and the gold is yours
 to salvage if you can collect it.
 
-| Difficulty | Transport | Escort trip and pirate attacks                         | Ambush defenses                                    | Reward |
-| ---------- | --------- | ------------------------------------------------------ | -------------------------------------------------- | ------ |
-| Easy       | Finch     | Local, no mission pirates                              | One escort with one gun                            | 180$   |
-| Medium     | Kestrel   | One jump, one pirate                                   | One or two escorts, possible turret                | 360$   |
-| Hard       | Kestrel   | Two jumps, two or three groups of two or three pirates | Two escorts, two turrets and shields on every ship | 600$   |
+| Difficulty | Transport | Escort trip and pirate attacks                        | Ambush defenses                                   | Reward |
+| ---------- | --------- | ----------------------------------------------------- | ------------------------------------------------- | ------ |
+| Easy       | Finch     | Nearest local station, no mission pirates             | One guard with one gun                            | 180$   |
+| Medium     | Kestrel   | Farthest local station, one pirate                    | One or two guards, possible turret                | 360$   |
+| Hard       | Kestrel   | One jump, two or three groups of two or three pirates | Two guards, two turrets and shields on every ship | 600$   |
 
 For a bounty, follow the green diamond to the marked asteroid field. The
 pirate patrols between the rocks until they spot you. Destroy their ship

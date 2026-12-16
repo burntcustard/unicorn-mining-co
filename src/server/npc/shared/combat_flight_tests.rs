@@ -6,6 +6,46 @@ use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
 
 #[test]
+fn a_moving_target_cannot_mask_a_pinned_pursuer() {
+    let catalog = Catalog::load().unwrap();
+    let mut pilot = Pilot::default();
+    let step = catalog.simulation.simulation_step;
+    let interval = (catalog.npc_movement.decision_interval / step).round() as usize;
+    let ship = ship_motion(&catalog);
+    let stall = (3.0 / step).round() as u64;
+    for tick in (0..=stall).step_by(interval) {
+        let target = FlightTarget {
+            entity_id: 1,
+            position: Vector::new(900.0 + tick as f64 * step * 100.0, 0.0),
+            velocity: Vector::new(100.0, 0.0),
+            radius: 40.0,
+            is_ship: true,
+        };
+        pilot.attack(
+            FlightContext {
+                ship,
+                rules: catalog.npc_movement,
+                tick,
+                simulation_step: step,
+                launching: false,
+                obstacles: &[],
+                target: Some(target),
+            },
+            target,
+            AttackOptions {
+                weapon: AttackWeapon::None,
+                pass_distance: 70.0,
+                aim_tolerance: 0.12,
+                aim_prediction_time: 1.0,
+                can_fire: false,
+            },
+        );
+        let point = pilot.route_waypoint.unwrap().position;
+        assert_eq!(point == target.position, tick < stall);
+    }
+}
+
+#[test]
 fn combat_pilot_tracks_beam_targets_and_leads_projectile_shots() {
     let catalog = Catalog::load().unwrap();
     let mut ship = ship_motion(&catalog);
