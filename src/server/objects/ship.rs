@@ -544,7 +544,7 @@ impl Ship {
         true
     }
 
-    pub fn control_flight(&mut self, input: Input, launch_bearing: Option<f64>) {
+    pub(super) fn control_flight(&mut self, input: Input) {
         self.target_id = input.target_id;
         self.trigger_thrust_boost(input.thrust_boost);
         if self.craft.transit_time != 0.0 {
@@ -553,10 +553,7 @@ impl Ship {
             return;
         }
         self.firing = input.fire;
-        if input.launch {
-            self.launch(launch_bearing);
-        }
-        let forward = if self.craft.launching != 0.0 || input.launch {
+        let forward = if self.craft.launching != 0.0 {
             1.0
         } else {
             input.thrust.clamp(0.0, 1.0)

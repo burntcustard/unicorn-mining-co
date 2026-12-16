@@ -28,6 +28,8 @@ export const missionKinds = [
   'delivery',
   'survey',
   'clear',
+  'escort',
+  'ambush',
 ] as const;
 
 export const dockActionIds = {

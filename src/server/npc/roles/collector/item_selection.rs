@@ -37,7 +37,7 @@ pub fn pickup_route(
     PickupRoute {
         items: (0..n).collect(),
         entry: entry.collect(),
-        legs: positions
+        travel_times: positions
             .iter()
             .map(|from| {
                 positions

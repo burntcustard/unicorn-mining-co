@@ -4,6 +4,7 @@ pub mod asteroid_geometry;
 pub mod convex_parts;
 pub mod game_object;
 pub mod geometry;
+pub(crate) mod launch;
 pub mod local_movement;
 pub mod observers;
 pub mod polygon;

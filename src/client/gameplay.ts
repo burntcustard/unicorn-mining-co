@@ -56,7 +56,8 @@ import { GameLoop } from './game-loop';
 import { Ship } from './objects/ship';
 import { moduleControls } from './objects/control-ship';
 
-import { paintColors } from '../specs/colors';
+import { colors, paintColors } from '../specs/colors';
+import { drawRangeGuide } from './utilities/drawing';
 import { glowBlur } from '../specs/lighting';
 import { type Identity } from './ui/dom/identity';
 import { game } from './game';
@@ -629,6 +630,27 @@ const gameLoop = GameLoop({
     ctx.scale(zoom, zoom);
     ctx.translate(-focus.x, -focus.y);
 
+    // Keep the guide centered on the rendered ship. Beyond visual range the
+    // transport's snapshot position still guides both Mini Map views.
+    const convoy = observedShip ? undefined : network.convoy;
+    const convoyPosition =
+      convoy && (remotePoses.get(convoy.id) || convoy).position;
+    const escortRadius = missionState.active[0]?.escortRadius;
+
+    if (convoyPosition && escortRadius && game.uiVisible) {
+      ctx.save();
+      ctx.translate(convoyPosition.x, convoyPosition.y);
+
+      drawRangeGuide({
+        ctx,
+        radius: escortRadius,
+        color: colors.orange[2],
+        alpha: 0.32,
+      });
+
+      ctx.restore();
+    }
+
     const visibleSprites = activeSprites.filter((object) => {
       // Moving craft can project beams beyond their hull. An unfitted station
       // only extends as far as its orbital guide and docking glow.
@@ -798,7 +820,10 @@ const gameLoop = GameLoop({
     syncDockedUi({
       ship: renderedShip,
       available: Boolean(
-        !observedShip && game.uiVisible && !network.shipDestroyed,
+        !observedShip &&
+        game.uiVisible &&
+        network.connected &&
+        !network.shipDestroyed,
       ),
     });
 
@@ -865,6 +890,7 @@ const gameLoop = GameLoop({
         stationMarkers: network.stationMarkers,
         nextPortal: sectorMap?.nextPortal(network.mapMarkers),
         asteroidPositions: network.asteroidPositions,
+        convoyPosition,
         mapMarkers: network.mapMarkers,
         poses: remotePoses,
         shown:
@@ -921,12 +947,6 @@ const gameLoop = GameLoop({
       targeting.target,
       gameStarted && !ui.current && network.connected,
     );
-
-    if (player.ship.launchRequested) {
-      playerInput.launch = true;
-      player.ship.launchRequested = 0;
-      network.recordInput({ input: playerInput });
-    }
 
     const updated = network.updateFrame({ input: playerInput, dt, now });
 

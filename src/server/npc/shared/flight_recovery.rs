@@ -501,7 +501,7 @@ fn stage_translation(
     if rate <= 0.0 {
         return None;
     }
-    // Project the forward leg as well as the pivot. Turning to face the
+    // Project the forward path as well as the pivot. Turning to face the
     // final working heading can leave the ship drifting away from its lane.
     let alternate = angle - angle.signum() * std::f64::consts::TAU;
     [angle, alternate]
@@ -630,6 +630,13 @@ pub(in crate::npc) fn verify_waypoint_approach(
         .map_or(0.0, progress);
     let thrust = if movement.staged_cut {
         [0.08, 0.16, 0.25]
+    } else if stalled_waypoint {
+        // A low tap may never overcome the simulation's minimum speed.
+        // Compare full departure thrust with smaller bursts against the hull.
+        let cap = movement.cruise.map_or(1.0, |limit| {
+            limit.thrust_limit(ship, context.rules.decision_interval)
+        });
+        [0.25 * cap, 0.5 * cap, cap]
     } else {
         [0.12, 0.23, 0.36]
     };
@@ -650,7 +657,7 @@ pub(in crate::npc) fn verify_waypoint_approach(
         return controls;
     }
     // A stalled ship can have clearance to rotate the long way onto a
-    // waypoint. Test both turns, including the forward leg after the turn.
+    // waypoint. Test both turns, including the forward path after the turn.
     let interval = context.rules.decision_interval.max(context.simulation_step);
     let spin = ship.spin / ship.maximum_turn_rate;
     [angle, angle - angle.signum() * std::f64::consts::TAU]
@@ -682,9 +689,9 @@ pub(in crate::npc) fn protect_hull(
     id: i64,
     context: FlightContext<'_>,
     controls: (f64, f64),
+    horizon: f64,
 ) -> (f64, f64) {
     let motion = context.ship;
-    let horizon = 1.4;
     let forward = direction_of(motion.rotation);
     let ahead = motion.position
         + motion.velocity * horizon
@@ -913,7 +920,7 @@ pub(super) fn limit_on_approach<'a>(
         if obstacle.asteroid && obstacle.polygon.is_some() && clearance <= ship.model_radius * 1.5 {
             // The centre of a long or concave rock can lie ahead while its
             // actual wall stays beside the ship. Keep a moderate speed if
-            // the whole braking leg clears the outline as it turns.
+            // the whole braking path clears the outline as it turns.
             let rotation_margin = obstacle.spin.abs() * stopping_time * obstacle.radius;
             let advance = relative + forward * (ship.acceleration * interval * thrust);
             let endpoint = ship.position.add_scaled(advance, stopping_time);

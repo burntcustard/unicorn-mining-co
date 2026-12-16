@@ -57,12 +57,12 @@ impl Account {
                 self.missions.log.notice =
                     "Delivery failed. Cargo sold at the wrong station.".into();
             } else if items.is_empty() {
-                let bonus = if world.tick < *deadline {
-                    shipment.bonus
+                let bonus_percent = if world.tick < *deadline {
+                    shipment.bonus_percent
                 } else {
                     0
                 };
-                self.pay_mission(index, &world.catalog, bonus);
+                self.pay_mission(index, &world.catalog, bonus_percent);
             }
         }
     }

@@ -20,8 +20,26 @@ use crate::utilities::vector::Vector;
 #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
 use crate::npc::shared::approach_pickup::PickupForecast;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Cruise {
+    pub speed: f64,
+    pub thrust: f64,
+    pub clearance: f64,
+}
+
+impl Cruise {
+    pub(super) fn thrust_limit(self, ship: ShipMotion, interval: f64) -> f64 {
+        if ship.acceleration <= 0.0 {
+            return 0.0;
+        }
+        let delta = (self.speed - ship.velocity.length()) / interval;
+        ((self.speed * ship.drag + delta) / ship.acceleration).clamp(0.0, self.thrust)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Movement {
+    pub cruise: Option<Cruise>,
     pub next_positions: Vec<Vector>,
     pub collect: bool,
     pub guard_collection_departure: bool,
@@ -48,6 +66,19 @@ pub struct Movement {
 }
 
 impl Movement {
+    // All pilots share route recovery until they reach a working pose or
+    // their requested following distance.
+    fn traveling(&self, ship: ShipMotion, distance: f64, follow: f64) -> bool {
+        let approaching = self.collect
+            || self.drilling
+            || self.staged_cut
+            || self.arrival_heading.is_some()
+            || self.reserve_station_envelope;
+        distance > follow + 5.0
+            && (!approaching || distance > ship.model_radius * 5.0)
+            && self.cruise.is_none_or(|limit| limit.speed >= 10.0)
+    }
+
     pub fn pickup(id: i64, position: Vector, velocity: Vector) -> Self {
         Self {
             position,
@@ -179,6 +210,11 @@ impl Pilot {
         forecast: Option<&ContactForecast<'_>>,
     ) -> (f64, f64) {
         let (thrust, turn) = self.steer_with_aim(context, destination, forecast, None);
+        // A hold or a directly controlled maneuver interrupts a route, even
+        // if normal steering resumes on the very next decision.
+        if self.route_waypoint.is_none() || destination.direct_stage {
+            self.navigation.pause();
+        }
         self.nominal_controls = Some(NominalControls { thrust, turn });
         if destination.guard_collection_departure {
             let ship = context.ship;
@@ -266,14 +302,33 @@ impl Pilot {
         } else {
             f64::INFINITY
         };
-        let mut thrust =
-            limit_on_approach(ship, context.rules, context.obstacles, thrust, transit_time);
+        // A paced ship may have to coast past a rotating edge while waiting
+        // to accelerate. Keep the normal hull for unrestricted flight and docking.
+        let mut envelope = ship;
+        if destination.cruise.is_some()
+            && self.navigation.traveling()
+            && !destination.reserve_station_envelope
+        {
+            envelope.radius += 16.0;
+        }
+        let mut thrust = limit_on_approach(
+            envelope,
+            context.rules,
+            context.obstacles,
+            thrust,
+            transit_time,
+        );
         if let Some(speed) = destination.approach_speed {
             let closing = (ship.velocity - destination.velocity).dot(direction_of(ship.rotation));
             let change = ship.acceleration * context.rules.decision_interval;
             if change > 0.0 {
                 thrust = thrust.min(((speed - closing) / change).clamp(0.0, 1.0));
             }
+        }
+        // Apply convoy pacing before the final hull forecast. A flight that
+        // needs less thrust to stay in formation has a different coast path.
+        if let Some(cruise) = destination.cruise {
+            thrust = thrust.min(cruise.thrust_limit(ship, context.rules.decision_interval));
         }
         let mut turn = damped_turn(ship, turn);
         // Even a small turn throttles one engine. Let the miner run straight
@@ -453,6 +508,15 @@ impl Pilot {
             let radius = target_entity.map_or(ship.radius, |target| target.radius);
             route_target = intercept_position(context, destination, radius, obstacles);
         }
+        let traveling = !destination.direct_stage && destination.traveling(ship, distance, follow);
+        // Speed and thrust limits leave less room to correct a turn. Allow
+        // for the held input when choosing a gap and braking for the bend.
+        let paced = traveling && destination.cruise.is_some();
+        let route_radius = if paced {
+            ship.radius + ship.velocity.length() * rules.decision_interval * 0.5
+        } else {
+            ship.radius
+        };
         let (waypoint, detour) = if destination.direct_stage {
             (route_target, false)
         } else {
@@ -460,11 +524,12 @@ impl Pilot {
                 RouteOptions {
                     position: ship.position,
                     target: route_target,
-                    ship_radius: ship.radius,
+                    ship_radius: route_radius,
                     minimum_speed_squared: ship.minimum_speed_squared,
                     simulation_step: context.simulation_step,
                     tick: context.tick,
                     rules,
+                    traveling,
                 },
                 obstacles,
             )
@@ -480,13 +545,13 @@ impl Pilot {
                 {
                     return Some((room, Vector::ZERO));
                 }
-                if destination.drilling {
+                if destination.drilling || paced {
                     let onward = self
                         .navigation
-                        .onward_leg(waypoint, ship.radius + rules.clearance_distance)?;
+                        .onward_direction(waypoint, route_radius + rules.clearance_distance)?;
                     let alignment = offset.normalized().dot(onward);
-                    // Leave room to turn across the next leg of a sharp
-                    // bend while keeping cruise speed on straighter legs.
+                    // Leave room to turn across the next section of a sharp
+                    // bend while keeping cruise speed on straighter sections.
                     return (alignment < 0.8)
                         .then_some((room, onward * (ship.maximum_speed * alignment.max(0.0))));
                 }

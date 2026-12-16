@@ -360,7 +360,7 @@ mod tests {
             )
             .unwrap();
             assert_ne!(site.center, replacement.center);
-            let (distance, _) = settings(&catalog, difficulty);
+            let (distance, range) = settings(&catalog, difficulty);
             for center in [site.center, replacement.center] {
                 assert!((distance.min as f64..=distance.max as f64).contains(&center.length()));
             }
@@ -398,7 +398,7 @@ mod tests {
                 assert_eq!(id, offset + i64::from(rock.id));
                 assert_eq!(positions[i + 1], rock.position);
                 assert_eq!(ore_targets.contains(&id), !rock.contents.is_empty());
-                assert!(center.distance(rock.position) >= 150.0 + rock.radius);
+                assert!(center.distance(rock.position) >= f64::from(range) + 50.0 + rock.radius);
             }
         }
     }

@@ -27,6 +27,11 @@ use crate::npc::roles::pirate;
 
 impl SectorNpcs {
     #[cfg(feature = "test-fixtures")]
+    pub(crate) fn use_fast_docking(&mut self) {
+        self.access.careful_docking = false;
+    }
+
+    #[cfg(feature = "test-fixtures")]
     pub(crate) fn benchmark_attack(
         &mut self,
         running: &RunningWorld,

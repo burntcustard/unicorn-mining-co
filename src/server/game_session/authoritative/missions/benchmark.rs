@@ -57,6 +57,10 @@ fn start(
     // The starter board intentionally has no hard work. Request the case's
     // station tier and cargo variant, retaining normal map and offer generation.
     let mut specs = (*session.catalog).clone();
+    // Preserve the original seeded boards for the existing benchmark cases.
+    specs
+        .mission_specs
+        .retain(|spec| !matches!(spec.task, Task::Escort { .. } | Task::Ambush { .. }));
     for spec in &mut specs.mission_specs {
         match &mut spec.task {
             Task::Fetch { minerals, .. } if kind == "fetch" => {
@@ -159,7 +163,7 @@ pub fn run_mission(
     let Some(contract) = account(&session).missions.log.active.first() else {
         return Err("could not accept mission".into());
     };
-    let mut bonus = 0;
+    let mut reward = offer.reward;
     let mut sale = 0.0;
     let mut detail = match &job.objective {
         Objective::Fetch { required, .. } => {
@@ -167,12 +171,16 @@ pub fn run_mission(
             format!("{required} {} (+{sale}$ sale)", offer.item)
         }
         Objective::Deliver { name, shipment, .. } => {
+            sale = catalog.item_specs[&shipment.item].price.unwrap() * shipment.slots as f64;
             let unit = if shipment.slots == 1 { "slot" } else { "slots" };
-            format!("{} to {name} ({} {unit})", shipment.title, shipment.slots)
+            format!(
+                "{} to {name} ({} {unit}, +{sale}$ sale)",
+                shipment.title, shipment.slots
+            )
         }
         Objective::Clear { required, .. } => format!("{required} whole asteroids"),
         Objective::Survey { required, .. } => format!("{required} asteroids scanned and returned"),
-        Objective::LegacySurvey => unreachable!(),
+        Objective::LegacySurvey | Objective::Convoy(_) => unreachable!(),
         Objective::Bounty { .. } => String::new(),
     };
     let step = catalog.simulation.simulation_step;
@@ -187,13 +195,8 @@ pub fn run_mission(
         let player = session.accounts.get(&1).unwrap();
         let Some(mission) = player.missions.log.active.first() else {
             let paid = player.credits - initial - sale;
-            if player.missions.log.completed != completed + 1
-                || paid != f64::from(offer.reward + bonus)
-            {
-                return Err(format!(
-                    "expected one {}$ reward, received {paid}$",
-                    offer.reward + bonus
-                ));
+            if player.missions.log.completed != completed + 1 || paid != f64::from(reward) {
+                return Err(format!("expected one {reward}$ reward, received {paid}$"));
             }
             if kind == "bounty" && detail.is_empty() {
                 return Err("never saw the named pirate".into());
@@ -208,6 +211,9 @@ pub fn run_mission(
         let id = player.ship_id;
         let index = player.sector;
         let sector = session.sectors.runtimes[index].as_mut().unwrap();
+        // Keep normal encounter timing and miner assignments while using
+        // fast docking for background traffic on each route section.
+        sector.npcs.use_fast_docking();
         let world = &sector.running.world;
         let Some(ship) = world
             .entity(id)
@@ -235,11 +241,7 @@ pub fn run_mission(
             if matches!(&mission.objective, Objective::Deliver { raid: true, .. }) {
                 return Err("high risk shipment arrived without interception".into());
             }
-            if let Objective::Deliver { shipment, .. } = &mission.objective
-                && status.bonus_left > 0
-            {
-                bonus = shipment.bonus;
-            }
+            reward = mission.total_reward(&catalog, status.bonus_percent);
             session.mission_action(1, "COMPLETE", &job.id);
             if !account(&session).missions.log.active.is_empty() {
                 return Err("hand-in rejected".into());

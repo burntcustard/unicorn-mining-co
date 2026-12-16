@@ -2,6 +2,7 @@ import type { ItemId } from '../items';
 import type { ShipId } from '../ships';
 
 type Difficulty = 'easy' | 'medium' | 'hard';
+type Destination = 'nearest' | 'any' | 'farthest';
 
 export type CountRange = { min: number; max: number };
 
@@ -23,7 +24,7 @@ export type ShipmentSpec = {
   title: string;
   purpose: string;
   slots: CountRange;
-  bonus?: number;
+  bonusPercent?: number;
   riskPremium?: number;
 };
 
@@ -33,6 +34,30 @@ export type MissionSpec = {
   longDescription: string[];
   faction: string;
 } & (
+  | {
+      kind: 'escort';
+      pilots: string[];
+      difficulties: Difficulties<{
+        destination: Destination;
+        ship: ShipId;
+        gold: number;
+        radius: number;
+        raids: CountRange;
+        raiders: CountRange;
+      }>;
+    }
+  | {
+      kind: 'ambush';
+      pilots: string[];
+      difficulties: Difficulties<{
+        ship: ShipId;
+        gold: number;
+        jumpWeights: number[];
+        stations: CountRange;
+        guards: CountRange;
+        turrets: CountRange;
+      }>;
+    }
   | {
       kind: 'fetch';
       difficulties: Difficulties<{
@@ -56,7 +81,7 @@ export type MissionSpec = {
       kind: 'delivery';
       difficulties: Difficulties<{
         shipments: ShipmentSpec[];
-        destination: 'nearest' | 'any' | 'farthest';
+        destination: Destination;
         pirateChance: number;
       }>;
     }

@@ -172,6 +172,12 @@ pub struct MissionOffer {
     pub cargo_slots: usize,
     #[cfg_attr(test, serde(default))]
     pub minutes_left: u32,
+    #[cfg_attr(test, serde(default))]
+    pub route: Vec<Vector>,
+    #[cfg_attr(test, serde(default))]
+    pub escort_radius: f64,
+    #[cfg_attr(test, serde(default))]
+    pub escort_pilot: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -599,6 +605,8 @@ pub fn encode_server_control(
                     "delivery" => 2,
                     "survey" => 3,
                     "clear" => 4,
+                    "escort" => 5,
+                    "ambush" => 6,
                     _ => return Err(ProtocolError::Control),
                 });
                 writer.text(&offer.id)?;
@@ -617,7 +625,9 @@ pub fn encode_server_control(
                         | (u8::from(offer.can_complete) << 1)
                         | (u8::from(!offer.targets.is_empty()) << 2)
                         | (u8::from(offer.cargo_slots > 0) << 3)
-                        | (u8::from(offer.minutes_left > 0) << 4),
+                        | (u8::from(offer.minutes_left > 0) << 4)
+                        | (u8::from(!offer.route.is_empty()) << 5)
+                        | (u8::from(offer.escort_radius > 0.0) << 6),
                 );
                 if let Some(waypoint) = offer.waypoint {
                     writer.vector(waypoint);
@@ -633,6 +643,16 @@ pub fn encode_server_control(
                 }
                 if offer.minutes_left > 0 {
                     writer.unsigned(u64::from(offer.minutes_left));
+                }
+                if !offer.route.is_empty() {
+                    writer.unsigned(offer.route.len() as u64);
+                    for &point in &offer.route {
+                        writer.vector(point);
+                    }
+                }
+                if offer.escort_radius > 0.0 {
+                    writer.number(offer.escort_radius);
+                    writer.text(&offer.escort_pilot)?;
                 }
             }
         }

@@ -40,6 +40,24 @@ pub enum Reward {
     rename_all_fields = "camelCase"
 )]
 pub enum Task {
+    Escort {
+        pilots: Vec<String>,
+        destination: Destination,
+        ship: String,
+        gold: usize,
+        radius: f64,
+        raids: CountRange,
+        raiders: CountRange,
+    },
+    Ambush {
+        pilots: Vec<String>,
+        ship: String,
+        gold: usize,
+        jump_weights: Vec<u32>,
+        stations: CountRange,
+        guards: CountRange,
+        turrets: CountRange,
+    },
     Fetch {
         minerals: Vec<Mineral>,
         prospect_distance: f64,
@@ -114,7 +132,7 @@ pub struct Shipment<Slots = usize> {
     pub purpose: String,
     pub slots: Slots,
     #[serde(default)]
-    pub bonus: u32,
+    pub bonus_percent: u32,
     #[serde(default)]
     pub risk_premium: u32,
 }
@@ -131,7 +149,7 @@ impl Default for Shipment {
             title: "Sealed dispatch".into(),
             purpose: "Carry the station’s sealed message.".into(),
             slots: 1,
-            bonus: 0,
+            bonus_percent: 0,
             risk_premium: 0,
         }
     }

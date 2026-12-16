@@ -334,7 +334,7 @@ impl Controller {
             })
             .collect();
         // Compare one reachable patch of already-released ore with an intact
-        // batch. A single piece across the field may need a whole extra leg.
+        // batch. A single piece across the field may need a separate trip.
         released
             .iter()
             .filter_map(|(site, beside_rock)| {
@@ -690,7 +690,7 @@ impl Controller {
             && source(previous) == Some(id)
         {
             // Rock can briefly hide loose ore as the ship finishes a catch.
-            // Take it when it comes back into sight before a long last leg.
+            // Take it when it comes back into sight before a long return trip.
             self.pickup_order[0] = nearest.id;
             self.pickup_order_uses_hatches = false;
             return nearest;
@@ -730,7 +730,7 @@ impl Controller {
                 < (ship.model_radius * 2.0).powi(2)
         {
             // Check the immediate hatches and nearby cuts for two pieces
-            // in the same pocket. Route the pair if there is a leg between them.
+            // in the same pocket. Route the pair if there is a clear path between them.
             return previous.unwrap_or(nearest);
         }
         batch.sort_unstable_by_key(|item| item.id);
@@ -766,7 +766,7 @@ impl Controller {
                     .iter()
                     .map(|item| cost(ship, item) + pickup_departure(ship, item.position) * 0.5)
                     .collect(),
-                legs: batch
+                travel_times: batch
                     .iter()
                     .map(|from| {
                         let origin = ShipMotion {

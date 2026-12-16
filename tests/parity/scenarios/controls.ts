@@ -3,8 +3,7 @@ import {
   encodeServerControl,
 } from '../../../src/client/protocol/binary-control';
 import { emptyPlayerInput } from '../../../src/client/protocol/input';
-import { missionKinds } from '../../../src/specs/protocol';
-import * as Vec from '../../../src/client/utilities/vector';
+import { missionBoard, missionCommands } from '../../support/mission-board';
 import type {
   ClientMessage,
   GalacticMap,
@@ -14,30 +13,10 @@ import type {
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 const playerId = '01234567-89ab-cdef-0123-456789abcdef';
 
-const mission: MissionOffer = {
-  id: '35184372088833-survey',
-  kind: 'survey',
-  title: 'Survey Axius',
-  faction: 'Unicorn Mining Co.',
-  shortDescription: 'Scan the field.',
-  description: 'Survey the asteroid field in Axius.',
-  sector: 'Axius',
-  jumps: 1,
-  item: '',
-  difficulty: 'Medium',
-  progress: '',
-  canComplete: false,
-  reward: 3000,
-};
-
 const client: ClientMessage[] = [
   { type: 'sectorMap', position: { x: -12500.25, y: 62000.5 } },
   { type: 'galacticMap' },
-  { type: 'missions', command: 'LIST', missionId: '' },
-  { type: 'missions', command: 'ACCEPT', missionId: mission.id },
-  { type: 'missions', command: 'TRACK', missionId: mission.id },
-  { type: 'missions', command: 'COMPLETE', missionId: mission.id },
-  { type: 'missions', command: 'ABANDON', missionId: mission.id },
+  ...missionCommands,
   { type: 'hangar', command: 'LIST', shipId: 0, value: '' },
   { type: 'hangar', command: 'BUY', shipId: 0, value: 'kestrel' },
   { type: 'hangar', command: 'RENAME', shipId: 2 ** 48, value: '🦄 <&> ship' },
@@ -139,39 +118,7 @@ const fullWelcome = {
 };
 
 const server = [
-  {
-    type: 'missions' as const,
-    offers: [
-      {
-        ...mission,
-        minutesLeft: 240,
-        description: [
-          'Survey the asteroid field in Axius. Fly to the marker at the center of the field to start the survey.',
-          'Use your searchlight to scan each marked asteroid. The assay office needs a reading from every one.',
-          'Return to the issuing station with the results before the survey window closes.',
-        ].join('\n\n'),
-      },
-    ],
-    active: missionKinds.map((kind, i) => ({
-      ...mission,
-      kind,
-      id: `${kind}-2`,
-      jumps: i,
-      item: kind === 'fetch' ? 'gold' : '',
-      progress: i ? 'In transit' : 'Ready to complete',
-      canComplete: !i,
-      ...(i && { waypoint: Vec.create(-1024.5, 128.25) }),
-      ...(kind === 'delivery' && {
-        item: 'diamond',
-        cargoSlots: 1,
-        targets: [45],
-        minutesLeft: 105,
-      }),
-      ...(kind === 'survey' && { targets: [2 ** 46, 2 ** 46 + 13] }),
-      ...(kind === 'clear' && { targets: [42, -321, Number.MAX_SAFE_INTEGER] }),
-    })),
-    error: 'Already accepted this mission.',
-  },
+  missionBoard,
   {
     type: 'missions' as const,
     offers: [] as MissionOffer[],

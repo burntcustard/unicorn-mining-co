@@ -706,7 +706,7 @@ export function decodeBinarySnapshot(
 
     if (
       extensions === 0 ||
-      extensions & ~7 ||
+      extensions & ~15 ||
       (flags & 1 && extensions & 3) ||
       (flags & 2 && extensions & 1) ||
       (flags & 64 && extensions & 2)
@@ -828,6 +828,17 @@ export function decodeBinarySnapshot(
     stationStock = { stationId, replace: mode === 1, removedIds, entries };
   }
 
+  let convoy: SnapshotMessage['convoy'];
+
+  if (extensions & 8) {
+    const id = unsigned();
+    const x = number();
+    const y = number();
+
+    if (!id || x === null || y === null) return fail();
+    convoy = { id, position: Vec.create(x, y) };
+  }
+
   const length = count(2);
   const fullEntities: ReplicatedEntity[] = [];
 
@@ -852,6 +863,7 @@ export function decodeBinarySnapshot(
     ...(asteroidPositions && { asteroidPositions }),
     ...(asteroidSplice && { asteroidSplice }),
     ...(stationStock && { stationStock }),
+    ...(convoy && { convoy }),
     fullEntities,
   };
 }

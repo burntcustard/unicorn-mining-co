@@ -10,6 +10,9 @@ import { showNotification } from './ui/dom/notifications';
 
 export const player = {
   berth: undefined as Ship | undefined,
+  launchRequested: undefined as
+    | { shipId: number; stationId: number; sent: boolean }
+    | undefined,
   credits: startingCredits,
   ships: [
     new Ship({

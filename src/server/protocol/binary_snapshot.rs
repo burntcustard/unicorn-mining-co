@@ -119,6 +119,8 @@ pub struct Snapshot<'a> {
     pub asteroid_positions: Option<&'a [Vector]>,
     pub asteroid_splice: Option<AsteroidSplice<'a>>,
     pub(crate) station_stock: Option<&'a StationStockUpdate<'a>>,
+    /// Tracked transport in this sector, even outside entity replication range.
+    pub convoy: Option<(i64, Vector)>,
     pub records: &'a [EntityRecord<'a>],
 }
 
@@ -544,7 +546,8 @@ impl Writer<'_> {
         let removed = !value.removed_entity_ids.is_empty();
         let extensions = u8::from(removed)
             | u8::from(value.asteroid_splice.is_some()) << 1
-            | u8::from(value.station_stock.is_some()) << 2;
+            | u8::from(value.station_stock.is_some()) << 2
+            | u8::from(value.convoy.is_some()) << 3;
         if extensions & 3 != 0 && value.load
             || removed && membership_changed
             || value.asteroid_splice.is_some() && value.asteroid_positions.is_some()
@@ -623,6 +626,10 @@ impl Writer<'_> {
             for entry in stock.entries {
                 self.data.extend_from_slice(entry);
             }
+        }
+        if let Some((id, position)) = value.convoy {
+            self.unsigned(id as u64);
+            self.vector(position);
         }
 
         Ok(())

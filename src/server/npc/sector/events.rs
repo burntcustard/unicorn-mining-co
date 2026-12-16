@@ -14,6 +14,9 @@ impl SectorNpcs {
         let catalog = Arc::clone(&world.running.world.catalog);
         let mut access = WorldAccess::new(world, &mut self.access);
         access.miners = (!self.miners.is_empty()).then_some(&mut self.miners);
+        for group in &mut self.convoys {
+            group.hits(&mut access, events);
+        }
         self.pirates.items_collected(events, &catalog, &mut access);
         for controller in &mut self.collectors {
             controller.items_collected(events);
@@ -57,6 +60,11 @@ impl SectorNpcs {
     /// The world removes destroyed entities before the next controller step.
     pub fn remember_destroyed_ship(&mut self, entity: &Entity) {
         let object = entity.model.object();
+        if let Some(group) = self.convoy_mut(object.id) {
+            group.position = object.position;
+            group.destroyed = true;
+            group.destroyed_by = as_ship(entity).and_then(|ship| ship.craft.destroyed_by);
+        }
         if self.pirates.ship_ids().any(|id| id == object.id) {
             self.access.destroyed_pirates.insert(
                 object.id,

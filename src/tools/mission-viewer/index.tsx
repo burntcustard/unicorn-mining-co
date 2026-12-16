@@ -45,9 +45,11 @@ export default (
           </label>
           <select id="kind">
             <option value="">All types</option>
+            <option value="ambush">Ambush</option>
             <option value="bounty">Bounty</option>
             <option value="clear">Clear shipping lane</option>
             <option value="delivery">Delivery</option>
+            <option value="escort">Escort</option>
             <option value="survey">Field survey</option>
             <option value="fetch">Requisition</option>
           </select>

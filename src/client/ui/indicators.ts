@@ -96,6 +96,34 @@ export const createMapIndicators = ({
     fillMarker();
   };
 
+  const route = (
+    points: Vec.Value[],
+    offset: (point: Vec.Value) => Vec.Value,
+  ) => {
+    ctx.save();
+    ctx.setLineDash([7 * displayScale, 5 * displayScale]);
+    ctx.beginPath();
+
+    points.forEach((point, index) => {
+      const { x, y } = offset(point);
+
+      if (index) {
+        ctx.lineTo(x, y);
+      } else {
+        ctx.moveTo(x, y);
+      }
+    });
+
+    ctx.closePath();
+    ctx.lineWidth = 4 * displayScale;
+    ctx.strokeStyle = outline;
+    ctx.stroke();
+    ctx.lineWidth = 2 * displayScale;
+    ctx.strokeStyle = colors.green[2];
+    ctx.stroke();
+    ctx.restore();
+  };
+
   const strokeMarker = (color: string, width: number) => {
     ctx.strokeStyle = '#000';
     ctx.lineWidth = 6;
@@ -198,6 +226,7 @@ export const createMapIndicators = ({
     contact,
     direction,
     pilot,
+    route,
     mission,
   };
 };

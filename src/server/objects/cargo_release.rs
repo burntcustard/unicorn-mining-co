@@ -224,7 +224,6 @@ mod tests {
                 cargo_release: true,
                 ..Input::default()
             },
-            None,
             &mut events,
         );
         assert_eq!(

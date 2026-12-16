@@ -12,6 +12,7 @@ use crate::utilities::vector::Vector;
 
 pub trait WorkEnvironment {
     fn ship(&self, id: i64) -> Option<&Ship>;
+    fn careful_docking(&self) -> bool;
     /// Resolve an item in the live or sleeping world.
     fn item(&self, id: i64) -> Option<&GameObject>;
     fn live_items(&self) -> impl Iterator<Item = &GameObject>;

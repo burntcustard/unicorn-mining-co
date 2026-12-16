@@ -24,6 +24,7 @@ import * as Vec from '../../utilities/vector';
 import { reconcileRows } from '../../utilities/reconcile-rows';
 import { colors } from '../../../specs/colors';
 import { jumpGateSpec } from '../../../specs/jump-gate';
+import { shipSpecsById } from '../../../specs/ships';
 import { autogunAmmo } from '../../../specs/items/autogun-ammo';
 import { renderTargetPreview } from '../target-preview';
 import { showNotification } from './notifications';
@@ -375,6 +376,7 @@ export const createHud = ({
       target,
       objects,
       asteroidPositions,
+      convoyPosition,
       nextPortal,
       stationMarkers,
       poses,
@@ -392,6 +394,7 @@ export const createHud = ({
       target?: GameObject;
       objects: GameObject[];
       asteroidPositions?: Vec.Value[];
+      convoyPosition?: Vec.Value;
       nextPortal?: MapMarker;
       stationMarkers?: Parameters<typeof renderMinimap>[0]['stationMarkers'];
       poses: Map<number, Pose>;
@@ -433,6 +436,7 @@ export const createHud = ({
       if (!mapWidth) mapWidth = mapCanvas.clientWidth;
       const displayScale = 300 / (mapWidth || 300);
       const mission = isPlayerShip ? missionState.active[0] : undefined;
+      const waypoint = mission && (convoyPosition || mission.waypoint);
 
       mapOptions = {
         ctx: map,
@@ -442,7 +446,8 @@ export const createHud = ({
         target,
         asteroidPositions,
         nextPortal,
-        waypoint: mission?.waypoint,
+        waypoint,
+        route: mission?.route,
         targets: mission?.targets,
         stationMarkers,
         traversedWormholeIds,
@@ -488,12 +493,29 @@ export const createHud = ({
         hidden(node('.hud-mission'), !mission);
 
         if (mission) {
-          const distance = mission.waypoint
-            ? ` (${formatIndicatorDistance(Vec.distance(ship.position, mission.waypoint))})`
-            : '';
+          const distance = waypoint && Vec.distance(ship.position, waypoint);
+          const range =
+            distance === undefined
+              ? ''
+              : ` (${formatIndicatorDistance(distance)})`;
+          let progress = mission.progress;
 
-          text('[data-mission-title]', mission.title + distance);
-          text('[data-mission-progress]', mission.progress);
+          if (
+            convoyPosition &&
+            mission.escortRadius &&
+            distance !== undefined
+          ) {
+            if (distance > mission.escortRadius) {
+              progress = `Return to ${mission.escortPilot} to continue.`;
+            } else if (mission.waypoint) {
+              const remaining = Vec.distance(convoyPosition, mission.waypoint);
+
+              progress += ` (${formatIndicatorDistance(remaining)} to go)`;
+            }
+          }
+
+          text('[data-mission-title]', mission.title + range);
+          text('[data-mission-progress]', progress);
         }
 
         const x = String(Math.round(ship.position.x));
@@ -663,12 +685,27 @@ export const createHud = ({
           `${Math.round(Vec.distance(ship.position, (poses.get(target.id) || target).position)).toLocaleString('en-US')}\u2009m`,
         );
         text('[data-name]', target.name.replaceAll('\n', ' '));
+        const transport =
+          target instanceof Ship &&
+          missionState.active.some(
+            (job) =>
+              (job.kind === 'escort' || job.kind === 'ambush') &&
+              job.targets?.includes(target.id),
+          );
+
+        hidden(
+          node('[data-value-row]'),
+          transport || target.price === undefined,
+        );
 
         if (target !== previousTarget) {
-          text('[data-kind]', targetKinds.get(target.kind!) || '');
+          const model =
+            target instanceof Ship &&
+            shipSpecsById.get(target.definitionId || 'mustang')?.name;
+
+          text('[data-kind]', model || targetKinds.get(target.kind!) || '');
           const price = target.price;
 
-          hidden(node('[data-value-row]'), price === undefined);
           text(
             '[data-value]',
             `${Number(price || 0).toLocaleString('en-US')}$`,

@@ -18,6 +18,10 @@ impl WorkEnvironment for WorldAccess<'_, '_> {
         self.live_ship(id)
     }
 
+    fn careful_docking(&self) -> bool {
+        self.state.careful_docking
+    }
+
     fn item(&self, id: i64) -> Option<&GameObject> {
         let object = self.entity(id)?.model.object();
         object.item.then_some(object)

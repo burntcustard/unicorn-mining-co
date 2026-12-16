@@ -41,6 +41,7 @@ pub struct Flight {
     pub mass_per_physics_unit: f64,
     pub steering_ease: f64,
     pub spin_divisor: f64,
+    pub station_launch_interval: f64,
     pub launch_duration: f64,
     pub launch_half_threshold: f64,
     pub launch_half_end: f64,

@@ -91,4 +91,21 @@ fn collectors_consume_normal_held_launch_controls() {
     );
     assert!(!fixture.ship(ship).craft.module_active("cargoHatch"));
     assert_ne!(fixture.ship(ship).craft.object.position, home.position);
+
+    let step = catalog.simulation.simulation_step;
+    let remaining = fixture.ship(ship).craft.launching;
+    for _ in 0..((remaining + 0.5) / step).round() as u64 {
+        npcs.update(fixture.context());
+        let input = fixture.inputs[&observer].input;
+        assert_eq!(input.turn, 0.0);
+        if fixture.ship(ship).craft.launching > 0.0 {
+            assert_eq!(input.thrust, 1.0);
+        } else {
+            assert_eq!(input.thrust, 0.0);
+        }
+        fixture.step();
+    }
+    npcs.update(fixture.context());
+    let input = fixture.inputs[&observer].input;
+    assert!(input.thrust > 0.0 || input.turn != 0.0);
 }

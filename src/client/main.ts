@@ -1,9 +1,11 @@
 import { playSound } from './audio/sound-loader';
+import { checkForUpdate } from './network/version';
 import { ui } from './ui/dom/ui';
 import { createMainMenu } from './ui/dom/main-menu';
 import { graphics, restoreGraphics } from './ui/dom/graphics';
 
 window.addEventListener('ui-graphics', restoreGraphics);
+window.addEventListener('vite:preloadError', checkForUpdate);
 
 type Gameplay = (typeof import('./gameplay'))['default'];
 let gameplay: Gameplay;

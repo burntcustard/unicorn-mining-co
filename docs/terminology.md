@@ -40,6 +40,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 
 **contact** - A recorded touch or overlap between two colliders. It can trigger a collision, docking, drilling, or collecting an item.
 
+**convoy** - A transport and any guards traveling with it along a mission route. In an Escort mission the player protects the transport. In an Ambush mission the player tries to destroy it.
+
 **CPU quota** - The server's sustained CPU allowance, expressed as a fraction or number of cores. A shared vCPU does not provide a whole core continuously.
 
 **CPU usage** - CPU time consumed per elapsed time. State whether a percentage uses one core or the whole machine as its denominator and whether it covers the game process or the operating system too.
@@ -76,6 +78,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 
 **game object** - Anything in the game with its own identity and state, such as a craft, asteroid, portal, item, or module.
 
+**guard** - A ship flown by a computer-controlled pilot to defend a transport. Use **guard** for the defending ship and **Escort** for the mission type.
+
 **health** - The remaining strength or 'hitpoints' of a game object or one of its pieces. Damage reduces a game object's health.
 
 **headroom** - Available host capacity beyond that used by a benchmark. Server benchmarks record load-generator headroom to establish that clients can consume the server's traffic promptly.
@@ -96,6 +100,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 
 **interior light** - Light visible inside an asteroid where a search light beam passes through it. It illuminates that slice of rock and reveals buried items there.
 
+**issuer** - The station that offered a mission. A delivery can have a different destination station.
+
 **item** - A collectible game object, such as a gem or message.
 
 **label** - A UI caption for a control, field, or view. A label is not a game object’s name.
@@ -103,6 +109,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 **latency** - Elapsed time between two specified events. Input latency may end at a server acknowledgment or a completed local or remote game draw, so name both endpoints.
 
 **latency trial** - One actor input event and its measured responses. The three observers remain paired within that trial rather than counting as three independent input events.
+
+**launch queue** - A list of docked ships waiting to leave a station. Players and computer-controlled pilots share one queue per station. Ships launch automatically in the order they joined.
 
 **light beam** - The visible cone projected by an active search light, from its lens to the first physical object it meets or the end of its reach.
 
@@ -117,6 +125,10 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 **memory budget** - The machine or cgroup memory available during a server benchmark. Account for the executable, OS, and file mappings.
 
 **mini map** - The local navigation view of objects and landmarks within the current sector. It appears in the HUD and can expand for panning and zooming. Use **Mini Map** in interface labels. Tab toggles the expanded view by default.
+
+**mission assignment** - A mission a player has accepted. It keeps its own objectives, progress and deadline when the station refreshes its offers.
+
+**mission offer** - A job available on a station's mission board. When one player accepts it, the station removes it from the board for everyone.
 
 **model** - The plan for a module's shape, made from one or more segments. A segment in the model may use points to describe its shape.
 
@@ -170,6 +182,10 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 
 **presentation** - Drawing game state into a completed client frame. The latency benchmark observes completed game draws, which do not establish when pixels reach the physical display.
 
+**raid** - A single attempt by one or more pirates to intercept a transport during an Escort mission.
+
+**raider** - A pirate taking part in a raid. One raid can involve several raiders.
+
 **refresh rate** - The display's refresh opportunities per second, measured in hertz (Hz), separately from the game's frame rate.
 
 **region** - A square part of the world used to generate and load nearby asteroids, stations, and wrecks.
@@ -194,6 +210,10 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 
 **resource** - A numbered kind of item or asteroid material. Resources inside an asteroid determine which items it can release.
 
+**route** - The ordered sequence of stops a craft plans to visit. A route can cross sectors or loop back to its first stop.
+
+**route section** - The part of a route from the starting position to the first stop, or from one stop to the next. A craft can follow several waypoints within one section.
+
 **scenario** - The scene, setup, and actions chosen for a benchmark. A benchmark case also specifies its browser, player count, or other run configuration.
 
 **search light** - A module that projects a light beam ahead of a craft.
@@ -209,6 +229,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 **shape outline** - An ordered sequence of points tracing a game shape, used for geometry, collision, and replication.
 
 **shield generator** - A module that projects a protective shield around a craft.
+
+**shipment** - The specific items carried together for a delivery or by a transport. A delivery requires the original items, even if the pilot releases and recovers them.
 
 **ship** - A craft that can fly when intact and dock at a station. A ship may belong to a player.
 
@@ -227,6 +249,8 @@ Use **Buy** for the action label. In player-facing copy about completed transact
 Module and effect specs author durations and delays in milliseconds. Module construction and server catalog generation convert mechanics timing to seconds; effect timing stays in milliseconds. Simulation steps, time tolerances, per-second rates, network packets, and saved data keep their existing units.
 
 **station** - A craft with docking bays that can receive ships.
+
+**stop** - A place a craft must reach along its route, such as a station or a jump gate. Reaching a stop can mean passing through a gate, flying past a station or docking there.
 
 **sweep** - A collider’s movement and rotation from its starting pose to its intended ending pose during a physics step. The solver tests this path for contacts.
 
@@ -248,7 +272,11 @@ Module and effect specs author durations and delays in milliseconds. Module cons
 
 **tick** - One fixed step of the game simulation.
 
+**tracked mission** - The current mission the player has chosen for navigation guidance. The game tracks the most recently accepted mission by default.
+
 **transform** - The physics solver's position and rotation, stored as `{ p, q }` with the rotation's sine and cosine so hot collision code avoids trig. Unlike a pose, it is internal to physics and usually written in place.
+
+**transport** - A computer-controlled ship that carries a shipment along a convoy route.
 
 **tunnelling** - When a moving object appears to phase through another because a collision between its sampled positions was missed. Continuous collision detection checks the intervening sweep. Also known as 'phasing' although we should avoid using that word.
 

@@ -564,6 +564,8 @@ impl Controller {
             self.checked_shot = 0;
             return self.at_home(now, catalog, environment);
         }
+        self.docking.careful = !self.state.cargo_demanded && environment.careful_docking();
+        let departure = self.docking.departure(now, ship.craft.launching);
         // Pickup and retreat forecasts need the real colliders of nearby
         // asteroids, which the world prepares on the following step.
         let object = &ship.craft.object;
@@ -594,7 +596,7 @@ impl Controller {
         self.last_cargo = cargo;
         if caught {
             // Taking an easier piece can interrupt another pickup approach.
-            // Time spent making that catch is progress, even for the next leg.
+            // Time spent making that catch is progress, even for the next section.
             self.pickup_approach.record_progress(now);
             let coast =
                 clearance::pickup_coast_seconds(&ship.craft.object, environment.asteroids());
@@ -726,7 +728,12 @@ impl Controller {
             }
             environment.set_miner_state(self.ship_id, self.state.activity);
         }
-        let mut input = self.input;
+        // Damage can change the assignment even while leaving the bay.
+        let mut input = if self.state.activity == Activity::Stranded {
+            self.input
+        } else {
+            departure.unwrap_or(self.input)
+        };
         if now < self.catch_coast_until
             && !self.state.cargo_demanded
             && matches!(
@@ -888,7 +895,7 @@ impl Controller {
                 && destination.distance_squared(item.position) < ship.motion.model_radius.powi(2)
             {
                 // Hand the remembered piece to the pickup planner even
-                // when a fragment hides it on the inbound leg.
+                // when a fragment hides it on the approach.
                 self.state.target_id = Some(id);
             }
             self.released_site = None;
@@ -1634,9 +1641,9 @@ impl Controller {
             + 2.0 * pirate.countdown_pause
             + pirate.attack_delay;
         let cruise = ship.motion.maximum_speed * 0.75;
-        let safe_leg = cruise * (demand_window - 8.0).max(0.0);
+        let safe_distance = cruise * (demand_window - 8.0).max(0.0);
         let survey_cost = |point: Vector| {
-            position.distance(point) + (point.distance(home) - safe_leg).max(0.0) * 1.5
+            position.distance(point) + (point.distance(home) - safe_distance).max(0.0) * 1.5
         };
         let prior_scan = self
             .scan_approach

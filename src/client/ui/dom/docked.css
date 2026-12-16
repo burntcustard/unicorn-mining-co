@@ -275,6 +275,13 @@
     margin-inline: auto;
   }
 
+  /* Leave room for the brief and Accept button on short screens. */
+  .dock-detail [data-mission-preview] canvas {
+    width: clamp(104px, 100vh - 620px, 160px);
+    height: auto;
+    aspect-ratio: 1;
+  }
+
   .dock-paints {
     display: flex;
     gap: 8px;
@@ -367,6 +374,52 @@
   [data-sidebar]:has([data-missions]:not([hidden])) {
     grid-column: 1 / span 2;
     container-type: inline-size;
+  }
+
+  :root:active-view-transition-type(dock-accept) {
+    view-transition-name: none;
+
+    &::view-transition {
+      clip-path: xywh(var(--dock-board-rect));
+    }
+
+    [data-missions] section,
+    .dock-mission-row {
+      view-transition-name: match-element;
+    }
+
+    [data-missions] section:last-child {
+      view-transition-name: dock-offers;
+    }
+
+    .dock-mission-row[aria-pressed='true'] {
+      view-transition-name: dock-accepted;
+    }
+
+    &::view-transition-group(*) {
+      animation-duration: 0.36s;
+      animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1);
+    }
+
+    &::view-transition-group(dock-accepted) {
+      z-index: 1;
+      background: #242428;
+      box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+    }
+
+    &::view-transition-old(*) {
+      display: none;
+    }
+
+    &::view-transition-new(*) {
+      height: 100%;
+      animation: none;
+    }
+
+    &::view-transition-new(*):only-child {
+      animation: revert;
+      animation-delay: 0.12s;
+    }
   }
 
   .dock-mission-grid {

@@ -4,6 +4,7 @@
 pub(super) mod benchmark;
 mod board;
 mod bounty;
+mod convoy;
 mod dispatch;
 mod lanes;
 mod planning;
@@ -26,9 +27,13 @@ struct Status {
     sweep: Option<(i64, usize)>,
     ready: bool,
     minutes_left: u32,
-    bonus_left: u64,
-    bonus: u32,
+    bonus_minutes_left: u32,
+    bonus_percent: u32,
     unload: bool,
+}
+
+fn bonus_minutes(seconds: u64) -> u64 {
+    seconds.div_ceil(60).max(3)
 }
 
 #[derive(Default)]
@@ -66,6 +71,20 @@ impl MissionBoard {
         for mission in &mut self.log.active {
             mission.restore_site(map, catalog);
         }
+    }
+
+    pub(super) fn ship_lost(&mut self) {
+        let count = self.log.active.len();
+        if count == 0 {
+            return;
+        }
+        self.log.active.clear();
+        self.log.notice = if count == 1 {
+            "Mission failed. Ship lost.".into()
+        } else {
+            format!("{count} missions failed. Ship lost.")
+        };
+        self.pending = Some("");
     }
 
     pub(super) fn refresh_active(&mut self) {
@@ -344,6 +363,13 @@ impl Account {
             Objective::Survey { .. } | Objective::Clear { .. }
         ) {
             sectors.check_asteroid_offers(index, station, catalog, Some(id));
+        } else if matches!(&offers[slot].objective, Objective::Convoy(plan) if plan.ambush) {
+            let target = sectors
+                .index_of(&offers[slot].destination)
+                .ok_or(unavailable)?;
+            sectors
+                .load(target, Instant::now(), sectors.tick)
+                .map_err(|_| unavailable)?;
         }
         let sector = &mut sectors[index];
         let offers = sector.station_offers.get_mut(&station).unwrap();
@@ -368,7 +394,9 @@ impl Account {
             if ship.craft.cargo_contents.len() + shipment.slots > ship.cargo_space {
                 return Err("Free enough cargo slots for the entire shipment.");
             }
-            if shipment.bonus > 0 {
+            if shipment.bonus_percent > 0 {
+                // A saved station board may still quote a fractional minute.
+                *bonus_seconds = bonus_minutes(*bonus_seconds) * 60;
                 *deadline = world.tick
                     + (*bonus_seconds as f64 / world.catalog.simulation.simulation_step).round()
                         as u64;

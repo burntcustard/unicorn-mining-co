@@ -431,6 +431,32 @@ assert.throws(
   /Invalid binary snapshot/,
 );
 
+// A convoy can be tracked without loading any distant entities.
+for (const load of [0, 1]) {
+  const writer = new Writer();
+  const id = 2 ** 47 + 12;
+
+  writer.bytes.push(0x55, 0x4d, 1, 128 | load, 8, 1, 2);
+  writer.unsigned(id);
+  writer.number(-10200.125);
+  writer.number(748.5);
+  writer.byte(0);
+
+  const packet = writer.packet();
+  const snapshot = decodeBinarySnapshot(packet);
+
+  assert.deepEqual(snapshot.fullEntities, []);
+
+  assert.deepEqual(snapshot.convoy, {
+    id,
+    position: { x: -10200.125, y: 748.5 },
+  });
+
+  assert.throws(() => decodeBinarySnapshot(packet.slice(0, -2)));
+  new DataView(packet.buffer).setFloat64(packet.length - 9, NaN, true);
+  assert.throws(() => decodeBinarySnapshot(packet));
+}
+
 for (const type of [moduleIds.length - 1, -1, moduleIds.length]) {
   const writer = new Writer();
 

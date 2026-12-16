@@ -240,6 +240,7 @@ const applyEntity = ({
     if (entity instanceof Ship && server instanceof Ship) {
       entity.fuel = server.fuel;
       entity.firing = server.firing;
+      entity.hostile = server.hostile;
       entity.npcState = server.npcState;
       entity.fly(server.thrust, server.turn);
     }
@@ -627,7 +628,16 @@ export class PredictionManager {
         changes.at(-1)?.offset || 0,
         Math.min(simulationStep - 1e-9, Math.max(0, offset)),
       );
-      changes.push({ input: savedInput, offset });
+
+      // Only the server knows when a station's next departure slot is free.
+      // Send the request, but never replay it as an immediate launch.
+      changes.push({
+        input: savedInput.launch
+          ? { ...savedInput, launch: false }
+          : savedInput,
+        offset,
+      });
+
       this.localInputs.set(tick, changes);
       send({ input: savedInput, sequence: ++this.sequence, tick, offset });
     }

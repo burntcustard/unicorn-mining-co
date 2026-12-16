@@ -1,4 +1,6 @@
 import { player } from '../player';
+import { missionState } from '../network/mission-actions';
+import { colors } from '../../specs/colors';
 import { type GameState } from '../game';
 import { renderText } from './text';
 import { renderFps } from './fps';
@@ -25,6 +27,20 @@ export const renderUI = (
       const reason = player.ship.fuel <= 0 ? 'OUT OF FUEL' : 'NO THRUSTER';
 
       message = `${reason} - PRESS R TO RESPAWN`;
+
+      if (missionState.active.length) {
+        const text = 'RESPAWNING WILL FAIL ALL ACTIVE MISSIONS';
+
+        renderText({
+          game,
+          text,
+          x: game.uiWidth / 2,
+          y: game.uiHeight / 2 + 65,
+          size: Math.min(0.8, (game.uiWidth - 24) / (text.length * 13)),
+          align: 0,
+          color: colors.orange[2],
+        });
+      }
     }
 
     renderText({

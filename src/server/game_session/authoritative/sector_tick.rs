@@ -95,7 +95,6 @@ impl AuthoritativeSession {
         self.fail_dispatches(lost, "Delivery failed. The cargo was destroyed.");
         #[cfg(feature = "benchmark-fixtures")]
         self.record_benchmarks(index, ticks);
-        self.sectors.commit_ids(index);
         // Commit removals before a survey or clearance looks for spares.
         for event in &self.events {
             let removed = match event {
@@ -111,6 +110,8 @@ impl AuthoritativeSession {
             }
         }
         self.update_missions(index);
+        self.update_convoys(index);
+        self.sectors.commit_ids(index);
         self.finish_portals(index);
         self.apply_progress(index);
         self.sectors[index].begin_replication();

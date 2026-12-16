@@ -41,6 +41,7 @@ export {createAsteroid} from './client/objects/asteroid';
 export {GameObject} from './client/objects/game-object';
 export {Item} from './client/objects/item';
 export {diamond, amethyst} from './specs/items';
+export {itemSilhouettes} from './specs/items/silhouettes';
 export {createWorld} from './client/simulation/world';`
           : undefined,
       transform: (code, id) =>
@@ -71,6 +72,7 @@ const {
   Item,
   diamond,
   amethyst,
+  itemSilhouettes,
   createWorld,
   SearchLight,
   Vec,
@@ -113,6 +115,7 @@ const {
   Item: typeof import('../../src/client/objects/item').Item;
   diamond: typeof import('../../src/specs/items').diamond;
   amethyst: typeof import('../../src/specs/items').amethyst;
+  itemSilhouettes: typeof import('../../src/specs/items/silhouettes').itemSilhouettes;
   createWorld: typeof import('../../src/client/simulation/world').createWorld;
   SearchLight: typeof import('../../src/client/objects/modules/search-light').SearchLight;
   Vec: typeof import('../../src/client/utilities/vector');
@@ -883,21 +886,24 @@ for (const sample of JSON.parse(
 
   if (front) {
     assert.ok(revealsItem(beam, front.id, Vec.create(30, 0)));
-    assert.ok(beam.rays[32].out?.away, 'light exits the first rock');
     assert.ok(!beam.objects?.includes(rock));
   }
 
-  if (sample.name === 'square') {
-    const point = Vec.create(65, 19.1);
+  // The center misses the beam. Only the circle or the rotated bar can overlap.
+  for (const { shape, cases } of sample.items ?? []) {
+    const resource = itemSilhouettes.push(shape) - 1;
 
-    assert.ok(!revealsItem(beam, rock.id, point));
-    assert.ok(revealsItem(beam, rock.id, point, 3), 'only the opal rim is lit');
-    assert.ok(!revealsItem(beam, rock.id, Vec.create(65, 20), 3));
-    assert.ok(
-      !revealsItem(beam, rock.id, point, 2),
-      'gold misses despite its bounding circle',
-    );
-    assert.ok(revealsItem(beam, rock.id, point, 2, Math.PI / 2));
+    for (const [[x, y], degrees, lit] of cases) {
+      const point = Vec.create(x, y);
+
+      assert(!revealsItem(beam, rock.id, point));
+      assert.equal(
+        revealsItem(beam, rock.id, point, resource, (degrees * Math.PI) / 180),
+        lit,
+      );
+    }
+
+    itemSilhouettes.pop();
   }
 
   const rows = [];

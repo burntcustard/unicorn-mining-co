@@ -10,7 +10,7 @@ use crate::npc::sector::{NpcMessage, NpcWorld};
 use crate::npc::shared::perception::{
     ObstacleGeometryCache, ObstacleSnapshot, SIGHT_RANGE, can_see,
 };
-use crate::npc::shared::ship_status::{as_ship, as_station};
+use crate::npc::shared::ship_status::as_ship;
 use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
 use crate::objects::ship::Ship;
@@ -32,6 +32,7 @@ pub(in crate::npc) struct WorldAccessState {
     #[cfg(feature = "benchmark-fixtures")]
     pub(in crate::npc) benchmark_miner_positions: Vec<Vector>,
     pub(in crate::npc) benchmark: bool,
+    pub(super) careful_docking: bool,
     pub(in crate::npc) launch_miners: bool,
     pub(in crate::npc) shared_planning: bool,
     pub(in crate::npc) miner_sight: super::miner_sight::MinerSight,
@@ -154,17 +155,8 @@ impl WorldAccess<'_, '_> {
             observer_range: SIGHT_RANGE,
         });
         self.sync_spawn_regions(None);
-        let world = &mut self.world.running.world;
-        if let Some(home) = docked_to {
-            let mut random = world.random;
-            let bearing = world
-                .entity(home)
-                .and_then(as_station)
-                .and_then(|station| station.launch_bearing(|| random.next_float()));
-            world.random = random;
-            if let Some(ship) = self.live_ship_mut(id) {
-                ship.launch(bearing);
-            }
+        if docked_to.is_some() {
+            self.world.running.world.request_launch(id);
         }
         Some((id, observer_id))
     }
@@ -295,7 +287,7 @@ impl<'a, 'world> WorldAccess<'a, 'world> {
     }
 }
 
-pub(in crate::npc) fn add_ammunition(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
+pub(in crate::npc) fn add_item(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
     let id = world.ids.entity();
     if let Some(item) = Item::new(id, definition, ObjectProperties::default(), &world.catalog) {
         ship.craft

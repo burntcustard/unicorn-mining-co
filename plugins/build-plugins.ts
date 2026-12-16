@@ -1,4 +1,5 @@
 import { compileUi } from './ui-tsx.ts';
+import { randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { minify } from 'terser';
 import { minify as minifyHtml } from 'html-minifier-terser';
@@ -189,6 +190,10 @@ export function viteBackground(flags: Record<string, boolean> = {}) {
 }
 
 export function buildHtmlPlugin() {
+  // The deployment packages the server and this page together. Keep the
+  // build ID out of the hashed chunks so unchanged assets stay cached.
+  const version = randomBytes(8).toString('hex');
+
   const compact = (html: string) =>
     minifyHtml(html, {
       collapseWhitespace: true,
@@ -200,9 +205,17 @@ export function buildHtmlPlugin() {
     name: 'vite-build-html',
     apply: 'build',
     enforce: 'pre',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(version),
+      });
+    },
     transformIndexHtml: {
       order: 'post',
-      handler: compact,
+      handler: (html: string) =>
+        compact(html.replace('<html', `<html data-build="${version}"`)),
     },
   } satisfies Plugin;
 }

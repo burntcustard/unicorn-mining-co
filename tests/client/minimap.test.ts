@@ -3,6 +3,7 @@ import { colors } from '../../src/specs/colors';
 import { type Ship } from '../../src/client/objects/ship';
 import assert from 'node:assert/strict';
 import { minimapRange, renderMinimap } from '../../src/client/ui/minimap';
+import { renderSectorMap } from '../../src/client/ui/sector-map';
 import { type GameObject } from '../../src/client/objects/game-object';
 
 class MarkerPath {
@@ -28,6 +29,7 @@ const strokes: { points: number[][]; width: number; color: string }[] = [];
 const fills: number[][][] = [];
 const fillColors: string[] = [];
 const draws: string[] = [];
+const closed: number[][][] = [];
 
 const labels: { text: string; color: string }[] = [];
 
@@ -110,7 +112,10 @@ const ctx = {
   lineTo(x: number, y: number) {
     points.push([x, y]);
   },
-  closePath() {},
+  setLineDash() {},
+  closePath() {
+    closed.push(points);
+  },
 } as unknown as CanvasRenderingContext2D;
 
 const object = (id: number, kind: string, x: number, extra = {}) =>
@@ -489,7 +494,7 @@ assert.equal(
   'full asteroid entities do not duplicate position-only contacts',
 );
 
-arcs.length = 0;
+contacts.length = 0;
 
 renderMinimap({
   ctx,
@@ -501,9 +506,9 @@ renderMinimap({
 });
 
 assert.equal(
-  arcs.filter(({ fill }) => fill === colors.orange[2]).length,
-  1,
-  'the mission asteroid stands out over position-only contacts',
+  contacts.length,
+  2,
+  'only the mission target needs a full contact',
 );
 
 for (const clientWidth of [300, 150]) {
@@ -590,14 +595,14 @@ fillColors.length = 0;
 renderMinimap({
   ctx,
   ship,
-  objects: [object(99, 'ship', 200, { hostile: true, shades: colors.green })],
+  objects: [object(99, 'ship', 200, { shades: colors.green })],
   poses: new Map(),
 });
 
 assert.deepEqual(
   fillColors,
   [colors.green[2], colors.cyan[2]],
-  'remote and player ship markers match their hull paint, including hostile ships',
+  'neutral and player ship markers match their hull paint',
 );
 
 const station = object(101, 'station', 200, { definitionId: 'corral-6' });
@@ -680,46 +685,59 @@ for (const kind of ['jumpGate', 'wormhole'] as const) {
   }
 }
 
-for (const distance of [minimapRange / 2, minimapRange * 10]) {
-  contacts.length = strokes.length = 0;
-
-  renderMinimap({
-    ctx,
-    ship,
-    objects: [],
-    poses: new Map(),
-    waypoint: Vec.add(ship.position, Vec.create(0, distance)),
-  });
-
-  const [x, y] = contacts[1];
-
-  assert.equal(x, 0);
-  assert(distance > minimapRange ? y > 120 && y < 148 : y === 74);
-  assert(strokes.some(({ points }) => points.length === 4));
-  assert.equal(depth, 0);
-}
+// A convoy route stays in world space. Only a distant waypoint is clamped.
+const position = Vec.create(250, 50);
+const waypoint = Vec.add(position, Vec.create(200, 0));
+const far = Vec.add(position, Vec.create(0, 6400));
+const poses = new Map([[ship.id, { position, rotation: 0 }]]);
+const route = [position, waypoint, far];
 
 for (const dockedTo of [station.id, undefined]) {
   ship.dockedTo = dockedTo;
-  contacts.length = strokes.length = draws.length = 0;
-  const position = Vec.create(150, 0);
+  closed.length = contacts.length = 0;
+  renderMinimap({ ctx, ship, poses, route, waypoint, objects: [] });
+  const [step, y] = contacts.at(-1)!;
 
-  renderMinimap({
+  assert(step > 0 && y === 0);
+  assert.deepEqual(
+    closed.find((path) => path.length === route.length),
+    [
+      [0, 0],
+      [step, 0],
+      [0, 32 * step],
+    ],
+    'route follows the smoothed ship position',
+  );
+  renderMinimap({ ctx, ship, poses, waypoint: far, objects: [] });
+  const [x, edge] = contacts.at(-1)!;
+
+  assert(x === 0 && edge > step && edge < 32 * step);
+
+  closed.length = contacts.length = 0;
+
+  renderSectorMap({
     ctx,
     ship,
-    objects: [],
-    poses: new Map([[ship.id, { position, rotation: 1.5 }]]),
-    waypoint: Vec.add(position, Vec.create(100, 0)),
+    poses,
+    route,
+    waypoint: position,
+    mapCenter: waypoint,
+    mapMarkers: [],
+    displayScale: 1,
+    displayName: 'Pilot',
   });
 
-  assert.deepEqual(contacts.at(-1), [100 * (148 / minimapRange), 0]);
-  assert.equal(draws.includes('fill'), !dockedTo);
+  const [west, north] = contacts.at(-1)!;
+
+  assert(west < 0 && north === 0);
   assert.deepEqual(
-    draws.slice(-2),
-    ['stroke', 'stroke'],
-    'the outlined survey marker remains visible over the approaching ship',
+    closed.find((path) => path.length === route.length),
+    [
+      [west, 0],
+      [0, 0],
+      [west, -32 * west],
+    ],
+    'the route and waypoint pan together',
   );
-  assert.equal(strokes.at(-1)!.color, colors.green[2]);
-  assert.equal(strokes.at(-1)!.points.length, 4);
   assert.equal(depth, 0);
 }

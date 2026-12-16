@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::npc::roles::collector::StationDispatch;
 use crate::npc::roles::miner;
 use crate::npc::roles::pirate::{self, PilotId};
 use crate::npc::sector::SectorNpcs;
@@ -13,6 +14,58 @@ use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::world::EntityKind;
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
+
+#[test]
+fn queued_collector_waits_across_reload_without_relaunching_a_disconnected_player() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let home_id = fixture.regions.id_offset + i64::from(home.id);
+    let first = fixture.new_player(home.position);
+    let second = fixture.new_player(home.position);
+    fixture
+        .regions
+        .sync(&mut fixture.running.world, &[home.position]);
+    for id in [first, second] {
+        fixture.ship_mut(id).craft.docked_to = Some(home_id);
+        fixture.running.world.request_launch(id);
+    }
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.collector_dispatch.restore(vec![StationDispatch {
+        home: home.clone(),
+        home_id,
+        check_at: u64::MAX,
+        queue: [Vec::new()].into(),
+        ..Default::default()
+    }]);
+    npcs.dispatch(fixture.context());
+    npcs.update(fixture.context());
+    let collector = npcs.collectors[0].ship_id;
+    assert!(fixture.running.world.launch_queued(collector));
+    let mut saved = SectorState::default();
+    npcs.capture(fixture.context(), &mut saved).unwrap();
+    let mut restored = Fixture::new(Arc::clone(&catalog));
+    restored.new_player(home.position);
+    let player = restored.new_player(home.position);
+    assert_eq!(player, second);
+    restored.ship_mut(player).craft.docked_to = Some(home_id);
+    restored
+        .regions
+        .sync(&mut restored.running.world, &[home.position]);
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    npcs.restore(restored.context(), &saved).unwrap();
+    let rules = &catalog.simulation;
+    let due = (rules.flight.station_launch_interval / rules.simulation_step).ceil() as u64;
+    restored.running.world.tick = due - 1;
+    npcs.update(restored.context());
+    restored.step();
+    assert!(restored.ship(collector).craft.docked());
+    assert!(!restored.running.world.launch_queued(player));
+    npcs.update(restored.context());
+    restored.step();
+    assert!(restored.ship(collector).craft.launching > 0.0);
+    assert!(restored.ship(player).craft.docked());
+}
 
 #[test]
 fn marauders_leave_wreckage_and_cargo_before_and_after_reload() {
@@ -256,6 +309,14 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     npcs.set_benchmark_miners(false);
     npcs.restore(restored.context(), &saved).unwrap();
     assert_eq!(npcs.pirates.ship_ids().next(), Some(pirate));
+    // The miner used the first slot. Let its pursuer leave the station
+    // before placing it within hailing range of the miner.
+    assert!(restored.running.world.launch_queued(pirate));
+    let rules = &catalog.simulation;
+    restored.running.world.tick =
+        (rules.flight.station_launch_interval / rules.simulation_step).ceil() as u64;
+    restored.step();
+    assert!(restored.ship(pirate).craft.launching > 0.0);
     let craft = &mut restored.ship_mut(pirate).craft;
     craft.object.position = mining_position + Vector::new(100.0, 0.0);
     craft.launching = 0.0;

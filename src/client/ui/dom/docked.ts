@@ -146,6 +146,9 @@ const createDocked = () => {
   let tradeEntry: TradeEntry | undefined;
   let currentKey = '';
   let hangarPaint = false;
+  let selectedOffer = '';
+  let capturingMission = false;
+  let launchRequestedAt = 0;
 
   let pendingPurchase: { ids: number[]; price: number } | undefined;
 
@@ -227,6 +230,10 @@ const createDocked = () => {
   const detail = query('.dock-detail');
   const inspector = query('.dock-inspector');
   const missionList = query('[data-missions]');
+  const missionMotion =
+    document.startViewTransition &&
+    'types' in ViewTransition.prototype &&
+    matchMedia('(prefers-reduced-motion: no-preference)');
   const missionPanel = query('[data-mission-panel]');
   const missionPreview = query('[data-mission-preview]');
   const candidateList = query('[data-candidates]');
@@ -497,6 +504,36 @@ const createDocked = () => {
     drawThumbnails();
   };
 
+  const updateMissionList = (accepted: boolean) => {
+    if (capturingMission) return;
+    const sidebar = missionList.parentElement;
+
+    const render = () => {
+      capturingMission = false;
+
+      if (missionList.hidden) return;
+      setRows(missionList, MissionList({ selected: selection.key }));
+
+      if (accepted) sidebar.scrollTop = 0;
+    };
+
+    if (!accepted || !missionMotion?.matches) return render();
+
+    // Document transitions lift rows out of the scrolling sidebar.
+    const { x, y, width, height } = sidebar.getBoundingClientRect();
+    const style = document.documentElement.style;
+
+    style.setProperty(
+      '--dock-board-rect',
+      `${x}px ${y}px ${width}px ${height}px`,
+    );
+    capturingMission = true;
+    const transition = document.startViewTransition(render);
+
+    transition.types.add('dock-accept');
+    transition.finished.then(() => style.removeProperty('--dock-board-rect'));
+  };
+
   const update = () => {
     const ship = player.ship;
     const mounts = ship.mounts;
@@ -550,6 +587,8 @@ const createDocked = () => {
 
     const trading = selection.tab === 'trade';
     const missions = selection.tab === 'missions';
+    const launching = Boolean(player.launchRequested);
+    const queued = launching && performance.now() - launchRequestedAt >= 300;
 
     // A reconnect or round change can invalidate the board while it is open.
     if (missions && !missionState.listed) applyMissionAction('LIST');
@@ -567,6 +606,8 @@ const createDocked = () => {
         : 0;
     const view = JSON.stringify([
       resetMinutes,
+      launching,
+      queued,
       selection,
       ship.definitionId,
       ship.name,
@@ -599,6 +640,7 @@ const createDocked = () => {
     ]);
 
     if (previousView === view) return;
+
     const focused = query<HTMLButtonElement>('button:focus');
     const focusGroup =
       focused?.closest(
@@ -640,10 +682,18 @@ const createDocked = () => {
       tradeEntry = rows.get(selection.inspected || selection.key);
     }
 
-    text('[data-back-label]', inDetails || selection.key ? 'Back' : 'Launch');
-    launchButton.disabled = !hasShip && !inDetails && !selection.key;
+    const backLabel = inDetails || selection.key ? 'Back' : 'Launch';
+    const launchLabel = queued ? 'Launch queued' : 'Requesting launch';
+
+    text('[data-back-label]', launching ? launchLabel : backLabel);
+    query('nav').inert = query('.dock-workspace').inert = launching;
+    query('.dock-footer > div').hidden = launching;
+    launchButton.disabled =
+      launching || (!hasShip && !inDetails && !selection.key);
+    launchButton.querySelector('kbd').hidden = launching;
     launchIcon.hidden = !hasShip || Boolean(inDetails || selection.key);
-    query('[data-launch-unavailable]').hidden = !launchButton.disabled;
+    query('[data-launch-unavailable]').hidden =
+      launching || !launchButton.disabled;
 
     const hullIndexOf = (mountIndex: number) =>
       ship.hullSegments.indexOf(mounts[mountIndex].hull.module);
@@ -747,7 +797,12 @@ const createDocked = () => {
       difficultyColors.get(mission?.difficulty) || 'text-color';
 
     if (missions) {
-      setRows(missionList, MissionList({ selected: selection.key }));
+      const { active, offers } = missionState;
+      const accepted =
+        mission && mission.id === selectedOffer && mission === active[0];
+
+      selectedOffer = offers.includes(mission) ? mission.id : '';
+      updateMissionList(accepted);
       setRows(missionPanel, MissionPanel({ mission }));
       setHtml(missionPreview, mission ? MissionIcon({ mission }) : '');
     }
@@ -1232,12 +1287,21 @@ const createDocked = () => {
   };
 
   const back = () => {
+    if (player.launchRequested) return;
+
     if (!inDetails && !selection.key) {
       if (!player.ships.length) {
         query<HTMLDialogElement>('#launch-dialog').showModal();
-      } else {
-        player.ship.launchRequested = 1;
-        ui.clear();
+      } else if (player.ship.dockedTo) {
+        launchRequestedAt = performance.now();
+
+        player.launchRequested = {
+          shipId: player.ship.id,
+          stationId: player.ship.dockedTo,
+          sent: false,
+        };
+
+        update();
       }
 
       return;
@@ -1929,6 +1993,8 @@ const createDocked = () => {
   screen.signal.addEventListener('abort', preview.destroy);
 
   screen.signal.addEventListener('abort', () => {
+    // A predicted docking can be corrected before the request is sent.
+    if (!player.launchRequested?.sent) player.launchRequested = undefined;
     thumbnailObserver.disconnect();
     shipPreview.clearItemThumbnail(detailPreview);
   });

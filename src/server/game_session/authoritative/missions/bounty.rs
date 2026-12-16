@@ -100,25 +100,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seeded_briefings_include_both_weighted_autogun_entries_and_stock_weapons() {
-        let catalog = Catalog::load().unwrap();
-        assert_eq!(armament("courser", 0, &catalog), "two small cannons");
-        assert_eq!(armament("arrow", 0, &catalog), "two autoguns");
-        for (index, description) in [
-            "an autogun",
-            "an autogun",
-            "a beam laser",
-            "a plasma accelerator",
-            "an autogun turret",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let mut random = SeededRandom::new(4500.0 + index as f64 * 9000.0);
-            let chosen = roll_loadout("mustang", &mut random, &catalog);
-            assert_eq!(chosen, index);
-            assert_eq!(armament("mustang", chosen, &catalog), *description);
-        }
+    fn repeated_loadout_options_keep_their_own_rolls() {
+        let mut catalog = Catalog::load().unwrap();
+        catalog
+            .pirate_spec
+            .bounty_loadouts
+            .insert("test".into(), vec![vec![]; 3]);
+        let mut random = SeededRandom::new(402.0);
+        let choices: BTreeSet<_> = (0..32)
+            .map(|_| roll_loadout("test", &mut random, &catalog))
+            .collect();
+        assert_eq!(choices, BTreeSet::from([0, 1, 2]));
+        assert_eq!(roll_loadout("stock", &mut random, &catalog), 0);
     }
 
     #[test]

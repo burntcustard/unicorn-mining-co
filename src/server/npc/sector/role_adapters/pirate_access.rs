@@ -6,7 +6,7 @@ use crate::npc::roles::pirate::{
 };
 use crate::npc::sector::NpcPlayer;
 use crate::npc::sector::flight_context::AttackContextOptions;
-use crate::npc::sector::world_access::{WorldAccess, add_ammunition};
+use crate::npc::sector::world_access::{WorldAccess, add_item};
 use crate::npc::shared::combat_flight::AttackOptions;
 use crate::npc::shared::combat_flight::attack_weapon;
 use crate::npc::shared::docking::DockingGuide;
@@ -25,7 +25,7 @@ use crate::simulation::world::World;
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
 
-fn open_space(world: &World, point: Vector, radius: f64) -> bool {
+pub(in crate::npc::sector) fn open_space(world: &World, point: Vector, radius: f64) -> bool {
     let margin = radius + world.catalog.npc_movement.clearance_distance;
     world.entities().all(|entity| {
         let object = entity.model.object();
@@ -55,7 +55,7 @@ fn open_point(
 
 // Cut across the approach within sight but outside firing range. Widen
 // the search to either side when a rock blocks the direct route.
-fn intercept_point(
+pub(in crate::npc::sector) fn intercept_point(
     world: &mut World,
     courier: Vector,
     waypoint: Vector,
@@ -75,6 +75,10 @@ fn intercept_point(
 impl PirateEnvironment for WorldAccess<'_, '_> {
     fn tick(&self) -> u64 {
         self.tick()
+    }
+
+    fn launch_queued(&self, id: i64) -> bool {
+        self.live().launch_queued(id)
     }
 
     fn pilots(&self) -> impl Iterator<Item = pirate::PilotView> {
@@ -231,7 +235,7 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
                     }
                 }
                 for _ in 0..packs {
-                    ammunition_id = Some(add_ammunition(ship, world, "autogunAmmo"));
+                    ammunition_id = Some(add_item(ship, world, "autogunAmmo"));
                 }
             })?;
         Some(SpawnedPirate {

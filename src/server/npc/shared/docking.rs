@@ -1,5 +1,6 @@
 //! Station bay approaches and expanding spiral searches.
 
+use crate::npc::shared::flight_recovery::damped_turn;
 use crate::npc::shared::forecast_motion::{
     PREDICTION_STEP, PredictionOptions, Predictor, ShipMotion,
 };
@@ -9,6 +10,8 @@ use crate::npc::shared::steering::{heading_error, turn_command};
 use crate::objects::station::Station;
 use crate::protocol::Input;
 use crate::utilities::vector::Vector;
+
+const BAY_PAUSE: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct DockingStation<'a> {
@@ -32,6 +35,9 @@ pub struct DockingGuide {
     bay: usize,
     predictor: Predictor,
     adaptive_bay: bool,
+    pub(in crate::npc) careful: bool,
+    depart_after: f64,
+    aligned_at: Option<f64>,
 }
 
 impl DockingGuide {
@@ -40,6 +46,22 @@ impl DockingGuide {
             adaptive_bay: true,
             ..Self::default()
         }
+    }
+
+    /// The launch sequence supplies straight thrust. Coast along the same
+    /// bearing briefly once the ship regains control outside the bay.
+    pub(in crate::npc) fn departure(&mut self, now: f64, launching: f64) -> Option<Input> {
+        if !self.careful {
+            return None;
+        }
+        if launching > 0.0 {
+            self.depart_after = now + launching + BAY_PAUSE;
+            self.aligned_at = None;
+        }
+        (now + 1e-9 < self.depart_after).then(|| Input {
+            thrust: if launching > 0.0 { 1.0 } else { 0.0 },
+            ..Input::default()
+        })
     }
 
     pub fn movement(
@@ -58,8 +80,10 @@ impl DockingGuide {
             };
         }
         let selecting = self.station != Some(station.id) || self.bay >= station.bays.len();
-        if selecting || self.adaptive_bay {
-            let lead = if self.adaptive_bay {
+        let adaptive = self.adaptive_bay || self.careful;
+        let previous_bay = self.bay;
+        if selecting || adaptive {
+            let lead = if adaptive {
                 let distance = (ship.position.distance(station.position) - station.radius).max(0.0);
                 (distance / ship.maximum_speed.max(75.0)).min(12.0)
             } else {
@@ -88,11 +112,8 @@ impl DockingGuide {
             }
         }
         let bay = station.bays[self.bay];
-        if let Some(control) = self.direct_dock(context, station, bay, parent_rate, forecast) {
-            return Movement {
-                controls: Some(control),
-                ..Movement::default()
-            };
+        if selecting || self.bay != previous_bay {
+            self.aligned_at = None;
         }
         let relative = ship.position - station.position;
         let spin = station.spin * (1.0 - parent_rate.unwrap_or(0.0));
@@ -104,11 +125,23 @@ impl DockingGuide {
         let drift = ship.velocity - velocity;
         let coast_across =
             across.max((cross + drift.cross(direction) / ship.drag.max(0.001)).abs());
-        if !self.adaptive_bay
-            && coast_across < 35.0
-            && along > 0.0
-            && along < station.radius + 240.0
+        let ring = if adaptive {
+            station.radius + ship.model_radius * 2.3
+        } else {
+            station.radius
+        };
+        let in_lane = along > 0.0 && along <= ring + ship.model_radius && coast_across < 24.0;
+        if self.careful && !in_lane {
+            self.aligned_at = None;
+        } else if let Some(control) =
+            self.direct_dock(context, station, bay, parent_rate, drift, forecast)
         {
+            return Movement {
+                controls: Some(control),
+                ..Movement::default()
+            };
+        }
+        if !adaptive && coast_across < 35.0 && along > 0.0 && along < station.radius + 240.0 {
             let offset = station.position - ship.position;
             let angle = heading_error(offset.y.atan2(offset.x) - ship.rotation);
             let turn = turn_command(angle, ship.maximum_turn_rate, 1.8);
@@ -122,17 +155,12 @@ impl DockingGuide {
         }
         let lead = 2.0_f64
             .min(ship.position.distance(station.position) / ship.velocity.length().max(70.0));
-        let ring = if self.adaptive_bay {
-            station.radius + ship.model_radius * 2.3
-        } else {
-            station.radius
-        };
         let mut outside = station
             .position
             .add_scaled(direction_of(angle + spin * lead), ring);
         let outward = relative.y.atan2(relative.x);
         let to_bay = heading_error(angle + spin * lead - outward);
-        let around_hull = self.adaptive_bay
+        let around_hull = adaptive
             && (closest_point_on_segment(station.position, ship.position, outside)
                 .distance_squared(station.position)
                 < (station.radius + ship.model_radius * 1.4).powi(2)
@@ -140,7 +168,7 @@ impl DockingGuide {
                     && to_bay.abs() > 0.34);
         let mut approach_velocity =
             station.velocity + Vector::new(-direction.y, direction.x) * (spin * station.radius);
-        let arc_speed = (ship.maximum_speed * 0.6).min(150.0);
+        let arc_speed = (ship.maximum_speed * 0.6).min(if self.careful { 85.0 } else { 150.0 });
         if around_hull {
             // Reach the bay along the outside of the station, with short
             // chords that leave room between the hull and the ship.
@@ -150,15 +178,21 @@ impl DockingGuide {
             outside = station.position.add_scaled(direction_of(next), radius);
             approach_velocity = station.velocity.add_scaled(tangent, arc_speed * 0.7);
         }
-        if !self.adaptive_bay && along > station.radius && across < 100.0 {
+        if !adaptive && along > station.radius && across < 100.0 {
             approach_velocity = approach_velocity.add_scaled(direction, -(100.0 - across));
         }
         // Arrive at the outer alignment point slowly enough to coast while
         // the bay turns into position. A verified direct docking pass can
         // still carry its speed through the open bay.
-        let approach_speed = self.adaptive_bay.then(|| {
+        let approach_speed = adaptive.then(|| {
             let gap = (relative.length() - ring).max(0.0);
-            let speed = if around_hull { arc_speed } else { 28.0 };
+            let speed = if around_hull {
+                arc_speed
+            } else if self.careful {
+                16.0
+            } else {
+                28.0
+            };
             speed + gap * ship.drag * 0.8
         });
         Movement {
@@ -166,7 +200,7 @@ impl DockingGuide {
             velocity: approach_velocity,
             follow_distance: 10.0,
             target_id: station.id,
-            reserve_station_envelope: self.adaptive_bay,
+            reserve_station_envelope: adaptive,
             approach_speed,
             ..Movement::default()
         }
@@ -178,6 +212,7 @@ impl DockingGuide {
         station: DockingStation<'_>,
         bay: f64,
         parent_rate: Option<f64>,
+        drift: Vector,
         forecast: &mut impl DockingForecast,
     ) -> Option<Input> {
         let ship = context.ship;
@@ -186,6 +221,24 @@ impl DockingGuide {
         let along = relative.dot(axis);
         if along <= 0.0 || relative.cross(axis).abs() > along.max(80.0) {
             return None;
+        }
+        // Civilian pilots settle on the rotating centerline before committing.
+        // Once moving into the bay, use the same contact forecast as a fast pass.
+        let position = docking_position(ship, station, bay, parent_rate);
+        let now = context.tick as f64 * context.simulation_step;
+        if self.careful && self.aligned_at.is_none_or(|t| now - t + 1e-9 < BAY_PAUSE) {
+            let offset = position - ship.position;
+            let error = heading_error(offset.y.atan2(offset.x) - ship.rotation);
+            let turn = turn_command(error, ship.maximum_turn_rate, 1.8);
+            if error.abs() <= 0.08 && ship.spin.abs() < 0.15 && drift.length() < 12.0 {
+                self.aligned_at.get_or_insert(now);
+            } else {
+                self.aligned_at = None;
+            }
+            return Some(Input {
+                turn: damped_turn(ship, turn),
+                ..Input::default()
+            });
         }
         let obstacles: Vec<_> = context
             .obstacles
@@ -203,7 +256,6 @@ impl DockingGuide {
         ) {
             return None;
         }
-        let position = docking_position(ship, station, bay, parent_rate);
         for attempt in 0..2 {
             let (mut thrust, mut turn) = forecast.controls(bay);
             if attempt == 0 && thrust == 0.0 {

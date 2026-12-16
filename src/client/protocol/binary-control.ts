@@ -834,7 +834,9 @@ export function encodeServerControl(
           (offer.canComplete ? 2 : 0) |
           (offer.targets?.length ? 4 : 0) |
           (offer.cargoSlots ? 8 : 0) |
-          (offer.minutesLeft ? 16 : 0),
+          (offer.minutesLeft ? 16 : 0) |
+          (offer.route?.length ? 32 : 0) |
+          (offer.escortRadius ? 64 : 0),
       );
 
       if (offer.waypoint) {
@@ -851,6 +853,20 @@ export function encodeServerControl(
       if (offer.cargoSlots) writer.unsigned(offer.cargoSlots);
 
       if (offer.minutesLeft) writer.unsigned(offer.minutesLeft);
+
+      if (offer.route?.length) {
+        writer.unsigned(offer.route.length);
+
+        for (const point of offer.route) {
+          writer.number(point.x);
+          writer.number(point.y);
+        }
+      }
+
+      if (offer.escortRadius) {
+        writer.number(offer.escortRadius);
+        writer.text(offer.escortPilot || '');
+      }
     }
 
     return writer.finish();
@@ -1074,7 +1090,7 @@ export function decodeServerControl(
 
         const flags = reader.byte();
 
-        if (!offer.kind || flags > 31 || offer.reward > 0xffffffff) {
+        if (!offer.kind || flags > 127 || offer.reward > 0xffffffff) {
           throw new Error('Invalid mission offer');
         }
 
@@ -1105,6 +1121,35 @@ export function decodeServerControl(
 
           if (!offer.minutesLeft || offer.minutesLeft > 0xffffffff) {
             throw new Error('Invalid mission duration');
+          }
+        }
+
+        if (flags & 32) {
+          const length = reader.unsigned();
+
+          if (
+            offer.kind !== 'ambush' ||
+            length < 3 ||
+            length > reader.remaining / 16
+          ) {
+            throw new Error('Invalid convoy route');
+          }
+
+          offer.route = Array.from({ length }, () =>
+            Vec.create(reader.number(), reader.number()),
+          );
+        }
+
+        if (flags & 64) {
+          offer.escortRadius = reader.number();
+          offer.escortPilot = reader.text();
+
+          if (
+            offer.kind !== 'escort' ||
+            offer.escortRadius <= 0 ||
+            !offer.escortPilot
+          ) {
+            throw new Error('Invalid escort guide');
           }
         }
 

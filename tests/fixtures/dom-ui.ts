@@ -219,7 +219,7 @@ export const checkChat = () => {
 
   missionState.active = [
     {
-      ...missions.find(({ id }) => id === 'courier-1')!,
+      ...courier,
       targets: [assigned.id],
     },
   ];
@@ -863,101 +863,50 @@ setCraftActionDispatcher((ship, action) =>
   ship.applyDockAction(action, player),
 );
 
-const baseMission = {
-  faction: 'Unicorn Mining Co.',
+const mission = (
+  kind: MissionOffer['kind'],
+  overrides: Partial<MissionOffer> = {},
+): MissionOffer => ({
+  kind,
+  id: kind + '-1',
+  title: kind,
+  shortDescription: kind + ' objective',
+  description: kind + ' briefing',
+  faction: 'Mining Co.',
+  sector: 'Axius',
+  jumps: 0,
+  difficulty: 'Easy',
+  reward: 430,
   minutesLeft: 60,
   progress: '',
   canComplete: false,
   item: '',
-};
+  ...overrides,
+});
 
-const missions: MissionOffer[] = [
-  {
-    ...baseMission,
-    id: 'fetch-1',
-    kind: 'fetch',
-    item: 'gold',
-    title: 'Gold requisition',
-    shortDescription: 'Mine 8 gold and return to Corral-5.',
-    description:
-      'Mine 8 gold in Axius and return to Corral-5 in Axius. Use Complete mission or sell the ore in Trade. The reward is in addition to the sale price.',
-    sector: 'Axius',
-    jumps: 0,
-    difficulty: 'Easy',
-    reward: 300,
-  },
-  {
-    ...baseMission,
-    id: 'bounty-1',
-    kind: 'bounty',
-    title: 'Bounty: Silas Rook',
-    shortDescription: 'Hunt the pirate in the asteroid field.',
-    description:
-      'The pirate Silas Rook patrols the marked asteroid field in Mentor. Destroy their ship to claim the bounty.',
-    sector: 'Mentor',
-    jumps: 1,
-    difficulty: 'Medium',
-    reward: 850,
-  },
-  {
-    ...baseMission,
-    id: 'deliver-1',
-    kind: 'delivery',
-    item: 'supplies',
-    title: 'Mining supplies',
-    shortDescription: 'Deliver to Corral-6. 8 cargo slots.',
-    description: [
-      'The mining crew at Corral-6 in Mentor needs fresh drill heads before its next shift.',
-      'Deliver the supplies to Corral-6 at 11736 / -6591. Accepting uses 8 cargo slots. Keep the full shipment together.',
-      'Sell the shipment through Missions or Trade. The mining crew pays the reward on receipt of the full shipment.',
-    ].join('\n\n'),
-    cargoSlots: 8,
-    sector: 'Mentor',
-    jumps: 1,
-    difficulty: 'Medium',
-    reward: 430,
-  },
-  {
-    ...baseMission,
-    id: 'survey-1',
-    kind: 'survey',
-    title: 'Field survey',
-    shortDescription: 'Scan 8 asteroids in the marked field.',
-    description:
-      'Fly within 100m of the field center at −7,190 / −4,060 in Dolon. Scan the 8 marked asteroids with your searchlight, then return to Corral-5.',
-    sector: 'Dolon',
-    jumps: 2,
-    difficulty: 'Hard',
-    reward: 650,
-  },
-  {
-    ...baseMission,
-    id: 'clear-1',
-    kind: 'clear',
-    title: 'Clear shipping lane',
-    shortDescription: 'Destroy 8 whole asteroids.',
-    description:
-      'Clear 8 whole asteroids from the marked field between Corral-5 and the jump gate in Axius. Each asteroid counts once, when its last piece is destroyed.',
-    sector: 'Axius',
-    jumps: 0,
-    difficulty: 'Easy',
-    reward: 200,
-  },
-  {
-    ...baseMission,
-    id: 'courier-1',
-    kind: 'delivery',
-    item: 'diamond',
-    title: 'Courier diamond',
-    shortDescription: 'Take a diamond to Corral-6.',
-    description: 'The assay office needs the exact diamond issued here.',
-    cargoSlots: 1,
-    sector: 'Mentor',
-    jumps: 1,
-    difficulty: 'Medium',
-    reward: 230,
-  },
+const delivery = mission('delivery', {
+  id: 'deliver-1',
+  item: 'supplies',
+  cargoSlots: 8,
+});
+
+const courier = mission('delivery', {
+  id: 'courier-1',
+  title: 'Courier',
+  item: 'diamond',
+  cargoSlots: 1,
+});
+
+const missions = [
+  mission('fetch', { item: 'gold' }),
+  mission('bounty'),
+  delivery,
+  mission('survey'),
+  mission('clear'),
+  courier,
 ];
+
+export const missionActions: string[][] = [];
 
 let availableMissions = missions.slice(0, 5);
 
@@ -970,6 +919,8 @@ export const missionBatch = (...ids: string[]) => {
 setMissionActionDispatcher(({ command, missionId }) => {
   const active = missionState.active;
   const index = active.findIndex((mission) => mission.id === missionId);
+
+  if (command !== 'LIST') missionActions.push([command, missionId]);
 
   if (command === 'ACCEPT') {
     const offer = availableMissions.find(
@@ -986,12 +937,12 @@ setMissionActionDispatcher(({ command, missionId }) => {
       ...offer,
       minutesLeft: 46,
       targets: cargo.map(({ id }) => id),
-      progress: cargo.length
-        ? 'Deliver to Corral-6 in Mentor - 1 jump'
-        : offer.shortDescription,
+      progress: 'Accepted ' + missionId,
     });
 
     player.ship.cargoContents.push(...cargo);
+  } else if (command !== 'LIST' && index < 0) {
+    throw new Error(`Cannot ${command} unknown mission ${missionId}`);
   } else if (command === 'TRACK') {
     active.unshift(...active.splice(index, 1));
   } else if (command === 'ABANDON' || command === 'COMPLETE') {
@@ -1007,11 +958,6 @@ setMissionActionDispatcher(({ command, missionId }) => {
   missionState.offers = availableMissions;
   missionState.busy = false;
 });
-
-export const setMissionTick = (tick: number) => {
-  player.ship.world!.tick = tick;
-  ui.current.update();
-};
 
 export const readyMission = (missionId: string) => {
   const mission = missionState.active.find(({ id }) => id === missionId)!;
@@ -1154,6 +1100,11 @@ export const damageHangarShip = () => {
 
 export const dock = () => syncDockedUi({ ship: player.ship, available: true });
 
+export const confirmLaunch = () => {
+  player.ship.dockedTo = undefined;
+  dock();
+};
+
 export const reopenDock = () => {
   ui.clear();
   syncDockedUi({ ship: player.ship, available: true });
@@ -1190,7 +1141,7 @@ export const inspect = () => [
   player.credits,
   player.ship.cargoContents.length,
   player.ship.mounts[0].module instanceof Autogun,
-  Boolean(player.ship.launchRequested),
+  Boolean(player.launchRequested),
 ];
 
 export const beamLaser = () => {
@@ -1362,7 +1313,7 @@ export const navigationState = () => [
     object.shades,
   ]),
   player.unlockedPaints,
-  Boolean(player.ship.launchRequested),
+  Boolean(player.launchRequested),
 ];
 
 export const fillCargo = () => {
@@ -2595,7 +2546,8 @@ export const checkHud = () => {
     ['target name: ' + text('[data-name]')]: text('[data-name]') === 'Diamond',
     ['target distance: ' + text('[data-distance]')]:
       text('[data-distance]') === '500\u2009m',
-    ['target value: ' + text('[data-value]')]: text('[data-value]') === '80$',
+    ['target value: ' + text('[data-value]')]:
+      text('[data-value]') === target.price + '$',
     ['target kind: ' + text('[data-kind]')]: text('[data-kind]') === 'Resource',
     'target icon': Boolean(element.querySelector('.hud-target-icon canvas')),
   };
@@ -3123,11 +3075,10 @@ export const checkHud = () => {
   const targetMission = element.querySelector<HTMLElement>(
     '[data-target-mission]',
   )!;
-  const courier = missions.find(({ id }) => id === 'courier-1')!;
 
   missionState.active = [
     {
-      ...missions[2],
+      ...delivery,
       progress: 'Deliver the sealed cargo to Corral-6 in Mentor',
       waypoint: Vec.add(ship.position, Vec.create(3000, 4000)),
     },
@@ -3137,13 +3088,12 @@ export const checkHud = () => {
   update(options);
   const activeMission =
     !missionPanel.hidden &&
-    text('[data-mission-title]') === 'Mining supplies (5km)' &&
+    text('[data-mission-title]')?.includes(delivery.title) &&
     text('[data-mission-progress]') === missionState.active[0].progress;
   const assignedDiamond =
-    targetMission.getClientRects().length > 0 &&
-    targetMission.textContent.includes('Mission critical') &&
+    !targetMission.hidden &&
     text('[data-delivery-title]') === courier.title &&
-    text('[data-value]') === '80$';
+    text('[data-value]')?.includes(String(target.price));
 
   update({ ...options, target: new Item(diamond) });
   const ordinaryDiamond = targetMission.hidden;
@@ -3156,6 +3106,52 @@ export const checkHud = () => {
   const deliveryCleared = reselectedDiamond && targetMission.hidden;
   const missionHud =
     hiddenWithoutMission && activeMission && missionPanel.hidden;
+
+  const transport = createPlayerShip(createWorld(), {
+    id: 985,
+    shipType: 'finch',
+  });
+
+  const valueRow = element.querySelector<HTMLElement>('[data-value-row]')!;
+
+  const escort = mission('escort', {
+    title: 'Escort',
+    escortPilot: 'Rae Quinn',
+    escortRadius: 500,
+    progress: 'En route',
+    targets: [transport.id],
+  });
+
+  missionState.active = [escort];
+
+  update({
+    ...options,
+    convoyPosition: Vec.add(ship.position, Vec.create(5000, 0)),
+  });
+
+  const returnToPilot = text('[data-mission-progress]')?.includes(
+    escort.escortPilot!,
+  );
+
+  update({
+    ...options,
+    target: transport,
+    convoyPosition: Vec.add(ship.position, Vec.create(500, 0)),
+  });
+
+  const escortAtBoundary =
+    text('[data-mission-progress]') === escort.progress && valueRow.hidden;
+
+  missionState.active = [
+    courier,
+    mission('ambush', { targets: [transport.id] }),
+  ];
+  update({ ...options, target: transport });
+  const untrackedTransport = valueRow.hidden;
+
+  missionState.active = [];
+  update({ ...options, target: transport });
+  const ordinaryShipValue = !valueRow.hidden;
 
   hud.destroy();
 
@@ -3282,6 +3278,10 @@ export const checkHud = () => {
     ['storeTooltips', storeTooltips],
     ['sharedPanels', sharedPanels],
     ['missionHud', missionHud],
+    ['returnToPilot', returnToPilot],
+    ['escortAtBoundary', escortAtBoundary],
+    ['untrackedTransport', untrackedTransport],
+    ['ordinaryShipValue', ordinaryShipValue],
     ['assignedDiamond', assignedDiamond],
     ['ordinaryDiamond', ordinaryDiamond],
     ['deliveryCleared', deliveryCleared],

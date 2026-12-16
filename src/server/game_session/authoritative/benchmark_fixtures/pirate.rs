@@ -273,7 +273,7 @@ impl AuthoritativeSession {
         let Some(fixture) = self.fixtures.pirate.as_mut() else {
             return;
         };
-        let running = &mut self.sectors[index].running;
+        let running = &self.sectors[index].running;
         for encounter in fixture
             .encounters
             .values_mut()
@@ -284,13 +284,6 @@ impl AuthoritativeSession {
                 && running.world.entity(encounter.ships[0]).is_some()
             {
                 encounter.start = Some((now_ms(), running.world.tick));
-            }
-            for id in encounter.ships {
-                if let Some(entity) = running.world.entity_mut(id)
-                    && let EntityKind::Ship(ship) = &mut entity.model
-                {
-                    ship.fuel = ship.fuel_capacity;
-                }
             }
             let world = &running.world;
             for (slot, pilot) in encounter.pilots.iter_mut().enumerate() {

@@ -202,6 +202,14 @@ try {
 
   assert.equal(index.headers.get('cache-control'), 'no-cache');
   const html = await index.text();
+  const version = await fetch(`${address}/version.json`);
+
+  assert.equal(version.status, 200);
+  assert.equal(version.headers.get('cache-control'), 'no-cache');
+  const buildId = await version.json();
+
+  assert.match(buildId, /^[a-f0-9]{16}$/);
+  assert(html.includes(`data-build="${buildId}"`));
   const script = html.match(/src="([^"]+\.js)"/);
 
   assert(script, 'production index references a JavaScript chunk');

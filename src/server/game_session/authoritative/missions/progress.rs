@@ -86,9 +86,9 @@ impl Mission {
                 Status {
                     ready,
                     collected,
-                    bonus_left: (ticks as f64 * step).ceil() as u64,
-                    bonus: if ready && ticks > 0 {
-                        shipment.bonus
+                    bonus_minutes_left: (ticks as f64 * step / 60.0).ceil() as u32,
+                    bonus_percent: if ready && ticks > 0 {
+                        shipment.bonus_percent
                     } else {
                         0
                     },
@@ -147,10 +147,10 @@ impl Account {
         true
     }
 
-    pub(super) fn pay_mission(&mut self, index: usize, catalog: &Catalog, bonus: u32) {
+    pub(super) fn pay_mission(&mut self, index: usize, catalog: &Catalog, bonus_percent: u32) {
         let board = &mut self.missions;
         let mission = board.log.active.remove(index);
-        let reward = mission.reward(catalog) + bonus;
+        let reward = mission.total_reward(catalog, bonus_percent);
         self.credits += f64::from(reward);
         self.progress_pending = true;
         board.log.notice = format!("Mission complete +{reward}$");
@@ -188,7 +188,7 @@ impl Account {
                 .collect(),
             Objective::Deliver { items, .. } => items.clone(),
             _ => {
-                self.pay_mission(index, catalog, status.bonus);
+                self.pay_mission(index, catalog, status.bonus_percent);
                 return Ok(());
             }
         };
@@ -282,7 +282,7 @@ impl Account {
                     }
                     continue;
                 }
-                Objective::Deliver { .. } => continue,
+                Objective::Deliver { .. } | Objective::Convoy(_) => continue,
                 Objective::Bounty { .. } => {
                     if !sector
                         .npcs

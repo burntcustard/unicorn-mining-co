@@ -30,7 +30,10 @@ export type MissionOffer = {
   canComplete: boolean;
   reward: number;
   waypoint?: Vec.Value;
-  // Active deliveries identify their cargo. Surveys and clearances mark asteroids.
+  route?: Vec.Value[];
+  escortRadius?: number;
+  escortPilot?: string;
+  // IDs of the assigned cargo, marked asteroids or mission transport.
   targets?: number[];
   cargoSlots?: number;
   // Full allowance on offers, rounded up to whole minutes once accepted.
@@ -246,6 +249,7 @@ export type ServerMessage =
       entityIds?: number[];
       removedEntityIds?: number[];
       stationStock?: StationStockUpdate;
+      convoy?: { id: number; position: Vec.Value };
       asteroidPositions?: NetworkVector[];
       asteroidSplice?: [
         start: number,
