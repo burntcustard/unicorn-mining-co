@@ -70,7 +70,7 @@
 [ ] Improve player-name already taken message
 [x] Test increasing the post-stall limit from 2 toward the normal cap of 9[...]
 [x] New turret models & consider making turret shells draw above not under ship
-[ ] Refactor insane almost 8000 line check-us.ts script
+[ ] Refactor insane almost 8000 line check-ui.ts script
 
 ## MVP
 
