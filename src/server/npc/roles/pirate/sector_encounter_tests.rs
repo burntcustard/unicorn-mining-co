@@ -121,7 +121,20 @@ fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
             ship.craft.object.definition_id,
             if hull == "mustang" { "" } else { hull }
         );
-        let check_weapons = |ship: &Ship| {
+        let tools: Vec<_> = catalog.ship_specs[hull]
+            .initial_loadout
+            .iter()
+            .filter(|slot| matches!(slot.module.as_str(), "hornDrill" | "searchLight"))
+            .cloned()
+            .collect();
+        let check_loadout = |ship: &Ship| {
+            for tool in &tools {
+                assert!(
+                    ship.craft.mounts[tool.mount].module.is_none(),
+                    "{hull} retained {}",
+                    tool.module
+                );
+            }
             let weapons = intact_modules(ship)
                 .filter(|m| matches!(m.spec.behavior.as_str(), "weapon" | "beam"));
             assert_eq!(weapons.count(), mounts.len());
@@ -131,7 +144,7 @@ fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
                 assert_eq!(mount.module.as_ref().unwrap().definition_id, weapon);
             }
         };
-        check_weapons(ship);
+        check_loadout(ship);
         let loaded = ammo_packs(ship);
         assert_eq!(
             !loaded.is_empty(),
@@ -171,9 +184,18 @@ fn bounty_loadouts_hit_the_hunter_and_keep_remaining_ammo_after_reload() {
         if !loaded.is_empty() {
             assert!(remaining.iter().sum::<i32>() < loaded.iter().sum::<i32>());
         }
+        // Older Mustang and Arrow patrols kept their stock mining equipment.
+        let mut ids = fixture.running.world.ids;
+        let ship = fixture.ship_mut(pirate);
+        if !tools.is_empty() {
+            ship.fit_loadout(&tools, &catalog, || ids.object()).unwrap();
+        }
+        ship.craft.mounts[mounts[0]].health = 1.0;
         let (restored, _) = reload_bounty(&mut fixture, &mut npcs);
-        assert_eq!(ammo_packs(restored.ship(pirate)), remaining, "{weapon}");
-        check_weapons(restored.ship(pirate));
+        let ship = restored.ship(pirate);
+        assert_eq!(ammo_packs(ship), remaining, "{weapon}");
+        assert_eq!(ship.craft.mounts[mounts[0]].health, 1.0);
+        check_loadout(ship);
     }
 }
 

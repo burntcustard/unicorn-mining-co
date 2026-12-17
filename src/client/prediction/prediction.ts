@@ -62,7 +62,7 @@ const matches = ({
     (ship.transitTime || 0) === (checkpoint.transitTime || 0) &&
     (ship.transitGate || 0) === (checkpoint.transitGate || 0) &&
     ship.health === checkpoint.health &&
-    Math.abs(ship.fuel! - checkpoint.fuel) < 1e-8 &&
+    Math.abs(ship.fuel - checkpoint.fuel) < 1e-8 &&
     checkpoint.cargoContents.length === cargoIds.length &&
     checkpoint.cargoContents.every(
       (object, index) =>
@@ -154,7 +154,7 @@ const applyEntity = ({
     if (unchanged) {
       // Segment health is mutable even when the model itself is unchanged.
       server.segments?.forEach((segment, index) => {
-        entity.segments![index].health = segment.health;
+        entity.segments[index].health = segment.health;
       });
     } else {
       entity.shapeOutline = server.shapeOutline?.map(([x, y]) => [x, y]);
@@ -170,7 +170,7 @@ const applyEntity = ({
       if (source) {
         replicatedGeometry.set(entity, {
           source,
-          local: entity.geometrySource!,
+          local: entity.geometrySource,
         });
       } else {
         replicatedGeometry.delete(entity);
@@ -205,7 +205,7 @@ const applyEntity = ({
 
     entity.cargoContents = server.cargoContents
       .filter((object) => !(object instanceof Module))
-      .map((object) => cargoCopies.get(object)!);
+      .map((object) => cargoCopies.get(object));
     entity.dockedTo = server.dockedTo;
     entity.decay = server.decay;
 
@@ -225,7 +225,7 @@ const applyEntity = ({
     entity.cargoContents = server.cargoContents.map((object) =>
       object instanceof Module
         ? modules[server.modules.indexOf(object)]
-        : cargoCopies.get(object)!,
+        : cargoCopies.get(object),
     );
     entity.launching = server.launching;
     entity.transitTime = server.transitTime;
@@ -346,7 +346,7 @@ export class PredictionManager {
 
     this.localInputs.forEach((changes, inputTick) => {
       if (inputTick < tick && inputTick > valueTick) {
-        value = changes.at(-1)!.input;
+        value = changes.at(-1).input;
         valueTick = inputTick;
       }
     });
@@ -622,7 +622,7 @@ export class PredictionManager {
       const savedInput = { ...input };
 
       this.lastSent = savedInput;
-      const changes = this.localInputs.get(tick) || [];
+      const changes = this.localInputs.getOrInsertComputed(tick, () => []);
 
       offset = Math.max(
         changes.at(-1)?.offset || 0,
@@ -638,7 +638,6 @@ export class PredictionManager {
         offset,
       });
 
-      this.localInputs.set(tick, changes);
       send({ input: savedInput, sequence: ++this.sequence, tick, offset });
     }
   }
@@ -673,7 +672,7 @@ export class PredictionManager {
 
     const inputs = new Map<PlayerNumber, InputFrame>();
 
-    inputs.set(this.localPlayerNumber!, this.inputAt({ tick }));
+    inputs.set(this.localPlayerNumber, this.inputAt({ tick }));
     return updateWorld({ world: this.world, inputs: inputs });
   }
 

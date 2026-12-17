@@ -46,7 +46,7 @@ export function clipToOpening(
   const cos = Math.cos(aim);
   const sin = Math.sin(aim);
   const clipped: ShapeOutline = [];
-  let previous = points.at(-1)!;
+  let previous = points.at(-1);
   let before = previous[0] * cos + previous[1] * sin - x;
 
   for (const point of points) {
@@ -120,7 +120,7 @@ export const outerEdges = (shapeOutlines: ShapeOutline[]) => {
     (outlineSides, index) =>
       new Set(
         outlineSides.flatMap((side) =>
-          outlinesBySide.get(side)!.filter((other) => other !== index),
+          outlinesBySide.get(side).filter((other) => other !== index),
         ),
       ),
   );
@@ -134,7 +134,7 @@ export const outerEdges = (shapeOutlines: ShapeOutline[]) => {
     edges.length = points.length;
 
     sides[index].forEach((side, i) => {
-      edges[i] = outlinesBySide.get(side)!.length === 1;
+      edges[i] = outlinesBySide.get(side).length === 1;
     });
   });
 

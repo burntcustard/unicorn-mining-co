@@ -149,7 +149,7 @@ const hud = createHud({
     const control = moduleControls.find(
       ({ Type: control }) =>
         Type === control || Type.prototype instanceof control,
-    )!;
+    );
 
     if (control.input === 'thrustBoost') {
       for (const active of [false, true, false]) {
@@ -197,8 +197,8 @@ const background = (
 ).background;
 
 const skyCanvas =
-  document.querySelector<HTMLCanvasElement>('#background-canvas')!;
-const skyContext = skyCanvas.getContext('2d')!;
+  document.querySelector<HTMLCanvasElement>('#background-canvas');
+const skyContext = skyCanvas.getContext('2d');
 
 const renderSky = () => {
   if (
@@ -342,7 +342,7 @@ const refreshReplication = () => {
 let ownedShips: Ship[] | undefined;
 
 const syncPlayerShip = () => {
-  const ship = network.world.entities.get(network.shipId!);
+  const ship = network.world.entities.get(network.shipId);
 
   if (!(ship instanceof Ship)) return;
 

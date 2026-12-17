@@ -187,7 +187,7 @@ export class GameCollisions {
 
           surfaceSpeed +=
             direction *
-            Math.sign(collider.localPosition!.x) *
+            Math.sign(collider.localPosition.x) *
             speed *
             (Math.cos(gate.rotation) * manifold.normal.x +
               Math.sin(gate.rotation) * manifold.normal.y);
@@ -608,7 +608,7 @@ export class GameCollisions {
 
   private damageCrushedShips(events: SimulationEvent[]) {
     const pinches = new Map<GameObject, Map<GameObject, Contact[]>>();
-    const sideOf = (panel: Collider) => Math.sign(panel.localPosition!.x);
+    const sideOf = (panel: Collider) => Math.sign(panel.localPosition.x);
 
     for (const contact of this.contacts) {
       for (const [panel, hit, direction] of [
@@ -896,7 +896,7 @@ export class GameCollisions {
           )
         : new CircleShape(point(), geometry[cursor++]);
 
-      return record!.body.createFixture(shape, {
+      return record.body.createFixture(shape, {
         physics: collider.physics !== false,
         userData: collider,
       });

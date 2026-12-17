@@ -1,6 +1,6 @@
 # Regression fixtures
 
-`node --import ./scripts/register-typescript.ts --import ./tests/support/local-storage.ts tests/parity/generate-fixtures.ts`
+`node --import=@oxc-node/core/register --localstorage-file=:memory: tests/parity/generate-fixtures.ts`
 regenerates six JSON fixtures from the client implementations. Each module in
 `tests/parity/scenarios` exports its computed results; the runner handles file
 writing in one process. Rust tests compare those results with the server.
@@ -31,10 +31,9 @@ inputs. Huge angles intentionally use the float64 remainder as their direction.
 and drilling stages. The rendering test hydrates it with the production transforms and checks
 rendering, reconciliation, and object identity.
 
-`dom-ui.ts` is the isolated docking scene used by `npm run test:ui`. It loads
-through the real DOM docking facade and production property transforms. Purchases,
-fitting, repairs and paint use the normal ship actions; the fixture settles sales
-locally instead of sending commands for its synthetic ship to the game server.
+`dom-ui.ts` sets up a local station for Vitest. The
+[production docking check](../ui/docking.spec.ts) replays packets from the
+Rust trade fixture through the built client.
 
 `snapshots.json` contains fixed wire packets for byte-for-byte Rust comparisons.
 The release server integration test runs the production client decoder against

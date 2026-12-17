@@ -219,7 +219,7 @@ export class World {
    * Call this method to find new contacts.
    */
   findNewContacts(): void {
-    this.m_broadPhase.updatePairs((proxyA: Fixture, proxyB: Fixture) =>
+    this.m_broadPhase.updatePairs((proxyA, proxyB) =>
       this.createContact(proxyA, proxyB),
     );
   }

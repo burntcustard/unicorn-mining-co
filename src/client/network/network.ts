@@ -247,7 +247,7 @@ const makeEntity = ({
     // Motion deltas retain the wire model arrays. Keep their cut geometry and
     // collision caches; a model or damage update constructs another model.
     const asteroid = unchanged
-      ? Object.assign(previous as Asteroid, common)
+      ? Object.assign(previous, common)
       : Object.assign(
           createAsteroid(world, {
             ...entity,
@@ -361,7 +361,7 @@ const makeEntity = ({
   if (ship instanceof Station) {
     const spec = stationSpecsById.get(
       (entity.definitionId || 'corral-5') as StationId,
-    )!;
+    );
 
     ship.name = entity.name ?? spec.name;
     ship.mass = entity.mass ?? spec.mass;
@@ -433,8 +433,8 @@ export class NetworkClient {
   traversedWormholeIds: ReadonlySet<number> = new Set();
   asteroidPositions: Vec.Value[] = [];
   convoy?: { id: number; position: Vec.Value };
-  readonly authenticated: Promise<void>;
-  private resolveAuthenticated!: () => void;
+  private readonly authentication = Promise.withResolvers<void>();
+  readonly authenticated = this.authentication.promise;
   private pendingProfile?: { resolve(): void; reject(error: Error): void };
   private deferred: boolean;
   private playing: boolean;
@@ -476,22 +476,21 @@ export class NetworkClient {
   private changingDockedShip = false;
   playerNumber?: number;
   private prediction: PredictionManager;
-  private worldReady: Promise<void>;
+  private worldReady = Promise.withResolvers<void>();
   get ready() {
-    return this.worldReady;
+    return this.worldReady.promise;
   }
   readonly remoteMotion = new RemoteMotion();
-  private resolveReady!: () => void;
   private retryDelay = 500;
   private connectionStatusTimer?: ReturnType<typeof setTimeout>;
   serverTick = 0;
   get shipDestroyed() {
-    const ship = this.world.entities.get(this.shipId!);
+    const ship = this.world.entities.get(this.shipId);
 
     return this.connected && (ship ? ship.dead : !this.changingDockedShip);
   }
   get shipStranded() {
-    const ship = this.world.entities.get(this.shipId!);
+    const ship = this.world.entities.get(this.shipId);
 
     return this.connected && ship instanceof Ship && ship.stranded;
   }
@@ -514,7 +513,7 @@ export class NetworkClient {
   ownedShips?: Ship[];
   snapshotReceivedAt = 0;
   private readonly socketUrl: string;
-  private socket!: WebSocket;
+  private socket: WebSocket;
   private snapshotDeltas = true;
   private movementCapable = true;
   spawnPosition = Vec.create();
@@ -593,7 +592,7 @@ export class NetworkClient {
       // Rebuild the prediction from decoded server state, then replay only
       // actions the server has not processed. Never replay over live stock.
       const copies = new Map(this.authoritativeEntities);
-      const own = copies.get(this.shipId!);
+      const own = copies.get(this.shipId);
 
       if (own instanceof Ship) {
         const ship = cloneEntity({ entity: own }) as Ship;
@@ -614,9 +613,7 @@ export class NetworkClient {
         this.pendingDockActions.forEach(({ action }) =>
           ship.applyDockAction(this.resolveDockAction(action), account),
         );
-        const projected = [ship, copies.get(ship.dockedTo)].filter(
-          (entity): entity is GameObject => Boolean(entity),
-        );
+        const projected = [ship, copies.get(ship.dockedTo)].filter(Boolean);
 
         entities = entities.filter(
           (entity) => !projected.some((copy) => copy.id === entity.id),
@@ -642,7 +639,7 @@ export class NetworkClient {
     if (message.type === 'load') {
       this.pendingTime = 0;
       this.inputTickStartedAt = performance.now();
-      const ship = this.world.entities.get(this.shipId!);
+      const ship = this.world.entities.get(this.shipId);
 
       if (ship instanceof Ship) {
         moduleControls.forEach(({ Type, input, writeInput }) =>
@@ -664,7 +661,7 @@ export class NetworkClient {
         this.connected = true;
         this.retryDelay = 500;
         this.showConnectionStatus();
-        this.resolveReady();
+        this.worldReady.resolve();
       }
     }
   }
@@ -881,11 +878,6 @@ export class NetworkClient {
     this.playing = !deferred;
     this.prediction = new PredictionManager({ world: this.world });
 
-    this.worldReady = new Promise((resolve) => (this.resolveReady = resolve));
-    this.authenticated = new Promise(
-      (resolve) => (this.resolveAuthenticated = resolve),
-    );
-
     this.showConnectionStatus('CONNECTING TO GAME...', {
       delay: connectionStatusDelay,
     });
@@ -917,7 +909,7 @@ export class NetworkClient {
     this.connected = false;
     this.galacticMap = undefined;
     this.remoteMotion.clearMovement();
-    this.worldReady = new Promise((resolve) => (this.resolveReady = resolve));
+    this.worldReady = Promise.withResolvers<void>();
     this.dockSequence = this.acknowledgedDockSequence = 0;
     this.leaving = this.welcomed && this.socket.readyState === WebSocket.OPEN;
 
@@ -1203,7 +1195,7 @@ export class NetworkClient {
 
       this.prediction.setLocalPlayer({ playerNumber: message.playerNumber });
       this.welcomed = true;
-      this.resolveAuthenticated();
+      this.authentication.resolve();
 
       if (this.deferred) {
         this.retryDelay = 500;
@@ -1217,7 +1209,7 @@ export class NetworkClient {
 
     if (message.type === 'respawn') {
       this.player.launchRequested = undefined;
-      const previous = this.world.entities.get(this.shipId!);
+      const previous = this.world.entities.get(this.shipId);
 
       this.changingDockedShip = Boolean(previous?.dockedTo && !previous.dead);
       this.mapMarkers = [];
@@ -1226,7 +1218,7 @@ export class NetworkClient {
       this.shipId = message.shipId;
       this.pendingSnapshot = undefined;
       this.pendingEntities.clear();
-      this.world.players.get(this.playerNumber!)!.shipId = message.shipId;
+      this.world.players.get(this.playerNumber).shipId = message.shipId;
       this.pendingDockActions.length = 0;
       return;
     }
@@ -1264,8 +1256,8 @@ export class NetworkClient {
               sequence <= acknowledgedDockSequence,
           )
         : undefined;
-    const ownShip = this.authoritativeEntities.get(this.shipId!);
-    const previousOwnShip = this.entityRecords.get(this.shipId!);
+    const ownShip = this.authoritativeEntities.get(this.shipId);
+    const previousOwnShip = this.entityRecords.get(this.shipId);
 
     if (message.type === 'load') {
       this.entityRecords.clear();
@@ -1277,11 +1269,11 @@ export class NetworkClient {
       const previous = this.entityRecords.get(record.id);
 
       mergeModuleStates(record, previous);
-      const full = { ...previous, ...record } as ReplicatedEntity;
+      const full = { ...previous, ...record };
 
       Object.entries(record).forEach(([key, value]) => {
         if (value === null) {
-          delete (full as unknown as Record<string, unknown>)[key];
+          delete full[key as keyof typeof full];
         }
       });
 
@@ -1371,7 +1363,7 @@ export class NetworkClient {
         Math.floor(message.serverTick / missionRoundTicks) ||
         (previousOwnShip?.dockedTo &&
           previousOwnShip.dockedTo !==
-            this.entityRecords.get(this.shipId!)?.dockedTo))
+            this.entityRecords.get(this.shipId)?.dockedTo))
     ) {
       missionState.listed = false;
     }
@@ -1392,7 +1384,7 @@ export class NetworkClient {
 
         this.entityRecords.set(id, next);
         // A stock patch keeps the pose from the last station record.
-        stationPoseTicks.set(next, stationPoseTicks.get(record)!);
+        stationPoseTicks.set(next, stationPoseTicks.get(record));
 
         if (index < 0) {
           message.fullEntities.push(next);
@@ -1446,7 +1438,7 @@ export class NetworkClient {
           entity,
           tick:
             entity.kind === 'station'
-              ? stationPoseTicks.get(entity)!
+              ? stationPoseTicks.get(entity)
               : message.serverTick,
         }),
       );
@@ -1485,7 +1477,7 @@ export class NetworkClient {
 
   // The predicted docking screen may open before a snapshot confirms docking.
   private get awaitingDock() {
-    const ship = this.entityRecords.get(this.shipId!);
+    const ship = this.entityRecords.get(this.shipId);
 
     return !ship?.dockedTo || Boolean(ship.launching);
   }

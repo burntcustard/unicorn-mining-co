@@ -10,21 +10,13 @@ async function run(executable: string, args: string[]) {
   }
 }
 
-const requested = process.argv.slice(2);
-const rustOnly = requested[0] === '--rust-only';
-
-if (!rustOnly) await run('npm', ['run', 'build']);
-
 await run(process.execPath, [
-  '--import',
-  './scripts/register-typescript.ts',
+  '--import=@oxc-node/core/register',
   'scripts/generate-example-modules.ts',
 ]);
 await run(process.execPath, [
-  '--import',
-  './scripts/register-typescript.ts',
-  '--import',
-  './tests/support/local-storage.ts',
+  '--import=@oxc-node/core/register',
+  '--localstorage-file=:memory:',
   'tests/parity/generate-fixtures.ts',
 ]);
 await run('cargo', [
@@ -34,30 +26,11 @@ await run('cargo', [
   'src/server/Cargo.toml',
   '--target-dir',
   'src/server/target',
-  ...(rustOnly
-    ? [
-        '--no-default-features',
-        '--features',
-        'test-fixtures,benchmark-fixtures',
-        '--lib',
-      ]
-    : []),
+  '--no-default-features',
+  '--features',
+  'test-fixtures,benchmark-fixtures',
+  '--lib',
   '--',
   '--include-ignored',
+  ...process.argv.slice(2),
 ]);
-
-if (!rustOnly) {
-  await run(process.execPath, [
-    'scripts/test.ts',
-    '--skip-build',
-    ...(requested.length
-      ? requested
-      : [
-          'tests/parity',
-          'tests/integration',
-          'beam-visibility',
-          'projectile-prediction',
-          'ship-destruction',
-        ]),
-  ]);
-}

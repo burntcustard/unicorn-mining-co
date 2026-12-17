@@ -8,7 +8,7 @@ window.addEventListener('ui-graphics', restoreGraphics);
 Object.assign(globalThis, { background: { renderBackground } });
 
 const skyCanvas =
-  document.querySelector<HTMLCanvasElement>('#background-canvas')!;
+  document.querySelector<HTMLCanvasElement>('#background-canvas');
 const ctx = skyCanvas.getContext('2d');
 const resolution = graphics[3] * (devicePixelRatio || 1);
 const scale = (Math.min(innerWidth, innerHeight) / (720 * 1.5)) * resolution;

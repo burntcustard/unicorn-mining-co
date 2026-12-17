@@ -197,7 +197,7 @@ const centerOf = (segments: Segment[]) =>
 const outlinesOf = (segments: Segment[]) =>
   segments
     .map(({ points }) => points)
-    .filter((points): points is ShapeOutline => Array.isArray(points));
+    .filter((points) => Array.isArray(points));
 
 export class Craft extends GameObject {
   // Negative time counts down departure; positive time counts down arrival, in seconds.
@@ -438,9 +438,9 @@ export class Craft extends GameObject {
       : undefined;
 
     if (craftModule) {
-      const point = mount.mountPoints!.find(({ fits }) =>
+      const point = mount.mountPoints.find(({ fits }) =>
         fits.includes(craftModule.constructor as typeof Module),
-      )!;
+      );
 
       mount.localPosition = Vec.add(
         Vec.create(point.x, point.y),
@@ -454,7 +454,7 @@ export class Craft extends GameObject {
       // module that is already built in the color it was fitted in
       craftModule.shades ||= this.shades;
       this.segments.push(
-        ...craftModule.model!.map((segmentPlan) =>
+        ...craftModule.model.map((segmentPlan) =>
           makeSegment(this, craftModule, segmentPlan as HullSegmentPlan, mount),
         ),
       );
@@ -481,7 +481,7 @@ export class Craft extends GameObject {
         rebuilt.mounts = (segmentPlan.mounts || []).map((points) => {
           const mountPoints = points.map((point) => ({
             ...point,
-            fits: point.fits.map((id) => moduleTypesById.get(id)!),
+            fits: point.fits.map((id) => moduleTypesById.get(id)),
           }));
 
           return {
@@ -1141,7 +1141,7 @@ export class Craft extends GameObject {
               zIndex === renderingLayers.modulesBelowShipHull ||
               glow)
           ) {
-            this.segments.forEach((segment: Segment) => {
+            this.segments.forEach((segment) => {
               if (
                 (glow && segment.zIndex !== zIndex - 1) ||
                 !(glow
@@ -1184,7 +1184,7 @@ export class Craft extends GameObject {
 
         draw?.();
 
-        this.segments.forEach((segment: Segment) => {
+        this.segments.forEach((segment) => {
           const health = (segment.mount || segment).health;
 
           if (segment.zIndex !== zIndex || health < 1) return;

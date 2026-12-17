@@ -110,7 +110,7 @@ export class Targeting {
           !object.dead &&
           !object.dockedTo &&
           !object.buried &&
-          targetKinds.has(object.kind!),
+          targetKinds.has(object.kind),
       )
       .map((object) => {
         const pose = poses.get(object.id) || object;

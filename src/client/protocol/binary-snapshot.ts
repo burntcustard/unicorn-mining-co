@@ -220,7 +220,7 @@ export function decodeBinarySnapshot(
     return value;
   };
 
-  const vector = () => Vec.create(number() as number, number() as number);
+  const vector = () => Vec.create(number(), number());
   const motionVector = (packed: boolean) =>
     packed ? Vec.create(motionNumber(2), motionNumber(2)) : vector();
   const angularMotion = (packed: boolean) =>
@@ -240,7 +240,7 @@ export function decodeBinarySnapshot(
     const values: number[] = [];
 
     for (let index = 0; index < length; index++) {
-      values.push(number() as number);
+      values.push(number());
     }
 
     return values;
@@ -269,7 +269,7 @@ export function decodeBinarySnapshot(
         changed.push(byte());
       }
 
-      if (length % 8 && changed.at(-1)! >> (length % 8)) return fail();
+      if (length % 8 && changed.at(-1) >> (length % 8)) return fail();
     }
 
     const values: NonNullable<ReplicatedEntity['modules']> = [];
@@ -286,7 +286,7 @@ export function decodeBinarySnapshot(
       const type = compactSigned();
       const mount = compactSigned();
       const id = mask & 1 ? compactSigned() : undefined;
-      const health = mask & 2 ? (number() as number) : undefined;
+      const health = mask & 2 ? number() : undefined;
       let moduleShades: readonly string[] | undefined;
 
       if (mask & 4) {
@@ -295,10 +295,10 @@ export function decodeBinarySnapshot(
         moduleShades = inheritedShades;
       }
 
-      const fireCooldown = mask & 8 ? (number() as number) : undefined;
-      const chargeCooldown = mask & 16 ? (number() as number) : undefined;
-      const healthActivated = mask & 32 ? (number() as number) : undefined;
-      const aimRotation = mask & 64 ? (number() as number) : undefined;
+      const fireCooldown = mask & 8 ? number() : undefined;
+      const chargeCooldown = mask & 16 ? number() : undefined;
+      const healthActivated = mask & 32 ? number() : undefined;
+      const aimRotation = mask & 64 ? number() : undefined;
       const segmentCount = count(1);
       const segments: (typeof values)[number]['segments'] = [];
 
@@ -311,10 +311,8 @@ export function decodeBinarySnapshot(
           return fail();
         }
 
-        const active = (activeCode === 2 ? number() : activeCode) as number;
-        const activationProgress = (
-          progressCode === 2 ? number() : progressCode
-        ) as number;
+        const active = activeCode === 2 ? number() : activeCode;
+        const activationProgress = progressCode === 2 ? number() : progressCode;
 
         segments.push({ active, activationProgress });
       }
@@ -344,11 +342,11 @@ export function decodeBinarySnapshot(
       const mask = byte();
 
       if (mask & ~15) return fail();
-      const radius = number() as number;
+      const radius = number();
       const segmentOffset = vector();
-      const health = number() as number;
+      const health = number();
       const shapeOutline = mask & 1 ? outline() : undefined;
-      const fillShade = mask & 2 ? (number() as number) : undefined;
+      const fillShade = mask & 2 ? number() : undefined;
       const color = mask & 8 ? string() : undefined;
       let stroke: number[][][] | undefined;
 
@@ -383,9 +381,9 @@ export function decodeBinarySnapshot(
     for (let index = 0; index < length; index++) {
       values.push({
         contents: numbers(),
-        health: number() as number,
-        mass: number() as number,
-        maxHealth: number() as number,
+        health: number(),
+        mass: number(),
+        maxHealth: number(),
         shapeOutline: outline(),
       });
     }
@@ -487,7 +485,7 @@ export function decodeBinarySnapshot(
           for (let cargo = 0; cargo < length; cargo++) {
             switch (byte()) {
               case 0:
-                contents.push({ moduleIndex: number() as number });
+                contents.push({ moduleIndex: number() });
                 break;
 
               case 1:

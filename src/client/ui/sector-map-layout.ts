@@ -296,7 +296,7 @@ const labelPass = (
   const pointPadding = (gap: number) =>
     selectionExtent + Math.max(clearance, gap - radius + 4);
   const minimumGap = innerGap - 0.25;
-  const maximumGap = precise ? innerGap + gaps.at(-1)! : radius + 36;
+  const maximumGap = precise ? innerGap + gaps.at(-1) : radius + 36;
   const pointMargin = pointPadding(maximumGap) + 1;
   const localOrigin = Vec.create();
 
@@ -581,7 +581,7 @@ const fitSectorGeometry = (
   const shifts = shiftLengths.flatMap((amount) =>
     directions.map((direction) => Vec.scale(direction, amount)),
   );
-  const maximumShiftSquared = square(shiftLengths.at(-1)! + 4);
+  const maximumShiftSquared = square(shiftLengths.at(-1) + 4);
 
   let best: GeometryFit = {
     points: original,

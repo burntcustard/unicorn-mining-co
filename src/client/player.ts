@@ -23,7 +23,7 @@ export const player = {
   ],
   // The first owned ship is the one the player is currently piloting.
   get ship() {
-    return this.ships[0] || this.berth!;
+    return this.ships[0] || this.berth;
   },
   unlockedPaints: [...paintColors] as Shades[],
   visitedStations: new Set<number>(),
@@ -89,7 +89,7 @@ player.ship.docked = (station: Ship) => {
 
 mustang.initialLoadout.forEach(({ mount, module }) =>
   player.ship.fit(
-    new (moduleTypesById.get(module)!)(),
+    new (moduleTypesById.get(module))(),
     player.ship.mounts[mount],
   ),
 );

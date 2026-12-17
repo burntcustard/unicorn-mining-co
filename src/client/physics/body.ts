@@ -79,8 +79,8 @@ export class Body {
   }
 
   addCollisionNeighbor(other: Body, distance: number) {
-    const neighbors = this.collisionNeighbors!;
-    const distances = this.neighborDistances!;
+    const neighbors = this.collisionNeighbors;
+    const distances = this.neighborDistances;
     let at = neighbors.length;
 
     if (at === 8) {

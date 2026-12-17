@@ -70,7 +70,7 @@
 [ ] Improve player-name already taken message
 [x] Test increasing the post-stall limit from 2 toward the normal cap of 9[...]
 [x] New turret models & consider making turret shells draw above not under ship
-[ ] Refactor insane almost 8000 line check-ui.ts script
+[x] Split check-ui.ts into independent browser test suites
 
 ## MVP
 
@@ -159,6 +159,7 @@
 [ ] New station: asteroid
 [ ] New station: Interstellar-like
 [ ] Add tooltips, including for abbr elements
+[ ] Modify existing and/or add weapons that push and pull on hit
 
 ## Big future things
 

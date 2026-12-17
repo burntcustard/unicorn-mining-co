@@ -10,7 +10,7 @@ use crate::npc::roles::marauder::{self};
 use crate::npc::roles::pirate::{self};
 use crate::npc::roles::{collector as collector_control, miner};
 use crate::npc::sector::convoy::Convoy;
-use crate::npc::sector::world_access::WorldAccess;
+use crate::npc::sector::world_access::{WorldAccess, remove_mining_equipment};
 use crate::npc::sector::{NpcWorld, SectorNpcs};
 use crate::npc::shared::perception::SIGHT_RANGE;
 use crate::persistence::{SavedNpc, SectorState};
@@ -101,6 +101,11 @@ impl SectorNpcs {
             };
             if ship.craft.object.id != entry.id || world.entity(entry.id).is_some() {
                 return Err(format!("invalid NPC ship ID {}", entry.id));
+            }
+            if let SavedController::Pirate(pirate) = &controller
+                && pirate.state.bounty
+            {
+                remove_mining_equipment(ship);
             }
             let observer = *access.world.next_observer_id;
             *access.world.next_observer_id = observer.wrapping_add(1);

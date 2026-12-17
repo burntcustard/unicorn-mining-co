@@ -176,9 +176,9 @@ export const createChat = ({
       });
 
       if (panel.hidden === shown) panel.hidden = !shown;
-      const ship = network.world.entities.get(network.shipId!);
+      const ship = network.world.entities.get(network.shipId);
 
-      const pirate = network.world.entities.get(cargoDemand!);
+      const pirate = network.world.entities.get(cargoDemand);
 
       const flying = ship && !ship.dead && !ship.dockedTo && !ship.transitTime;
       const cargoHidden = channel !== 0 || !pirate || pirate.dead || !flying;
@@ -286,7 +286,7 @@ export const createChat = ({
 
       if (target && canRequest && pending?.message !== target && !access) {
         const gate = target;
-        const line = template.content.firstElementChild!.cloneNode(
+        const line = template.content.firstElementChild.cloneNode(
           true,
         ) as HTMLElement;
         const button = line.querySelector('button');

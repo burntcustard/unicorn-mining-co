@@ -6,7 +6,7 @@ import { minify as minifyHtml } from 'html-minifier-terser';
 import { replacePreTerser, stripIfdef } from './replace-pre-terser.ts';
 import { resolve } from 'node:path';
 import { rolldown } from 'rolldown';
-import { readFileSync, readdirSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { parseAst } from 'rolldown/parseAst';
 import {
   transformWithOxc,
@@ -30,17 +30,6 @@ const propertyMangleOptions = (
   mangle: { properties: { reserved } },
   nameCache,
 });
-
-const sourceFiles = (directory: URL): URL[] =>
-  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const url = new URL(
-      entry.name + (entry.isDirectory() ? '/' : ''),
-      directory,
-    );
-
-    if (entry.isDirectory()) return sourceFiles(url);
-    return /\.tsx?$/.test(entry.name) ? [url] : [];
-  });
 
 const reservedProperties = (files: URL[]) => {
   const reserved = new Set([
@@ -275,10 +264,9 @@ export async function preparePropertyCache(
   const nameCache = {};
   // Seed the cache in source-path order. Rolldown's parallel transform
   // order otherwise changes the chosen short names between builds.
-  const files = ['client', 'specs']
-    .flatMap((directory) =>
-      sourceFiles(new URL(`../src/${directory}/`, import.meta.url)),
-    )
+  const cwd = new URL('../src/', import.meta.url);
+  const files = globSync('{client,specs}/**/!(*.test).{ts,tsx}', { cwd })
+    .map((file) => new URL(file, cwd))
     .sort((a, b) => a.pathname.localeCompare(b.pathname, 'en-US'));
 
   const reserved = reservedProperties(files);

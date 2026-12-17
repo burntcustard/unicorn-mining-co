@@ -4,8 +4,8 @@ export function triangulate(points: number[][]) {
   if (
     points.length > 2 &&
     Math.hypot(
-      points[0][0] - points.at(-1)![0],
-      points[0][1] - points.at(-1)![1],
+      points[0][0] - points.at(-1)[0],
+      points[0][1] - points.at(-1)[1],
     ) < 1e-7
   ) {
     list.pop();

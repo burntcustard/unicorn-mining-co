@@ -27,7 +27,7 @@ export const moduleRowsOf = (ship: Ship) => {
     const action = moduleControls.find(
       ({ Type: control }) =>
         Type === control || Type.prototype instanceof control,
-    )!.input;
+    ).input;
     const ammo = Type.ammo;
     const rounds = ammo
       ? ship.cargoContents.reduce(

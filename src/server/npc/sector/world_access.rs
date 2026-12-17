@@ -287,6 +287,16 @@ impl<'a, 'world> WorldAccess<'a, 'world> {
     }
 }
 
+pub(super) fn remove_mining_equipment(ship: &mut Ship) {
+    for index in 0..ship.craft.mounts.len() {
+        if let Some(module) = &ship.craft.mounts[index].module
+            && matches!(module.spec.behavior.as_str(), "hornDrill" | "searchLight")
+        {
+            ship.fit(index, None);
+        }
+    }
+}
+
 pub(in crate::npc) fn add_item(ship: &mut Ship, world: &mut World, definition: &str) -> i64 {
     let id = world.ids.entity();
     if let Some(item) = Item::new(id, definition, ObjectProperties::default(), &world.catalog) {

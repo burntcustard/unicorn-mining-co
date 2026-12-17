@@ -34,7 +34,7 @@ function rgba(value: string): number[] {
     c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
     c.push(h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1);
   } else if (value.startsWith('rgb')) {
-    c = value.match(/[\d.]+/g)!.map(Number);
+    c = value.match(/[\d.]+/g).map(Number);
     c[0] /= 255;
     c[1] /= 255;
     c[2] /= 255;
@@ -111,7 +111,7 @@ export class WorldRenderer {
     gl: WebGL2RenderingContext,
   ) {
     this.gl = gl;
-    const program = (this.program = gl.createProgram()!);
+    const program = (this.program = gl.createProgram());
     const shaders = [
       [
         gl.VERTEX_SHADER,
@@ -134,13 +134,13 @@ export class WorldRenderer {
     ] as const;
 
     for (const [type, source] of shaders) {
-      const shader = gl.createShader(type)!;
+      const shader = gl.createShader(type);
 
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
 
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        throw Error(gl.getShaderInfoLog(shader)!);
+        throw Error(gl.getShaderInfoLog(shader));
       }
 
       gl.attachShader(program, shader);
@@ -150,7 +150,7 @@ export class WorldRenderer {
     gl.linkProgram(program);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw Error(gl.getProgramInfoLog(program)!);
+      throw Error(gl.getProgramInfoLog(program));
     }
 
     gl.useProgram(program);
@@ -170,12 +170,12 @@ export class WorldRenderer {
       'u_image',
       'u_backdrop',
     ]) {
-      this.uniforms.set(name, gl.getUniformLocation(program, name)!);
+      this.uniforms.set(name, gl.getUniformLocation(program, name));
     }
 
-    gl.uniform1i(this.uniforms.get('u_image')!, 0);
-    gl.uniform1i(this.uniforms.get('u_backdrop')!, 1);
-    this.buffer = gl.createBuffer()!;
+    gl.uniform1i(this.uniforms.get('u_image'), 0);
+    gl.uniform1i(this.uniforms.get('u_backdrop'), 1);
+    this.buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -188,7 +188,7 @@ export class WorldRenderer {
   }
   createBatch() {
     const g = this.gl,
-      p = (this.batchProgram = g.createProgram()!);
+      p = (this.batchProgram = g.createProgram());
 
     for (const [type, source] of [
       [
@@ -202,13 +202,13 @@ export class WorldRenderer {
     precision highp float;in vec4 v_color;out vec4 r_color;void main(){r_color=v_color;}`,
       ],
     ] as const) {
-      const shader = g.createShader(type)!;
+      const shader = g.createShader(type);
 
       g.shaderSource(shader, source);
       g.compileShader(shader);
 
       if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) {
-        throw Error(g.getShaderInfoLog(shader)!);
+        throw Error(g.getShaderInfoLog(shader));
       }
 
       g.attachShader(p, shader);
@@ -219,11 +219,11 @@ export class WorldRenderer {
     g.linkProgram(p);
 
     if (!g.getProgramParameter(p, g.LINK_STATUS)) {
-      throw Error(g.getProgramInfoLog(p)!);
+      throw Error(g.getProgramInfoLog(p));
     }
 
-    this.batchSize = g.getUniformLocation(p, 'u_size')!;
-    this.batchBuffer = g.createBuffer()!;
+    this.batchSize = g.getUniformLocation(p, 'u_size');
+    this.batchBuffer = g.createBuffer();
     g.bindBuffer(g.ARRAY_BUFFER, this.batchBuffer);
     g.bufferData(g.ARRAY_BUFFER, this.batch.byteLength, g.DYNAMIC_DRAW);
     g.bindBuffer(g.ARRAY_BUFFER, this.buffer);
@@ -285,7 +285,7 @@ export class WorldRenderer {
   }
   texture() {
     const g = this.gl,
-      t = g.createTexture()!;
+      t = g.createTexture();
 
     g.bindTexture(g.TEXTURE_2D, t);
     g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR);
@@ -314,7 +314,7 @@ export class WorldRenderer {
     g.clear(g.COLOR_BUFFER_BIT | g.STENCIL_BUFFER_BIT);
     g.useProgram(this.program);
     g.uniform2f(
-      this.uniforms.get('u_size')!,
+      this.uniforms.get('u_size'),
       this.canvas.width,
       this.canvas.height,
     );
@@ -345,7 +345,7 @@ export class WorldRenderer {
       this.lineCap,
       this.dash,
       this.clips,
-    ] = this.states.pop()!;
+    ] = this.states.pop();
   }
   scale(x: number, y: number) {
     const m = this.matrix;
@@ -433,7 +433,7 @@ export class WorldRenderer {
     const g = this.gl,
       m = matrix;
 
-    g.uniformMatrix3fv(this.uniforms.get('u_matrix')!, false, [
+    g.uniformMatrix3fv(this.uniforms.get('u_matrix'), false, [
       m.a,
       m.b,
       0,
@@ -449,7 +449,7 @@ export class WorldRenderer {
     if (!record) this.buffers.set(data, (record = { uses: 0 }));
 
     if (++record.uses === 3) {
-      record.buffer = g.createBuffer()!;
+      record.buffer = g.createBuffer();
       g.bindBuffer(g.ARRAY_BUFFER, record.buffer);
       g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
     } else if (record.buffer) {
@@ -476,8 +476,8 @@ export class WorldRenderer {
     g.stencilFunc(g.EQUAL, mask, 240);
     g.colorMask(false, false, false, false);
     g.disable(g.BLEND);
-    g.uniform1i(this.uniforms.get('u_kind')!, 0);
-    g.uniform1i(this.uniforms.get('u_blend')!, 0);
+    g.uniform1i(this.uniforms.get('u_kind'), 0);
+    g.uniform1i(this.uniforms.get('u_blend'), 0);
 
     if (rule === 'evenodd') {
       g.stencilOp(g.KEEP, g.KEEP, g.INVERT);
@@ -551,8 +551,8 @@ export class WorldRenderer {
     const g = this.gl;
 
     if (typeof value === 'string') {
-      g.uniform4fv(this.uniforms.get('u_colors[0]')!, rgba(value));
-      g.uniform1i(this.uniforms.get('u_kind')!, 0);
+      g.uniform4fv(this.uniforms.get('u_colors[0]'), rgba(value));
+      g.uniform1i(this.uniforms.get('u_kind'), 0);
       return;
     }
 
@@ -592,15 +592,15 @@ export class WorldRenderer {
     const count = colors.length;
 
     while (colors.length < 4) {
-      colors.push(colors.at(-1)!);
-      stops.push(stops.at(-1)!);
+      colors.push(colors.at(-1));
+      stops.push(stops.at(-1));
     }
 
-    g.uniform4fv(this.uniforms.get('u_colors[0]')!, colors.flat());
-    g.uniform4fv(this.uniforms.get('u_stops')!, stops);
-    g.uniform1i(this.uniforms.get('u_count')!, count);
-    g.uniform1i(this.uniforms.get('u_kind')!, kind);
-    g.uniform4fv(this.uniforms.get('u_axis')!, axis);
+    g.uniform4fv(this.uniforms.get('u_colors[0]'), colors.flat());
+    g.uniform4fv(this.uniforms.get('u_stops'), stops);
+    g.uniform1i(this.uniforms.get('u_count'), count);
+    g.uniform1i(this.uniforms.get('u_kind'), kind);
+    g.uniform4fv(this.uniforms.get('u_axis'), axis);
   }
   blend(bounds: number[]) {
     const g = this.gl;
@@ -612,8 +612,8 @@ export class WorldRenderer {
       mode = 1;
     }
 
-    g.uniform1i(this.uniforms.get('u_blend')!, mode);
-    g.uniform1f(this.uniforms.get('u_alpha')!, this.globalAlpha);
+    g.uniform1i(this.uniforms.get('u_blend'), mode);
+    g.uniform1f(this.uniforms.get('u_alpha'), this.globalAlpha);
 
     if (mode === 2) {
       const p = [
@@ -748,10 +748,10 @@ export class WorldRenderer {
       g.stencilOp(g.KEEP, g.KEEP, g.KEEP);
       g.colorMask(true, true, true, true);
       this.style(this.strokeStyle);
-      g.uniform1i(this.uniforms.get('u_kind')!, 4);
-      g.uniform4f(this.uniforms.get('u_axis')!, x, y, r, this.lineWidth);
+      g.uniform1i(this.uniforms.get('u_kind'), 4);
+      g.uniform4f(this.uniforms.get('u_axis'), x, y, r, this.lineWidth);
       g.uniform4f(
-        this.uniforms.get('u_stops')!,
+        this.uniforms.get('u_stops'),
         this.dash.reduce((s, n) => s + n, 0),
         this.dash[0] || 0,
         0,
@@ -864,10 +864,10 @@ export class WorldRenderer {
       rec.height = image.height;
     }
 
-    g.uniform1i(this.uniforms.get('u_kind')!, 3);
-    g.uniform4f(this.uniforms.get('u_rect')!, dx, dy, dw, dh);
+    g.uniform1i(this.uniforms.get('u_kind'), 3);
+    g.uniform4f(this.uniforms.get('u_rect'), dx, dy, dw, dh);
     g.uniform4f(
-      this.uniforms.get('u_uv')!,
+      this.uniforms.get('u_uv'),
       sx / image.width,
       sy / image.height,
       sw / image.width,

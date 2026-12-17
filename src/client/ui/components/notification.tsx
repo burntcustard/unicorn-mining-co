@@ -32,7 +32,7 @@ export const Notification = ({
   dismissible = !centered,
   shades,
 }: NotificationOptions) => {
-  const { shades: defaultShades, symbol } = notificationStyles.get(type)!;
+  const { shades: defaultShades, symbol } = notificationStyles.get(type);
   const [, middle, bright] = shades ?? defaultShades;
   let creditColor = '';
 

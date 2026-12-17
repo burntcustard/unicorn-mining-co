@@ -88,7 +88,7 @@ export const preparePlot = ({
     const rotation = sinCos({ sin: 0, cos: 1 }, (degrees * Math.PI) / 180);
 
     return sectors.map(({ id }) =>
-      rotateInto(Vec.create(), rotation, positions.get(id)!),
+      rotateInto(Vec.create(), rotation, positions.get(id)),
     );
   };
 

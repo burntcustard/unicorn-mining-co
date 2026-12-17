@@ -161,24 +161,31 @@ The first snapshot builds the Rust exporter. **Auto-refresh** checks for
 changes every five seconds while the tab is visible. Only sectors with
 players rotate their boards at the ten-minute refresh.
 
-See the [content-authoring workflow](.agents/skills/codebase-workflow/references/content-authoring.md) for
-the object, module, and world viewers, and the [font guide](font/README.md) for glyph editing.
+See [content authoring](.agents/skills/codebase-workflow/SKILL.md#content-authoring)
+for catalog and save compatibility checks, and the [font guide](font/README.md) for glyph editing.
 
 ## Build and test
 
 - `npm run build` type-checks and builds the browser assets in `dist/` and the Rust server in `bin/server`.
-- `npm test` builds and runs the test suite. Pass a test name or path to select tests.
-- `npm run test:server` runs the Rust server and cross-language checks.
+- `npm test` builds and runs the Node tests. Pass a name or path after `--` to select tests.
+- `npm run test:server-unit` runs the Rust library tests.
+- `npm run test:server-integration` builds the game and runs server integration and parity tests.
 - `npm run benchmark:missions` has an [AI pilot](benchmarking/README.md#missions) fly each mission type and check the payout.
 - `npm run lint` checks TypeScript, CSS, and Rust. `npm run format:check` checks formatting.
 
 See [package.json](package.json) for all scripts and the
-[testing workflow](.agents/skills/codebase-workflow/references/testing.md) for suite options and fixtures.
+[testing workflow](.agents/skills/codebase-workflow/SKILL.md#testing) for suite options and fixtures.
 
 ### Browser tests
 
-Build the game, then use `npm run test:ui` with the local services. See
-[browser test setup and options](.agents/skills/codebase-workflow/references/testing.md#browser-tests).
+Install Chromium once with `npx playwright install chromium --only-shell` or set
+`CHROME_BIN` to a local executable.
+
+- `npm run test:client-unit` runs Vitest Browser Mode without a build or game server.
+  Filter by filename with `npm run test:client-unit -- docked`.
+- `npm run test:client-integration` runs Playwright against the built client.
+  Run `npm run build` and start the [local services](#run-locally) first.
+  Filter by filename with `npm run test:client-integration -- flight`.
 
 ## Source layout
 

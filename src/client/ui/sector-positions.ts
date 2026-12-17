@@ -97,12 +97,12 @@ export const projectSectorPositions = ({
   );
 
   for (const [a, b] of links) {
-    adjacent.get(a)!.push(b);
-    adjacent.get(b)!.push(a);
+    adjacent.get(a).push(b);
+    adjacent.get(b).push(a);
   }
 
   const earlierNeighbors = (id: string) =>
-    adjacent.get(id)!.filter((end) => positions.has(end));
+    adjacent.get(id).filter((end) => positions.has(end));
 
   const phaseX = seededAngle(worldSeed, 'map-spacing-x');
   const phaseY = seededAngle(worldSeed, 'map-spacing-y');
@@ -139,8 +139,8 @@ export const projectSectorPositions = ({
     const nearbyDots = secondRing.map(pointAt);
 
     const attached = earlierNeighbors(id).map((end) => ({
-      point: positions.get(end)!,
-      neighbors: earlierNeighbors(end).map((other) => positions.get(other)!),
+      point: positions.get(end),
+      neighbors: earlierNeighbors(end).map((other) => positions.get(other)),
     }));
 
     // Only check junctions completed by this move. Later sectors cannot affect

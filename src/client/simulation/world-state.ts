@@ -181,7 +181,7 @@ export const cloneEntity = ({
   const sameGeometry =
     geometry &&
     before?.source === geometry &&
-    before.local === previous!.geometrySource;
+    before.local === previous.geometrySource;
 
   const special: Record<string, (value: any, owner: any) => any> = {
     random: (value) => createRandom(value.state),
@@ -201,19 +201,19 @@ export const cloneEntity = ({
     };
 
     special.shapeOutline = (value, owner) =>
-      owner === entity ? edges(value, previous!.shapeOutline) : clone(value);
+      owner === entity ? edges(value, previous.shapeOutline) : clone(value);
 
     special.segmentList = (value, owner) => {
       if (owner !== entity) return clone(value);
 
       value.forEach((segment: any, index: number) => {
-        const target = previous!.segments[index];
+        const target = previous.segments[index];
 
         target.health = segment.health;
         edges(segment.shapeOutline, target.shapeOutline);
       });
 
-      return previous!.segments;
+      return previous.segments;
     };
   }
 

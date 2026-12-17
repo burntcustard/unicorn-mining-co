@@ -129,7 +129,7 @@ export class Contact {
   m_friction = 0;
   // Used when crawling contact graph when forming islands.
   m_islandFlag = false;
-  m_manifold: Manifold = new Manifold();
+  m_manifold = new Manifold();
   m_next: Contact | null = null;
   m_nodeA = new ContactEdge(this);
   m_nodeB = new ContactEdge(this);
@@ -149,9 +149,9 @@ export class Contact {
   p_radiusA = 0;
   p_radiusB = 0;
   p_type: ManifoldType = undefined;
-  v_K: Mat22 = new Mat22();
+  v_K = new Mat22();
   v_normal = Vec.create();
-  v_normalMass: Mat22 = new Mat22();
+  v_normalMass = new Mat22();
   v_pointCount = 0;
   // VelocityConstraint
   v_points = [new VelocityConstraintPoint(), new VelocityConstraintPoint()]; // [maxManifoldPoints];

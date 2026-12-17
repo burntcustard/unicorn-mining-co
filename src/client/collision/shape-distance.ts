@@ -18,8 +18,8 @@ const minimumSimplexMetric = 1e-9;
 
 // References the TOI inputs for one synchronous GJK query.
 export class DistanceInput {
-  proxyA!: Shape;
-  proxyB!: Shape;
+  proxyA: Shape;
+  proxyB: Shape;
   readonly transformA: TransformValue;
   readonly transformB: TransformValue;
 

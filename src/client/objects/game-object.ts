@@ -63,7 +63,7 @@ export class GameObject {
 
   add() {
     this.dead = false;
-    this.world?.entities.set(this.id, this as any);
+    this.world?.entities.set(this.id, this);
 
     this.collections.forEach((list) => {
       if (!list.includes(this)) list.push(this);
@@ -130,7 +130,7 @@ export class GameObject {
 
   remove() {
     this.dead = true;
-    const resident: GameObject | undefined = this.world?.entities.get(this.id);
+    const resident = this.world?.entities.get(this.id);
 
     if (resident === this) this.world.entities.delete(this.id);
 

@@ -876,8 +876,8 @@ impl Pirate {
         }
         let announcing = now + 1e-9 < self.state.attack_after;
         self.combat_dialog(enemy.is_some() && !announcing, now, catalog, environment);
-        // Hold the approach until a charged shot is possible on the first pass.
-        let preparing = announcing || (self.state.bounty && ship.weapon_charging);
+        let charging = self.state.bounty && ship.weapon_charging;
+        let preparing = announcing || charging;
         if let Some(enemy) = &enemy
             && !preparing
         {
@@ -938,7 +938,8 @@ impl Pirate {
                 velocity: target.motion.velocity,
                 target_id: target.id,
                 follow_distance: rules.follow_distance,
-                waiting: !state.following,
+                // Stay facing the hunter instead of starting a pass before the first shot.
+                waiting: !state.following || (charging && distance < rules.firing_distance),
                 ..Movement::default()
             }
         } else if state.activity == Activity::Pursuing {

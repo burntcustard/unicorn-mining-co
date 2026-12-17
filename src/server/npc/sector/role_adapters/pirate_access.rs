@@ -6,7 +6,7 @@ use crate::npc::roles::pirate::{
 };
 use crate::npc::sector::NpcPlayer;
 use crate::npc::sector::flight_context::AttackContextOptions;
-use crate::npc::sector::world_access::{WorldAccess, add_item};
+use crate::npc::sector::world_access::{WorldAccess, add_item, remove_mining_equipment};
 use crate::npc::shared::combat_flight::AttackOptions;
 use crate::npc::shared::combat_flight::attack_weapon;
 use crate::npc::shared::docking::DockingGuide;
@@ -222,6 +222,7 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
             self.spawn_ship(definition, properties, docked_to, |ship, world| {
                 ship.craft.object.hostile = true;
                 if let Some(index) = loadout {
+                    remove_mining_equipment(ship);
                     let modules = pirate::Bounty::equipment(definition, index, &world.catalog);
                     ship.fit_loadout(modules, &world.catalog, || world.ids.object())
                         .expect("validated bounty loadout");

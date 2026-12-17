@@ -9,9 +9,9 @@ window.addEventListener('vite:preloadError', checkForUpdate);
 
 type Gameplay = (typeof import('./gameplay'))['default'];
 let gameplay: Gameplay;
-const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!;
+const canvas = document.querySelector<HTMLCanvasElement>('#canvas');
 const skyCanvas =
-  document.querySelector<HTMLCanvasElement>('#background-canvas')!;
+  document.querySelector<HTMLCanvasElement>('#background-canvas');
 
 const loadGameplay = async () =>
   (gameplay ||= (await import('./gameplay')).default);
@@ -41,7 +41,7 @@ const renderSky = () => {
 
   background.renderBackground(
     skyCanvas,
-    skyCanvas.getContext('2d')!,
+    skyCanvas.getContext('2d'),
     (Math.min(innerWidth, innerHeight) / 1080) * resolution,
   );
 };

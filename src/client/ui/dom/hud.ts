@@ -62,8 +62,8 @@ export const createHud = ({
     .querySelector<HTMLElement>('[data-power-usage]')
     .style.setProperty('--ui-color', colors.red[2]);
   const mapCanvas = element.querySelector<HTMLCanvasElement>('.hud-map canvas');
-  const map = mapCanvas.getContext('2d', { willReadFrequently: true })!;
-  const mapPanel = mapCanvas.parentElement!;
+  const map = mapCanvas.getContext('2d', { willReadFrequently: true });
+  const mapPanel = mapCanvas.parentElement;
   const mapButton = mapPanel.querySelector<HTMLButtonElement>(
     '[command="--toggle"]',
   );
@@ -703,7 +703,7 @@ export const createHud = ({
             target instanceof Ship &&
             shipSpecsById.get(target.definitionId || 'mustang')?.name;
 
-          text('[data-kind]', model || targetKinds.get(target.kind!) || '');
+          text('[data-kind]', model || targetKinds.get(target.kind) || '');
           const price = target.price;
 
           text(

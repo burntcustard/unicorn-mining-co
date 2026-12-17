@@ -56,7 +56,7 @@ const uuidPattern =
 const hex = '0123456789abcdef';
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-export const isPlayerId = (value: string | null): value is string =>
+export const isPlayerId = (value: string | null) =>
   value !== null && uuidPattern.test(value);
 
 class ControlWriter {
@@ -738,7 +738,7 @@ export function decodeClientMessage(
               ? {
                   type: 'dock',
                   action: 'paint',
-                  paint: paint!,
+                  paint: paint,
                   ...(moduleId !== undefined && { moduleId }),
                   ...(mount !== undefined && { mount }),
                 }

@@ -37,7 +37,7 @@ function prepareSlice(deadline?: IdleDeadline) {
   let buffer: AudioBuffer | undefined;
 
   try {
-    const render = entry.pending!;
+    const render = entry.pending;
     const until = performance.now() + budget;
     let step = render.next();
 

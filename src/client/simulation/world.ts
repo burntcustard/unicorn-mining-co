@@ -20,9 +20,9 @@ export const createWorld = ({
 }: {
   seed?: number;
 } = {}): SimulationWorld => ({
-  entities: new Map<EntityId, GameObject>(),
+  entities: new Map(),
   nextEntityId: 1,
-  players: new Map<PlayerNumber, Player>(),
+  players: new Map(),
   random: createRandom(seed),
   tick: 0,
 });

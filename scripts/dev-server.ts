@@ -95,7 +95,13 @@ const sourceExtension = /\.(rs|ts|toml|lock)$/;
 
 const watchSourceTree = (directory: string) =>
   watch(directory, { recursive: true }, (_, filename) => {
-    if (filename && sourceExtension.test(filename)) scheduleRebuild();
+    if (
+      filename &&
+      !filename.endsWith('.test.ts') &&
+      sourceExtension.test(filename)
+    ) {
+      scheduleRebuild();
+    }
   });
 
 const watchServerSources = () => {

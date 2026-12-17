@@ -33,7 +33,7 @@ export default defineConfig(
                   purgeCSS({
                     content: [
                       'index.tsx',
-                      'src/client/**/*.{ts,tsx,svg}',
+                      'src/client/**/!(*.test).{ts,tsx,svg}',
                       'src/specs/**/*.ts',
                     ],
                     // Interaction states are supplied by the browser, not markup.

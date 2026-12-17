@@ -155,16 +155,16 @@ export class EntityState {
       this.cargoContents = entity.cargoContents.map((object, index) => {
         const sharedRandom = object.random === entity.random;
 
-        this.cargoSharedRandom![index] = +sharedRandom;
+        this.cargoSharedRandom[index] = +sharedRandom;
         const reusable =
           object instanceof Item ||
           (object instanceof Module && !object.segments);
-        let state = reusable && cargoStates.get(object as Item | Module);
+        let state = reusable && cargoStates.get(object);
 
         if (!state || !state.unchanged({ entity: object, sharedRandom })) {
           state = new EntityState(object);
 
-          if (reusable) cargoStates.set(object as Item | Module, state);
+          if (reusable) cargoStates.set(object, state);
         }
 
         // Shared RNG belongs to this checkpoint, not an unchanged stock item.
@@ -233,12 +233,12 @@ export class EntityState {
     );
 
     if (entity instanceof Craft) {
-      entity.segments = [...this.segments!];
+      entity.segments = [...this.segments];
       entity.cockpit = this.cockpit;
 
-      entity.cargoContents = this.cargoContents!.map((state, index) =>
+      entity.cargoContents = this.cargoContents.map((state, index) =>
         state.restore({
-          randomState: this.cargoSharedRandom![index]
+          randomState: this.cargoSharedRandom[index]
             ? this.randomState
             : undefined,
         }),

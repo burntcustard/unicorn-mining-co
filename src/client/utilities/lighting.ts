@@ -56,7 +56,7 @@ export const beginBeams = () => {
     game.canvas.before(canvas);
   }
 
-  beamPaint = canvas.getContext('2d')!;
+  beamPaint = canvas.getContext('2d');
   beamPaint.resetTransform();
   beamPaint.globalCompositeOperation = 'source-over';
   beamPaint.globalAlpha = 1;
@@ -226,7 +226,7 @@ const litFill = (
   light: number,
   shade: (along: number) => string,
 ) => {
-  const [middleX, middleY] = shape.middle!;
+  const [middleX, middleY] = shape.middle;
   const towardX = Math.cos(light) * shape.reach;
   const towardY = Math.sin(light) * shape.reach;
   const along = 0.5 - Math.cos(shape.facing - light) * 0.4;
@@ -320,7 +320,7 @@ export const drawDockingBayGlow = (
     const bottom =
       Math.max(...cache.map(([, y]) => y)) * game.scale + glowBlur * 2;
     const image = document.createElement('canvas');
-    const paint = image.getContext('2d')!;
+    const paint = image.getContext('2d');
 
     image.width = Math.ceil(right - left);
     image.height = Math.ceil(bottom - top);
@@ -346,11 +346,11 @@ export const drawDockingBayGlow = (
   }
 
   ctx.drawImage(
-    cache.image!,
-    cache.left!,
-    cache.top!,
-    cache.image!.width / game.scale,
-    cache.image!.height / game.scale,
+    cache.image,
+    cache.left,
+    cache.top,
+    cache.image.width / game.scale,
+    cache.image.height / game.scale,
   );
 
   ctx.restore();
@@ -405,7 +405,7 @@ export const drawBeam = ({
 
   if (!image) {
     const canvas = document.createElement('canvas');
-    const paint = canvas.getContext('2d')!;
+    const paint = canvas.getContext('2d');
 
     canvas.width = Math.ceil(reach * scale + padding * 2);
     canvas.height = Math.ceil(spread * 2 * scale + padding * 2);
@@ -444,7 +444,7 @@ export const drawBeam = ({
       .catch(() => {});
   }
 
-  const paint = combined ? beamPaint! : ctx;
+  const paint = combined ? beamPaint : ctx;
 
   paint.save();
 
@@ -585,7 +585,7 @@ export const revealBuriedItems = ({
 
       const paint = revealSurface.getContext('2d', {
         willReadFrequently: true,
-      })!;
+      });
 
       // Reuse the backing store as the beam changes shape and direction.
       if (width > revealSurface.width) {

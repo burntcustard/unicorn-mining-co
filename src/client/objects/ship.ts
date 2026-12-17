@@ -930,9 +930,9 @@ export class Ship extends Craft {
     });
 
     drillTips.forEach(({ contact, drillTip, target }) => {
-      (drillTip.segment!.module as HornDrill).drill({
+      (drillTip.segment.module as HornDrill).drill({
         ship: this,
-        segment: drillTip.segment!,
+        segment: drillTip.segment,
         target,
         position: contact.point,
         events,
@@ -1307,7 +1307,7 @@ export class Ship extends Craft {
       },
       ready: new Map(
         this.modules
-          .filter((module): module is Weapon => module instanceof Weapon)
+          .filter((module) => module instanceof Weapon)
           .map((module) => [
             module,
             module.chargeCooldown <= 1e-9 &&

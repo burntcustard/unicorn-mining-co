@@ -10,7 +10,7 @@ const pieces = new WeakMap<
  * use the enclosing segment, while narrow-phase tests use each exact piece.
  */
 export const hullColliders = (collider: Collider): Collider[] => {
-  const segment = collider.segment!;
+  const segment = collider.segment;
   const source = segment.collisionParts as number[][][] | undefined;
 
   if (!source) return [collider];

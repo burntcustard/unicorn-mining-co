@@ -138,7 +138,7 @@ export const renderSurface = ({
         layer,
         software,
         canvas,
-        ctx: canvas.getContext('2d', { willReadFrequently: software })!,
+        ctx: canvas.getContext('2d', { willReadFrequently: software }),
         scale: 0,
         seen: false,
       };
@@ -161,7 +161,7 @@ export const renderSurface = ({
     const pool = pools.get(layer * 2 + +surface.software);
     const index = pool?.indexOf(surface) ?? -1;
 
-    if (index >= 0) pool!.splice(index, 1);
+    if (index >= 0) pool.splice(index, 1);
   }
 
   const { canvas, ctx: paint } = surface;

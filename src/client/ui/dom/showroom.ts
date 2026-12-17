@@ -6,11 +6,14 @@ import { drawMissionAsteroids } from './mission-asteroids';
 import shipPreview from './ship-preview';
 
 const showroom = new Map<ShipId, Ship>();
-const transports = new Map<ShipId, Ship>();
+const missionShips = new Map<ShipId, Ship>();
 
 export const showroomShip = (id: ShipId, missionKind?: string) => {
-  const transport = missionKind === 'ambush' || missionKind === 'escort';
-  const cache = transport ? transports : showroom;
+  const omitMiningEquipment =
+    missionKind === 'ambush' ||
+    missionKind === 'escort' ||
+    missionKind === 'bounty';
+  const cache = omitMiningEquipment ? missionShips : showroom;
   let ship = cache.get(id);
 
   if (!ship) {
@@ -19,7 +22,9 @@ export const showroomShip = (id: ShipId, missionKind?: string) => {
     for (const { mount, module } of shipSpecsById.get(id).initialLoadout) {
       const Type = moduleTypesById.get(module);
 
-      if (transport && (Type === HornDrill || Type === SearchLight)) continue;
+      if (omitMiningEquipment && (Type === HornDrill || Type === SearchLight)) {
+        continue;
+      }
 
       ship.fit(new Type(), ship.mounts[mount]);
     }

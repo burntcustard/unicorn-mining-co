@@ -586,7 +586,7 @@ const runsOf = ({ rays: fan }: Beam) => {
       last.hit === complete.hit &&
       joins(complete.hit, last.out.face, complete.out.face)
     ) {
-      runs.at(-1)!.push(complete);
+      runs.at(-1).push(complete);
     } else {
       runs.push([complete]);
     }
@@ -655,9 +655,8 @@ export const filteredPaths = ({ rays: fan }: Beam) => {
 
   const finish = () => {
     if (run.length) {
-      const color = run[0].filterColor!;
-      let path = paths.get(color);
-      let near = run.map((ray) => ray.filterAt!);
+      const color = run[0].filterColor;
+      let near = run.map((ray) => ray.filterAt);
       let far = run.map((ray) => ray.at);
 
       if (run.length === 1) {
@@ -689,8 +688,7 @@ export const filteredPaths = ({ rays: fan }: Beam) => {
         far = edges(far[0]);
       }
 
-      if (!path) paths.set(color, (path = createPath()));
-      path.addPath(strip(near, far));
+      paths.getOrInsertComputed(color, createPath).addPath(strip(near, far));
     }
 
     run = [];
@@ -767,10 +765,7 @@ const interiorOf = (beam: Beam) => {
     }
 
     if (rock) {
-      const polygons = slices.get(rock.object.id) || [];
-
-      polygons.push(...strips);
-      slices.set(rock.object.id, polygons);
+      slices.getOrInsertComputed(rock.object.id, () => []).push(...strips);
     }
   });
 
@@ -1063,7 +1058,7 @@ const spectrumOf = (beam: Beam) => {
       const finish = () => {
         if (filtered.length > 1) {
           result.bands.push({
-            color: filtered[0].filterColor!,
+            color: filtered[0].filterColor,
             from: root,
             to: tip,
             fade: Math.max(0, 1 - fades / length),
@@ -1219,8 +1214,8 @@ const canCombine = (first: CompleteRay[], second: CompleteRay[]) => {
   if (
     Vec.dot(firstAway, secondAway) < sameDirection ||
     Vec.dot(firstInto, secondInto) < sameDirection ||
-    ![first[0], first.at(-1)!].some((a) =>
-      [second[0], second.at(-1)!].some((b) =>
+    ![first[0], first.at(-1)].some((a) =>
+      [second[0], second.at(-1)].some((b) =>
         joins(first[0].hit, a.out.face, b.out.face),
       ),
     )
@@ -1285,9 +1280,7 @@ const combineSpectra = (sources: SpectrumSource[]): SpectrumSource[] => {
   const byAsteroid = new Map<number, number[]>();
 
   sheets.forEach(([source, run, rock], index) => {
-    let nearby = byAsteroid.get(rock.id);
-
-    if (!nearby) byAsteroid.set(rock.id, (nearby = []));
+    const nearby = byAsteroid.getOrInsertComputed(rock.id, () => []);
 
     nearby.forEach((other) => {
       const [otherSource, otherRun] = sheets[other];
@@ -1310,9 +1303,7 @@ const combineSpectra = (sources: SpectrumSource[]): SpectrumSource[] => {
 
   sheets.forEach(([source, run, rock], index) => {
     const key = root(index);
-    let group = grouped.get(key);
-
-    if (!group) grouped.set(key, (group = []));
+    const group = grouped.getOrInsertComputed(key, () => []);
     const [reference, first] = group[0] || [];
 
     group.push([
@@ -1331,7 +1322,7 @@ const combineSpectra = (sources: SpectrumSource[]): SpectrumSource[] => {
 
     if (group.length > 1) {
       const axis = Vec.normalize(
-        Vec.subtract(first.at(-1)!.out.at, first[0].out.at),
+        Vec.subtract(first.at(-1).out.at, first[0].out.at),
       );
 
       rays.sort((a, b) => Vec.dot(a.out.at, axis) - Vec.dot(b.out.at, axis));
@@ -1392,11 +1383,11 @@ export const endSpectra = (ctx: CanvasRenderingContext2D) => {
 
   combineSpectra(sources).forEach(([lamp, beam, pose]) => {
     const count = counts.get(lamp) || 0;
-    const keys = spectrumKeys.get(lamp) || [];
+    const keys = spectrumKeys.getOrInsertComputed(lamp, () => []);
     const key = count ? (keys[count] ||= {}) : lamp;
 
     counts.set(lamp, count + 1);
-    spectrumKeys.set(lamp, keys);
+
     ctx.save();
     ctx.translate(pose.position.x, pose.position.y);
     ctx.rotate(pose.rotation);

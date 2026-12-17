@@ -39,7 +39,7 @@ const renderShip = ({
   zIndex?: RenderingLayer;
   glow?: boolean;
 }) => {
-  const ctx = target.getContext('2d')!;
+  const ctx = target.getContext('2d');
   const previousContext = game.ctx,
     previousScale = game.scale;
   const all = ship.segments;
@@ -265,8 +265,8 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
     const isSelected = (segment: Segment) =>
       segment === selected || segment.mount?.hull === selected;
 
-    const full = buffer.getContext('2d')!;
-    const visible = selection.getContext('2d')!;
+    const full = buffer.getContext('2d');
+    const visible = selection.getContext('2d');
     const groups = [false, true].map((focused) =>
       ship.segments.filter(
         (segment) =>
@@ -301,7 +301,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
         renderShip({ target: layer, ship, segments, scale, zIndex });
 
         if (inside && zIndex === renderingLayers.shipHull) {
-          const context = layer.getContext('2d')!;
+          const context = layer.getContext('2d');
 
           context.globalCompositeOperation = 'destination-out';
           context.drawImage(insideMask, 0, 0);
@@ -329,7 +329,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
 
     // Add the visible selection's other half without building up opacity at
     // overlaps between unselected parts or exposing covered module geometry.
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
 
     ctx.clearRect(0, 0, width, height);
     ctx.globalAlpha = 0.5;
@@ -352,7 +352,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
       if (thumbnails.get(target) !== '') {
         thumbnails.set(target, '');
         clearItemThumbnail(target);
-        target.getContext('2d')!.clearRect(0, 0, target.width, target.height);
+        target.getContext('2d').clearRect(0, 0, target.width, target.height);
       }
 
       return;
@@ -391,7 +391,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
       y = (size - height * scale) / 2 - top * scale;
 
     if (outline) {
-      const ctx = target.getContext('2d')!;
+      const ctx = target.getContext('2d');
 
       ctx.strokeStyle = color;
       ctx.lineWidth = size / target.clientWidth;
@@ -496,7 +496,7 @@ const createShipPreview = (canvas: HTMLCanvasElement) => {
           ship.moduleStates = states;
         } else if (!saved) {
           mustang.initialLoadout.forEach(({ module, mount }) => {
-            const Type = moduleTypesById.get(module)!;
+            const Type = moduleTypesById.get(module);
 
             ship.fit(new Type(), ship.mounts[mount]);
           });
@@ -843,7 +843,7 @@ const itemThumbnail = (
     return;
   }
 
-  const ctx = target.getContext('2d')!;
+  const ctx = target.getContext('2d');
   const previousContext = game.ctx,
     previousScale = game.scale;
 

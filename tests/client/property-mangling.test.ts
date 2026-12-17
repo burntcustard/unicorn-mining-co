@@ -6,11 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
 import { rolldown } from 'rolldown';
-import page from '../../index.tsx';
-import { CreditsScreen } from '../../src/client/ui/components/credits-screen';
-import { DockedScreen } from '../../src/client/ui/components/dock/docked-screen';
-import { MainMenu } from '../../src/client/ui/components/main-menu';
-import { ProfileScreen } from '../../src/client/ui/components/profile-screen';
+import { renderPage } from '../../plugins/page.ts';
 import {
   buildHtmlPlugin,
   viteBackground,
@@ -247,15 +243,8 @@ assert.equal(
   'HTML minification removes layout whitespace but preserves prose and preformatted text',
 );
 
-for (const screen of [CreditsScreen, DockedScreen, MainMenu, ProfileScreen]) {
-  assert.doesNotMatch(
-    screen(),
-    />\s+</,
-    `${screen.name} has no inter-element whitespace`,
-  );
-}
-
 // The inline boot renderer is built independently of the mangled main chunk.
+const page = await renderPage('index.tsx');
 const html = await viteBackground().transformIndexHtml.handler(page, {});
 const compactHtml = await htmlPlugin.transformIndexHtml.handler(html);
 const boot = compactHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];

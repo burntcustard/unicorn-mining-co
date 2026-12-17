@@ -6,10 +6,15 @@ description: Apply Unicorn Mining Co.'s local source-style conventions when writ
 # Code style
 
 - Use TypeScript (`.ts`) for authored scripts and tests.
-
+- Use modern features supported by the TypeScript version in `package.json`
+  when they make code shorter or clearer.
+- Prefer inference for type predicates, class fields, callback parameters,
+  and generic arguments. Keep annotations that preserve narrowing, prevent
+  implicit `any`, or clarify a public API.
+- Avoid redundant type assertions and non-null assertions. Use a runtime
+  check when a missing value needs handling.
 - Use American English (`en-US`) in game text, identifiers, comments, tests, and
   documentation. Specify `en-US` for locale-sensitive formatting.
-
 - Specify visual alpha as a number from 0 to 1, including glow stops and
   `fillAlpha`. Use `withAlpha` from `src/client/utilities/color` when a canvas
   color needs opacity; do not append hex alpha digits to color strings.
@@ -17,7 +22,6 @@ description: Apply Unicorn Mining Co.'s local source-style conventions when writ
 - Use seconds for CSS transition and animation durations and delays.
 - Specify JavaScript visual effect durations, delays and fade durations in
   milliseconds. Convert frame seconds to milliseconds at the effect update boundary.
-
 - Prefer native array methods such as `filter`, `map`, `find`, `some`, and
   `includes` over one-off collection helpers. Use `filter` for removals when
   replacing the array is safe; preserve shared array identity with native

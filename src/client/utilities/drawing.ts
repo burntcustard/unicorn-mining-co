@@ -69,10 +69,7 @@ export const shapePath = (points: number[][], unclosed = false) => {
   unclosed || path.closePath();
 
   if (Object.isFrozen(points)) {
-    const entries = paths.get(points) || [];
-
-    entries[index] = path;
-    paths.set(points, entries);
+    paths.getOrInsertComputed(points, () => [])[index] = path;
   }
 
   return path;

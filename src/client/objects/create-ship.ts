@@ -44,10 +44,10 @@ export const createPlayerShip = (
   const ship = createShip(world, properties);
 
   shipSpecsById
-    .get(properties.shipType ?? 'mustang')!
+    .get(properties.shipType ?? 'mustang')
     .initialLoadout.forEach(({ mount, module, shades }) => {
       ship.fit(
-        new (moduleTypesById.get(module)!)({ ...(shades && { shades }) }),
+        new (moduleTypesById.get(module))({ ...(shades && { shades }) }),
         ship.mounts[mount],
       );
     });

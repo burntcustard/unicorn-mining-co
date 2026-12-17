@@ -107,5 +107,5 @@ export const moduleTypesById = new Map<ModuleId, typeof Module>(
     ThrustBooster,
   ].map((Type) => [Type.definitionId, Type]),
 );
-export const moduleTypes = moduleIds.map((id) => moduleTypesById.get(id)!);
-export const PowerPlant2E = moduleTypesById.get('powerPlant2E')!;
+export const moduleTypes = moduleIds.map((id) => moduleTypesById.get(id));
+export const PowerPlant2E = moduleTypesById.get('powerPlant2E');

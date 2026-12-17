@@ -36,7 +36,7 @@ const roundPoint = ([x, y]: number[]) => [round(x), round(y)];
 
 const withoutCollinearPoints = (shapeOutline: number[][]) =>
   shapeOutline.filter((point, index) => {
-    const before = shapeOutline.at(index - 1)!;
+    const before = shapeOutline.at(index - 1);
     const next = shapeOutline[(index + 1) % shapeOutline.length];
 
     return (
@@ -229,7 +229,7 @@ const shapeOutlinesFromMarked = (segments: AsteroidSegment[]) => {
   const shapeOutlines: number[][][] = [];
 
   while (outer.length) {
-    const first = outer.shift()!;
+    const first = outer.shift();
     const shapeOutline = [first.from];
     let edge = first;
 
@@ -299,11 +299,11 @@ const detachSegment = ({
 }) => {
   const detached = [
     asteroidSegment,
-    ...asteroid.segments!.filter(
+    ...asteroid.segments.filter(
       (candidate) => candidate !== asteroidSegment && candidate.health < 1,
     ),
   ];
-  const remaining = asteroid.segments!.filter(
+  const remaining = asteroid.segments.filter(
     (candidate) => !detached.includes(candidate),
   );
   const groups = [
@@ -1075,7 +1075,7 @@ export class Asteroid extends GameObject {
       if (locked) {
         this.lockGeometry();
         // The private contents array keeps the cache identity across cutting.
-        lockedSegments.get(this.segmentList)!.source = contents;
+        lockedSegments.get(this.segmentList).source = contents;
       }
     }
 

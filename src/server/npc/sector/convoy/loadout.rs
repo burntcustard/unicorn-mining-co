@@ -1,17 +1,7 @@
 //! Only new convoys receive their full equipment and cargo.
 
-use super::{Difficulty, Ship, World, add_item, mission};
+use super::{Difficulty, Ship, World, add_item, mission, remove_mining_equipment};
 use crate::specs::InitialModule;
-
-pub(super) fn remove_mining_equipment(ship: &mut Ship) {
-    for index in 0..ship.craft.mounts.len() {
-        if let Some(module) = &ship.craft.mounts[index].module
-            && matches!(module.spec.behavior.as_str(), "hornDrill" | "searchLight")
-        {
-            ship.fit(index, None);
-        }
-    }
-}
 
 pub(super) fn transport(
     ship: &mut Ship,

@@ -7,8 +7,8 @@ import { Fixture } from '../physics/fixture';
  * The broad-phase tracks moved fixtures and queries their spatial grid.
  */
 export class BroadPhase {
-  m_callback: (userDataA: any, userDataB: any) => void;
-  m_grid: SpatialGrid<Fixture> = new SpatialGrid<Fixture>();
+  m_callback: (a: Fixture, b: Fixture) => void;
+  m_grid = new SpatialGrid<Fixture>();
   m_moveBuffer: SpatialProxy<Fixture>[] = [];
   m_queryProxy: SpatialProxy<Fixture>;
   queryCallback = (proxyId: SpatialProxy<Fixture>): boolean => {
@@ -99,9 +99,7 @@ export class BroadPhase {
   /**
    * Update the pairs. This results in pair callbacks. This can only add pairs.
    */
-  updatePairs(
-    addPairCallback: (userDataA: Fixture, userDataB: Fixture) => void,
-  ): void {
+  updatePairs(addPairCallback: BroadPhase['m_callback']): void {
     this.m_callback = addPairCallback;
 
     // Perform grid queries for all moving proxies.

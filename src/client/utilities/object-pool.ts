@@ -9,7 +9,7 @@ export class Pool<T> {
   private readonly options: PoolOptions<T>;
 
   allocate(): T {
-    return this.items.length > 0 ? this.items.shift()! : this.options.create();
+    return this.items.length > 0 ? this.items.shift() : this.options.create();
   }
 
   constructor(options: PoolOptions<T>) {

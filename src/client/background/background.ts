@@ -249,7 +249,7 @@ const slideLayers = (canvas: HTMLCanvasElement, offsets: number[][]) => {
       layer.className = 'background-layer';
       layer.style.opacity = canvas.style.opacity;
       requestAnimationFrame(() => (layer.style.opacity = ''));
-      return { canvas: layer, ctx: layer.getContext('2d')!, left: 0, top: 0 };
+      return { canvas: layer, ctx: layer.getContext('2d'), left: 0, top: 0 };
     });
 
     canvas.after(...layers.map((layer) => layer.canvas));

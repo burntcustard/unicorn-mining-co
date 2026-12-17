@@ -14,7 +14,7 @@ import { PredictionManager } from '${process.cwd()}/src/client/prediction/predic
 import { cloneEntity } from '${process.cwd()}/src/client/simulation/world-state.ts';
 import { createWorld, addEntity } from '${process.cwd()}/src/client/simulation/world.ts';
 import { diamond as diamondSpec, itemTypes, message as messageSpec } from '${process.cwd()}/src/specs/items/index.ts';
-import { Autogun, CargoHatch, HornDrill, PowerPlant, PowerPlant2E, ShieldGenerator, ShieldGeneratorMd, ThrusterSingleMd, thrusters, moduleTypes } from '${process.cwd()}/src/client/objects/modules/index.ts';
+import { Autogun, CargoHatch, HornDrill, PowerPlant, PowerPlant2E, SearchLight, ShieldGenerator, ShieldGeneratorMd, ThrusterSingleMd, thrusters, moduleTypes } from '${process.cwd()}/src/client/objects/modules/index.ts';
 import { Item } from '${process.cwd()}/src/client/objects/item.ts';
 
 import { setCraftActionDispatcher } from '${process.cwd()}/src/client/network/craft-actions.ts';
@@ -27,8 +27,20 @@ import { mustang } from '${process.cwd()}/src/specs/ships/mustang.ts';
 import { flight } from '${process.cwd()}/src/specs/control-ship.ts';
 import { fitsOf, cargoMenuEntriesOf, readyDelivery, tradePrice } from '${process.cwd()}/src/client/ui/docked-model.ts';
 import { tradeKey } from '${process.cwd()}/src/client/ui/components/dock/format.ts';
+import { showroomShip } from '${process.cwd()}/src/client/ui/dom/showroom.ts';
 import { missionState } from '${process.cwd()}/src/client/network/mission-actions.ts';
 import { applyCraftAction } from '${process.cwd()}/src/client/network/craft-actions.ts';
+
+for (const [id, kind] of [
+  ['mustang', 'bounty'], ['arrow', 'bounty'], ['kestrel', 'ambush'], ['kestrel', 'escort'],
+]) {
+  const mission = showroomShip(id, kind);
+  const stock = showroomShip(id);
+  for (const Tool of [HornDrill, SearchLight]) {
+    assert(!mission.modules.some(module => module instanceof Tool), kind + ' preview omits mining equipment');
+    assert(stock.modules.some(module => module instanceof Tool), id + ' showroom keeps stock equipment');
+  }
+}
 
 // Reward lookup must not depend on the palette object's enumeration order.
 const redShades = colors.red;

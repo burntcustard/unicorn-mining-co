@@ -87,7 +87,7 @@ export class FramePrediction {
       this.dueShots = [];
       this.pendingShots = [];
       this.world.entities.clear();
-      this.world.players = new Map([[playerNumber, { ...player! }]]);
+      this.world.players = new Map([[playerNumber, { ...player }]]);
       this.world.tick = world.tick;
       this.world.nextEntityId = world.nextEntityId;
       this.world.random.state = world.random.state;
@@ -112,7 +112,7 @@ export class FramePrediction {
       [...world.entities.values()]
         .filter((entity) => entity.localMovementParent)
         .forEach((entity) => {
-          this.world.entities.get(entity.id)!.localMovementParent =
+          this.world.entities.get(entity.id).localMovementParent =
             this.world.entities.get(
               (entity.localMovementParent as GameObject).id,
             );
@@ -136,7 +136,7 @@ export class FramePrediction {
       ) {
         // A newly copied world already is the start checkpoint. Only resampling
         // a previously solved endpoint needs to rewind mechanics first.
-        if (!fresh) restoreWorld({ world: this.world, state: this.state! });
+        if (!fresh) restoreWorld({ world: this.world, state: this.state });
 
         this.pendingShots = [];
 
@@ -238,8 +238,8 @@ export class FramePrediction {
 
       if (dt < simulationStep) {
         this.world.entities.forEach((entity) => {
-          const from = this.state!.entities.get(entity.id);
-          const to = this.endpoint!.get(entity.id)!;
+          const from = this.state.entities.get(entity.id);
+          const to = this.endpoint.get(entity.id);
 
           if (!from) return;
 
@@ -266,14 +266,14 @@ export class FramePrediction {
         });
       } else {
         this.world.entities.forEach((entity) => {
-          const to = this.endpoint!.get(entity.id)!;
+          const to = this.endpoint.get(entity.id);
 
           Vec.set(entity.position, to.position);
           entity.rotation = to.rotation;
         });
       }
     } else {
-      if (!fresh) restoreWorld({ world: this.world, state: this.state! });
+      if (!fresh) restoreWorld({ world: this.world, state: this.state });
       this.endpoint = undefined;
       this.pendingShots = [];
     }
@@ -342,9 +342,9 @@ export class FramePrediction {
         const end = angles?.get(module.id);
         const before =
           end !== undefined &&
-          this.state!.entities.get(entity.id)?.moduleStates?.find(
-            (state) => state.id === module.id,
-          );
+          this.state.entities
+            .get(entity.id)
+            ?.moduleStates?.find((state) => state.id === module.id);
 
         if (end !== undefined && before) {
           const start = before.aimRotation ?? 0;

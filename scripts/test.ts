@@ -29,11 +29,6 @@ const testOrder = new Map(
   ].map((file, index) => [file, index]),
 );
 
-const testFiles = readdirSync('tests', { recursive: true, encoding: 'utf8' })
-  .filter((file) => file.endsWith('.test.ts'))
-  .map((file) => join('tests', file))
-  .sort();
-
 const rustFixtures = new Map([
   ['tests/client/beam-visibility.test.ts', 'beam_visibility_fixture'],
   ['tests/client/projectile-prediction.test.ts', 'projectile_prediction'],
@@ -53,21 +48,31 @@ const {
   allowPositionals: true,
 });
 
-let files = testFiles;
+const suites = ['integration', 'production', 'fixtures', 'standalone'];
 
-if (suite !== undefined) {
-  if (!['production', 'fixtures', 'standalone'].includes(suite)) {
-    throw new Error('Choose --suite production, fixtures, or standalone');
-  }
-
-  if (requested.length) {
-    throw new Error('Choose a suite or individual tests');
-  }
-
-  files = testFiles.filter((file) => testSuite(file) === suite);
-} else if (requested.length) {
-  files = [...new Set(requested.flatMap(selectFiles))];
+if (suite !== undefined && !suites.includes(suite)) {
+  throw new Error(`Choose --suite ${suites.join(', ')}`);
 }
+
+if (suite && suite !== 'integration' && requested.length) {
+  throw new Error('Choose a suite or individual tests');
+}
+
+const testFiles = readdirSync('tests', { recursive: true, encoding: 'utf8' })
+  .filter((file) => file.endsWith('.test.ts'))
+  .map((file) => join('tests', file))
+  .filter((file) => {
+    if (!suite) return true;
+
+    return suite === 'integration'
+      ? testSuite(file) !== 'standalone'
+      : testSuite(file) === suite;
+  })
+  .sort();
+
+const files = requested.length
+  ? [...new Set(requested.flatMap(selectFiles))]
+  : testFiles;
 
 const nodeFiles = files.sort(
   (a, b) =>
@@ -146,7 +151,9 @@ const examples = new Set(
 );
 
 const fullBuild =
-  suite === 'production' || (suite === undefined && !requested.length);
+  suite === 'production' ||
+  suite === 'integration' ||
+  (suite === undefined && !requested.length);
 
 if (skipBuild) {
   const artifacts = [
@@ -173,8 +180,7 @@ if (skipBuild) {
 
 if (examples.size) {
   await run(process.execPath, [
-    '--import',
-    './scripts/register-typescript.ts',
+    '--import=@oxc-node/core/register',
     'scripts/generate-example-modules.ts',
   ]);
   await run('cargo', [
@@ -214,10 +220,8 @@ if (nodeFiles.length) {
       files: nodeFiles,
       concurrency,
       execArgv: [
-        '--import',
-        './scripts/register-typescript.ts',
-        '--import',
-        './tests/support/local-storage.ts',
+        '--import=@oxc-node/core/register',
+        '--localstorage-file=:memory:',
       ],
       env: {
         ...process.env,

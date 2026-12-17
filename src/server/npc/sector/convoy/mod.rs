@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::role_adapters::pirate_access::{intercept_point, open_space};
-use super::world_access::{WorldAccess, add_item};
+use super::world_access::{WorldAccess, add_item, remove_mining_equipment};
 use super::{NpcWorld, SectorNpcs};
 use crate::game_session::GateAccess;
 use crate::npc::shared::docking::DockingGuide;
@@ -336,7 +336,7 @@ impl Convoy {
     pub(super) fn restore(&mut self, observer: i64, access: &mut WorldAccess<'_, '_>) {
         self.observer_id = observer;
         if let Some(ship) = access.live_ship_mut(self.ship_id) {
-            loadout::remove_mining_equipment(ship);
+            remove_mining_equipment(ship);
         }
         self.wing.retain_mut(|member| {
             let Some(ship) = access.live_ship_mut(member.id) else {
@@ -344,7 +344,7 @@ impl Convoy {
             };
             // On escort missions the wing contains attacking pirates.
             if self.ambush {
-                loadout::remove_mining_equipment(ship);
+                remove_mining_equipment(ship);
             }
             member.observer = ship.craft.object.player_number.unwrap();
             ship.craft.object.hostile = !self.ambush || self.combat;

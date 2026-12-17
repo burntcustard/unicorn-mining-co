@@ -78,7 +78,7 @@ export class SpatialGrid<T> {
   }
 
   destroyProxy(node: SpatialProxy<T>) {
-    const group = this.bodyGroups.get(node.owner)!;
+    const group = this.bodyGroups.get(node.owner);
 
     group.nodes.delete(node);
     this.dirty.add(group);
@@ -94,7 +94,7 @@ export class SpatialGrid<T> {
     node.aabb.lowerBound.y += Math.min(0, displacement.y * aabbMultiplier);
     node.aabb.upperBound.x += Math.max(0, displacement.x * aabbMultiplier);
     node.aabb.upperBound.y += Math.max(0, displacement.y * aabbMultiplier);
-    this.dirty.add(this.bodyGroups.get(node.owner)!);
+    this.dirty.add(this.bodyGroups.get(node.owner));
     return true;
   }
 
@@ -132,10 +132,7 @@ export class SpatialGrid<T> {
       group.cellIds = keys;
 
       keys.forEach((key) => {
-        let cell = this.gridCells.get(key);
-
-        if (!cell) this.gridCells.set(key, (cell = new Set()));
-        cell.add(group);
+        this.gridCells.getOrInsertComputed(key, () => new Set()).add(group);
       });
     });
 

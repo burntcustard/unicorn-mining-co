@@ -15,7 +15,7 @@ export const renderTargetPreview = (
   canvas.width = 128;
   canvas.height = 144;
   canvas.style.width = canvas.style.height = '100%';
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
 
   ctx.translate(64, 72);
   ctx.lineWidth = 3;

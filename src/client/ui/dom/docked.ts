@@ -1371,7 +1371,7 @@ const createDocked = () => {
     renameInput.value = ship.name;
     renameInput.select();
 
-    renameInput.form!.onsubmit = () => {
+    renameInput.form.onsubmit = () => {
       applyHangarAction('RENAME', ship.id, renameInput.value.trim());
       update();
     };

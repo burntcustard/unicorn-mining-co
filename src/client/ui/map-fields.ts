@@ -62,7 +62,7 @@ export const createMapFields = ({
               }
             : null;
 
-          if (cache.size >= 2048) cache.delete(cache.keys().next().value!);
+          if (cache.size >= 2048) cache.delete(cache.keys().next().value);
           cache.set(key, marker);
         }
 

@@ -170,7 +170,7 @@ const surfacesOf = (body: Body) => {
     let shape: Surface['shape'];
 
     if (outline) {
-      shape = polygons.get(outline)!;
+      shape = polygons.get(outline);
 
       if (!shape || shape.m_radius !== collisionMargin) {
         if (!hasCollisionArea(outline)) continue;
@@ -352,7 +352,7 @@ export const updateAutogunShells = ({
     if (shell.age < shell.duration) {
       if (elapsed > 0) moveShell(shell, elapsed);
     } else {
-      shells[index] = shells.at(-1)!;
+      shells[index] = shells.at(-1);
       shells.pop();
       spareShells.push(shell);
     }

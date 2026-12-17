@@ -7,13 +7,10 @@ use std::process::Command;
 fn main() -> Result<(), Box<dyn Error>> {
     for source in [
         "../../package-lock.json",
-        "../../scripts/register-typescript.ts",
         "../../scripts/generate-rust-catalog.ts",
         "../../scripts/server-spec-catalog.ts",
         "../specs",
-        "../client",
     ] {
-        // Spec geometry also uses shared TypeScript utilities under src.
         println!("cargo:rerun-if-changed={source}");
     }
 
@@ -28,8 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let status = Command::new("node")
         .current_dir(project)
         .args([
-            "--import",
-            "./scripts/register-typescript.ts",
+            "--import=@oxc-node/core/register",
             "scripts/generate-rust-catalog.ts",
         ])
         .arg(output)

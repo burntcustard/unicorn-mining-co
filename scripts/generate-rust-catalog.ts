@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { globSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { catalogJson, numericConstants } from './server-spec-catalog';
 
@@ -6,6 +6,11 @@ const directory = process.argv[2];
 
 if (!directory) {
   throw new Error('An output directory is required');
+}
+
+// Specs import client geometry. Watching the whole directory also rebuilds Rust on test edits.
+for (const file of globSync('src/client/**/!(*.test).{ts,tsx}')) {
+  console.log(`cargo:rerun-if-changed=../../${file}`);
 }
 
 const constants = Object.entries(numericConstants)

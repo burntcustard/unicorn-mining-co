@@ -44,7 +44,7 @@ const powerPlantDisplayOrder: readonly ModuleId[] = [
 
 const outfittingModuleTypes = [
   ...new Set([...powerPlantDisplayOrder, ...moduleTypesById.keys()]),
-].map((id) => moduleTypesById.get(id)!);
+].map((id) => moduleTypesById.get(id));
 
 export const cargoMenuEntriesOf = (
   craft: Pick<Ship, 'kind' | 'cargoContents'>,
@@ -83,7 +83,7 @@ export const fitsOf = (ship: Ship, mount: Mount) => {
   });
 
   moduleRows.set(ship, ids);
-  const rows = ids.map((id) => modulesById.get(id)!);
+  const rows = ids.map((id) => modulesById.get(id));
 
   return outfittingModuleTypes
     .filter((type) => mount.fits.includes(type))

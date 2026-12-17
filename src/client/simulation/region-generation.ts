@@ -574,10 +574,8 @@ export const generateRegion = ({
   candidates.forEach((asteroid) => {
     const { x, y } = cell(asteroid);
     const key = `${x},${y}`;
-    const bucket = buckets.get(key) || [];
 
-    bucket.push(asteroid);
-    buckets.set(key, bucket);
+    buckets.getOrInsertComputed(key, () => []).push(asteroid);
   });
 
   return structuredClone({

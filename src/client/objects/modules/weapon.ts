@@ -176,7 +176,7 @@ export class Weapon extends Module {
         rotation: this.aimRotation,
       });
 
-      previous[0] = deadline!;
+      previous[0] = deadline;
     }
 
     previous[1] = tick;

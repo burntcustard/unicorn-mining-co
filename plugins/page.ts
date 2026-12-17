@@ -3,6 +3,13 @@ import { posix } from 'node:path';
 import type { Plugin } from 'vite';
 import { compileUi } from './ui-tsx.ts';
 
+export async function renderPage(source: string) {
+  const code = compileUi(await readFile(source, 'utf8'), source);
+  const page = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+
+  return '<!doctype html>' + page.default;
+}
+
 /**
  * Give Vite a normal HTML entry without shipping a renderer to the browser.
  * Each index.tsx is a self-contained document with a default export.
@@ -10,15 +17,6 @@ import { compileUi } from './ui-tsx.ts';
 export function pagePlugin(): Plugin {
   let entry: string;
   let source: string;
-
-  async function render() {
-    const code = compileUi(await readFile(source, 'utf8'), source);
-    const page = await import(
-      `data:text/javascript,${encodeURIComponent(code)}`
-    );
-
-    return '<!doctype html>' + page.default;
-  }
 
   return {
     name: 'tsx-page',
@@ -33,7 +31,7 @@ export function pagePlugin(): Plugin {
     load(id) {
       if (id !== entry) return;
       this.addWatchFile(source);
-      return render();
+      return renderPage(source);
     },
     configureServer(server) {
       // Run after Vite's SPA fallback has resolved the request to /index.html.
@@ -44,7 +42,7 @@ export function pagePlugin(): Plugin {
           try {
             const html = await server.transformIndexHtml(
               '/index.html',
-              await render(),
+              await renderPage(source),
             );
 
             response.setHeader('Content-Type', 'text/html; charset=utf-8');

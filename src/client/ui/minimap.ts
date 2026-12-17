@@ -109,7 +109,7 @@ export const renderMinimap = ({
       ('dead' in object && object.dead) ||
       ('buried' in object && object.buried) ||
       ('dockedTo' in object && object.dockedTo) ||
-      !targetKinds.has(object.kind!)
+      !targetKinds.has(object.kind)
     ) {
       return;
     }

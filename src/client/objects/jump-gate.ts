@@ -74,7 +74,7 @@ export class JumpGate extends Portal {
         collides: true,
         position: Vec.create(),
         localPosition: Vec.create(),
-        shapeOutline: (segment.points as number[][]).map(([x, y]: number[]) => [
+        shapeOutline: (segment.points as number[][]).map(([x, y]) => [
           x - segment.middle[0],
           y - segment.middle[1],
         ]),

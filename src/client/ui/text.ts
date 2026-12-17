@@ -93,7 +93,7 @@ export function renderText({
 
     if (cached.text !== displayText) {
       const image = cached.image || document.createElement('canvas');
-      const paint = image.getContext('2d', { willReadFrequently: true })!;
+      const paint = image.getContext('2d', { willReadFrequently: true });
       const alignment = (['left', 'center', 'right'] as const)[align + 1];
 
       // Measure on the bitmap so the visible canvas need not resolve fonts.
@@ -140,8 +140,8 @@ export function renderText({
     ctx.resetTransform();
     ctx.drawImage(
       cached.image,
-      Math.round(transform.e) + cached.left!,
-      Math.round(transform.f) + cached.top!,
+      Math.round(transform.e) + cached.left,
+      Math.round(transform.f) + cached.top,
     );
   } else {
     ctx.font = '16px Gemetric';

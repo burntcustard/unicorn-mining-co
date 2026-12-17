@@ -33,8 +33,8 @@ const v = Vec.create();
 const translation = Vec.create();
 
 const input: TOIInput = {
-  proxyA: undefined!,
-  proxyB: undefined!,
+  proxyA: undefined,
+  proxyB: undefined,
   sweepA: new Sweep(),
   sweepB: new Sweep(),
   tMax: 1,

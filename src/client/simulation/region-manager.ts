@@ -75,11 +75,9 @@ export class RegionManager {
         ...description.stations,
         ...description.wrecks,
       ].forEach(({ id }) => {
-        const owners =
-          this.descriptionOwners.get(id) || new Set<RegionDescription>();
-
-        owners.add(description);
-        this.descriptionOwners.set(id, owners);
+        this.descriptionOwners
+          .getOrInsertComputed(id, () => new Set())
+          .add(description);
       });
     }
 
@@ -234,11 +232,11 @@ export class RegionManager {
     }
 
     return positions.map((position, index) => {
-      const stations = this.queriedRegions!.stations[index];
+      const stations = this.queriedRegions.stations[index];
 
       return {
         asteroids: descriptionsWithin({
-          descriptions: this.queriedRegions!.asteroids[index],
+          descriptions: this.queriedRegions.asteroids[index],
           position,
           range: ranges.asteroid,
         }),
@@ -253,7 +251,7 @@ export class RegionManager {
           range: ranges.stationPhysics,
         }),
         wrecks: descriptionsWithin({
-          descriptions: this.queriedRegions!.wrecks[index],
+          descriptions: this.queriedRegions.wrecks[index],
           position,
           range: ranges.wreck,
         }),

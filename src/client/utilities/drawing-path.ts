@@ -27,7 +27,7 @@ export class DrawingPath extends NativePath {
     if (!this.contours.length) {
       this.moveTo(x, y);
     } else {
-      this.contours.at(-1)!.points.push([x, y]);
+      this.contours.at(-1).points.push([x, y]);
     }
 
     this.revision++;
@@ -35,7 +35,7 @@ export class DrawingPath extends NativePath {
   closePath() {
     if (this.native) super.closePath();
 
-    if (this.contours.length) this.contours.at(-1)!.closed = true;
+    if (this.contours.length) this.contours.at(-1).closed = true;
     this.revision++;
   }
   quadraticCurveTo(cx: number, cy: number, x: number, y: number) {
@@ -55,9 +55,9 @@ export class DrawingPath extends NativePath {
     this.circle = undefined;
 
     if (!this.contours.length) this.moveTo(point[2], point[3]);
-    const points = this.contours.at(-1)!.points;
+    const points = this.contours.at(-1).points;
 
-    points.push(...sampleCurve(points.at(-1)!, point, 16));
+    points.push(...sampleCurve(points.at(-1), point, 16));
 
     if (this.native) {
       if (point.length === 4) {
@@ -132,7 +132,7 @@ export class DrawingPath extends NativePath {
     if (!this.contours.length) {
       this.contours.push({ points, closed: Math.abs(turn) >= Math.PI * 2 });
     } else {
-      this.contours.at(-1)!.points.push(...points);
+      this.contours.at(-1).points.push(...points);
     }
 
     this.revision++;
