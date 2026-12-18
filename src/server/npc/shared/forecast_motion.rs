@@ -63,6 +63,16 @@ pub struct Prediction {
     pub velocity: Vector,
 }
 
+impl Prediction {
+    fn beats(&self, best: &Self) -> bool {
+        if self.safe == best.safe {
+            self.score > best.score + 0.001
+        } else {
+            self.safe
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PredictionOptions<'a> {
     pub obstacles: &'a [Obstacle],
@@ -90,7 +100,6 @@ struct ObstacleMotion {
 pub struct Predictor {
     pub(in crate::npc) ship: ShipMotion,
     pub(in crate::npc) rules: NpcMovement,
-    coast: bool,
     clearance: f64,
     drag: f64,
     angular_drag: f64,
@@ -118,7 +127,6 @@ impl Predictor {
         self.ship = ship;
         self.rules = rules;
         self.step = step;
-        self.coast = options.coast;
         self.clearance = options.radius + rules.clearance_distance * 0.5;
         self.drag = (-ship.drag * step).exp();
         self.angular_drag = (-ship.angular_drag * step).exp();
@@ -128,7 +136,16 @@ impl Predictor {
         self.motion
             .resize(steps * options.obstacles.len(), ObstacleMotion::default());
         self.path.resize(steps + 1, Vector::ZERO);
-        self.directions.resize(steps, Vector::ZERO);
+        // Once the ship coasts, drag still advances its path but its heading
+        // no longer affects the prediction.
+        let powered_steps = if options.coast {
+            (0..steps)
+                .take_while(|&index| index as f64 * step < rules.decision_interval)
+                .count()
+        } else {
+            steps
+        };
+        self.directions.resize(powered_steps, Vector::ZERO);
         for obstacle in options.obstacles {
             let mut limit = self.clearance;
             let initial_radius = obstacle.radius + limit;
@@ -171,7 +188,8 @@ impl Predictor {
 
     pub fn predict(&mut self, heading: f64, thrust: f64, turn: f64) -> Prediction {
         let prediction = self.project(heading, thrust, turn);
-        self.inspect(prediction)
+        self.inspect(prediction, 0.0, None)
+            .expect("an unopposed prediction always completes")
     }
 
     pub(in crate::npc) fn project(&mut self, heading: f64, thrust: f64, turn: f64) -> Prediction {
@@ -179,12 +197,11 @@ impl Predictor {
         let (mut position, mut velocity) = (self.ship.position, self.ship.velocity);
         self.path[0] = position;
         let dt = self.step;
-        let mut acceleration = self.ship.acceleration * thrust * dt;
-        for (index, &direction) in self.directions.iter().enumerate() {
-            if self.coast && index as f64 * dt >= self.rules.decision_interval {
-                acceleration = 0.0;
+        let acceleration = self.ship.acceleration * thrust * dt;
+        for (index, point) in self.path[1..].iter_mut().enumerate() {
+            if let Some(&direction) = self.directions.get(index) {
+                velocity = velocity.add_scaled(direction, acceleration);
             }
-            velocity = velocity.add_scaled(direction, acceleration);
             let mut kept = self.drag;
             let speed = velocity.length();
             if speed > self.ship.maximum_speed {
@@ -192,7 +209,7 @@ impl Predictor {
             }
             velocity = velocity * kept;
             position = position.add_scaled(velocity, dt);
-            self.path[index + 1] = position;
+            *point = position;
         }
         Prediction {
             position,
@@ -224,10 +241,19 @@ impl Predictor {
         }
     }
 
-    pub(in crate::npc) fn inspect(&self, mut prediction: Prediction) -> Prediction {
+    pub(super) fn inspect(
+        &self,
+        mut prediction: Prediction,
+        penalty: f64,
+        best: Option<&Prediction>,
+    ) -> Option<Prediction> {
         let (mut minimum, mut violation) = (f64::INFINITY, 0.0);
-        let mut safe = true;
-        for index in 0..self.directions.len() {
+        prediction.safe = true;
+        prediction.score = -penalty;
+        if best.is_some_and(|best| !prediction.beats(best)) {
+            return None;
+        }
+        for index in 0..self.path.len() - 1 {
             let offset = index * self.obstacles.len();
             let (previous, position) = (self.path[index], self.path[index + 1]);
             for (index, forecast) in self.obstacles.iter().enumerate() {
@@ -260,19 +286,21 @@ impl Predictor {
                 };
                 minimum = minimum.min(distance);
                 if distance < forecast.limit || blocked {
-                    safe = false;
+                    prediction.safe = false;
                     violation += 1.0_f64.max(forecast.limit - distance) * self.step;
+                }
+                // Clearance can only shrink, and a violation cannot be undone.
+                // A path still free of collisions always beats an unsafe one.
+                prediction.score =
+                    -0.0_f64.max(self.clearance + self.rules.clearance_distance - minimum) * 2.0
+                        - violation * 1000.0
+                        - penalty;
+                if best.is_some_and(|best| !prediction.beats(best)) {
+                    return None;
                 }
             }
         }
-        let mut score =
-            -0.0_f64.max(self.clearance + self.rules.clearance_distance - minimum) * 2.0;
-        if !safe {
-            score -= violation * 1000.0;
-        }
-        prediction.safe = safe;
-        prediction.score = score;
-        prediction
+        Some(prediction)
     }
 
     pub fn stopping_position(

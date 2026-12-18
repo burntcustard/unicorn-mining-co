@@ -1,8 +1,10 @@
-//! Bounded clearance-aware A* routes around clusters of terrain.
+//! Fly directly toward the destination and route around nearby obstructions.
 
 use crate::npc::shared::perception::{Obstacle, clear_segment};
 use crate::specs::NpcMovement;
 use crate::utilities::vector::Vector;
+
+const SECTION_LENGTH: f64 = 1800.0;
 
 #[derive(Clone, Copy)]
 pub struct RouteOptions {
@@ -140,7 +142,7 @@ impl RoutePlan {
             .map(|&point| (point - waypoint).normalized())
     }
 
-    /// Returns the visible destination or the next usable waypoint and whether a detour is active.
+    /// Return the destination or the next usable waypoint and whether a detour is active.
     pub fn waypoint(&mut self, options: RouteOptions, obstacles: &[Obstacle]) -> (Vector, bool) {
         let RouteOptions {
             position,
@@ -162,7 +164,16 @@ impl RoutePlan {
                     || obstacle.velocity.length_squared() < minimum_speed_squared
             })
             .chain(bypass.iter());
-        if clear_segment(position, target, radius, route_obstacles.clone(), true) {
+        // Check the whole approach in the last two sections. Farther out,
+        // steer toward the destination until a nearby obstacle needs a turn.
+        let offset = target - position;
+        let distance = offset.length();
+        let end = if self.points.is_empty() && distance > SECTION_LENGTH * 2.0 {
+            position.add_scaled(offset, 1400.0 / distance)
+        } else {
+            target
+        };
+        if clear_segment(position, end, radius, route_obstacles.clone(), true) {
             self.points.clear();
             self.partial = false;
             return (target, false);
@@ -190,7 +201,7 @@ impl RoutePlan {
             }
             self.target = target;
             self.tick = tick;
-            self.partial = position.distance(target) > 1800.0;
+            self.partial = distance > SECTION_LENGTH;
         }
         if self.points.is_empty() {
             return (position, true);
@@ -220,8 +231,8 @@ pub fn plan_route(
     obstacles: &[Obstacle],
 ) -> Vec<Vector> {
     let offset = target - from;
-    if offset.length() > 1800.0 {
-        target = from.add_scaled(offset.normalized(), 1800.0);
+    if offset.length() > SECTION_LENGTH {
+        target = from.add_scaled(offset.normalized(), SECTION_LENGTH);
     }
     let cell = radius.clamp(24.0, 48.0);
     let mut path = Vec::new();
@@ -308,9 +319,15 @@ fn grid_route(
         }
         passable[index] == 1
     };
+    let can_finish = |position, distance, escape| {
+        distance < cell * 2.0
+            && clear_segment(position, target, radius, nearby.iter().copied(), escape)
+    };
     let start = (-left - top * width) as usize;
     cost[start] = 0.0;
     let mut closest = from.distance(target);
+    let mut closest_possible = None;
+    let mut visited = 0;
     let mut best = start;
     let mut finished = false;
     let mut queue = RouteQueue(vec![RouteNode {
@@ -322,23 +339,51 @@ fn grid_route(
             continue;
         }
         closed[current] = true;
+        visited += 1;
         let position = point(current);
         let distance = position.distance(target);
         if distance < closest {
             best = current;
             closest = distance;
         }
-        if distance < cell * 2.0
-            && clear_segment(
-                position,
-                target,
-                radius,
-                nearby.iter().copied(),
-                current == start,
-            )
-        {
+        if can_finish(position, distance, current == start) {
             best = current;
             finished = true;
+            break;
+        }
+        // A destination inside the clearance margin can make A* exhaust the
+        // entire grid. Once the region that could improve our fallback is
+        // small compared with the search so far, check it just once.
+        if closest_possible.is_none() {
+            let span = (closest / cell).ceil().max(2.0) as isize;
+            if (span * 2 + 1).pow(2) <= visited {
+                let cx = (offset.x / cell).round() as isize - left;
+                let cy = (offset.y / cell).round() as isize - top;
+                let mut nearest = closest;
+                'rows: for y in (cy - span).max(0)..=(cy + span).min(height - 1) {
+                    for x in (cx - span).max(0)..=(cx + span).min(width - 1) {
+                        let index = (y * width + x) as usize;
+                        if closed[index] {
+                            continue;
+                        }
+                        let candidate = point(index);
+                        let gap = candidate.distance(target);
+                        if gap >= nearest.max(cell * 2.0) || !free(index) {
+                            continue;
+                        }
+                        // A longer detour can still finish via a cell farther
+                        // away than our closest point. Let A* find it.
+                        if can_finish(candidate, gap, false) {
+                            nearest = 0.0;
+                            break 'rows;
+                        }
+                        nearest = nearest.min(gap);
+                    }
+                }
+                closest_possible = Some(nearest);
+            }
+        }
+        if closest_possible.is_some_and(|gap| closest <= gap) {
             break;
         }
         let reach = if current == start { 4 } else { 1 };

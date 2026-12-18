@@ -49,8 +49,9 @@ impl SectorNpcs {
             },
         );
         let target = context.target.unwrap();
-        let in_range =
-            context.ship.position.distance(target.position) < catalog.module_specs["laser"].reach;
+        let offset = target.position - context.ship.position;
+        let in_range = offset.length() < catalog.module_specs["laser"].reach;
+        let closing = offset.dot(context.ship.velocity - target.velocity) > 0.0;
         let (thrust, turn, fire) = pilot.attack(
             context,
             target,
@@ -63,7 +64,9 @@ impl SectorNpcs {
             },
         );
         Input {
-            thrust,
+            // Coast while closing in laser range so the hunter can keep
+            // turning its fixed beams onto the pirate without rushing past.
+            thrust: if in_range && closing { 0.0 } else { thrust },
             turn,
             // Let the turret track while the fixed lasers turn toward the target.
             fire: fire || (in_range && ship.stored_power > ship.power_rates().capacity * 0.5),

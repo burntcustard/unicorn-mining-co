@@ -8,7 +8,6 @@ pub(crate) mod forecast_contact;
 pub(crate) mod forecast_motion;
 pub(crate) mod perception;
 pub(crate) mod pilot;
-pub(crate) mod route_pickup;
 pub(crate) mod route_waypoint;
 pub(crate) mod search_pattern;
 pub(crate) mod ship_status;

@@ -152,25 +152,19 @@ enum ForecastCourse<'a> {
     Hold { coast_after: f64 },
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::npc) struct PickupForecastLimit<'a> {
-    pub latest_catch: f64,
-    pub can_improve: &'a dyn Fn(&GameObject, f64, f64) -> bool,
-}
-
 pub struct ContactPrediction {
     pub safe: bool,
     pub collision_damage: f64,
     pub projectile_hit: bool,
     pub arrived: bool,
-    pub(in crate::npc) initial_input_failure_time: Option<f64>,
     pub seconds: f64,
-    pub distance: f64,
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub closest_distance: f64,
     pub(in crate::npc) closest_centers: f64,
     pub pickup_impact: f64,
     loose_ore_impact: f64,
     pub(in crate::npc) ore_positions: SmallVec<[Vector; 4]>,
+    #[cfg(any(test, all(feature = "benchmark-fixtures", feature = "test-fixtures")))]
     pub(in crate::npc) additional_catches: SmallVec<[i64; 4]>,
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pub catch_mount: Option<usize>,
@@ -232,8 +226,6 @@ pub struct ContactForecast<'a> {
     pub rocks: bool,
     pub(in crate::npc) precise_pickup: bool,
     pub(in crate::npc) pickup_center: Option<Vector>,
-    pub(in crate::npc) pickup_offset: f64,
-    pub(in crate::npc) shared_search: bool,
     hatch_radii: SmallVec<[(Vector, f64); 4]>,
     hatch_frames: Vec<Vec<ProjectedCollider>>,
     protected_pickup: Option<i64>,
@@ -349,7 +341,7 @@ impl<'a> ContactForecast<'a> {
                 sources.push(source);
             }
         }
-        // Hold one hatch throughout each candidate trajectory. Re-selecting a
+        // Hold one hatch throughout the approach. Re-selecting a
         // mirror-image hatch mid-pass predicts a needless steering reversal.
         let own = sources[0].object;
         let item = sources[1].object;
@@ -361,8 +353,6 @@ impl<'a> ContactForecast<'a> {
         Self {
             sources,
             pickup_center,
-            pickup_offset: 0.0,
-            shared_search: false,
             hatch_radii: SmallVec::new(),
             options,
             rocks,
@@ -586,69 +576,11 @@ impl<'a> ContactForecast<'a> {
         }
     }
 
-    pub(in crate::npc) fn additional_pickup_savings(
-        &self,
-        path: &ContactPrediction,
-        next: &[Vector],
-    ) -> f64 {
-        path.additional_catches
-            .iter()
-            .filter(|&&id| {
-                self.sources.iter().any(|source| {
-                    let item = source.object;
-                    item.id == id
-                        && next
-                            .iter()
-                            .any(|&point| point.distance_squared(item.position) < 1.0)
-                })
-            })
-            .count()
-            .min(2) as f64
-            * 1.5
-    }
-
-    pub(in crate::npc) fn maximum_pickup_savings(&self, next: &[Vector]) -> f64 {
-        self.sources[2..]
-            .iter()
-            .filter(|source| {
-                source.object.item
-                    && next
-                        .iter()
-                        .any(|&point| point.distance_squared(source.object.position) < 1.0)
-            })
-            .take(2)
-            .count() as f64
-            * 1.5
-    }
-
-    pub(in crate::npc) fn has_close_pickup_followup(&self, next: &[Vector]) -> bool {
-        if !self.precise_pickup || self.cargo_slots < 2 {
-            return false;
-        }
-        let ship = self.options.ship_motion;
-        let target = self.target();
-        self.sources.iter().any(|source| {
-            let item = source.object;
-            item.id != target.id
-                && item.item
-                && item.position.distance_squared(target.position)
-                    < (ship.model_radius * 2.1).powi(2)
-                && item.position.distance_squared(ship.position) < (ship.model_radius * 3.0).powi(2)
-                && next
-                    .iter()
-                    .any(|&point| point.distance_squared(item.position) < 1.0)
-        })
-    }
-
     pub(in crate::npc) fn outboard_offset(&self, center: Vector, fraction: f64) -> f64 {
         self.hatch_radii
             .iter()
             .find(|(mouth, _)| mouth.distance_squared(center) < 0.01)
             .map_or(0.0, |(_, radius)| fraction * radius * center.y.signum())
-    }
-
-    pub fn source_ids(&self) -> impl Iterator<Item = i64> + '_ {
-        self.sources.iter().map(|source| source.object.id)
     }
 
     pub fn predict(
@@ -663,36 +595,6 @@ impl<'a> ContactForecast<'a> {
             horizon,
             ForecastCourse::Follow { bay },
             None,
-        )
-    }
-
-    pub(super) fn predict_competitive_pickup(
-        &self,
-        controls: (f64, f64),
-        horizon: f64,
-        limit: PickupForecastLimit<'_>,
-    ) -> Option<ContactPrediction> {
-        self.predict_motion(
-            HeldControls::constant(controls),
-            horizon,
-            ForecastCourse::Follow { bay: 0.0 },
-            Some(limit),
-        )
-    }
-
-    pub(super) fn held_competitive_pickup(
-        &self,
-        controls: HeldControls,
-        horizon: f64,
-        limit: PickupForecastLimit<'_>,
-    ) -> Option<ContactPrediction> {
-        self.predict_motion(
-            controls,
-            horizon,
-            ForecastCourse::Hold {
-                coast_after: horizon,
-            },
-            Some(limit),
         )
     }
 
@@ -732,6 +634,7 @@ impl<'a> ContactForecast<'a> {
         )
     }
 
+    #[cfg(test)]
     pub(in crate::npc) fn reliable_held_pickup(
         &self,
         prediction: &ContactPrediction,
@@ -765,10 +668,6 @@ impl<'a> ContactForecast<'a> {
         // changes to the first input still catch it on the same course.
         let (thrust, turn) = controls.initial;
         let latest = prediction.seconds + 0.75;
-        let limit = PickupForecastLimit {
-            latest_catch: latest,
-            can_improve: &|_, seconds, _| seconds <= latest,
-        };
         [(0.03, -0.055), (-0.03, 0.055)]
             .into_iter()
             .all(|(change_thrust, change_turn)| {
@@ -783,7 +682,7 @@ impl<'a> ContactForecast<'a> {
                     },
                     horizon,
                     course,
-                    Some(limit),
+                    Some(latest),
                 )
                 .is_some_and(|path| path.safe && path.arrived && path.seconds <= latest)
             })
@@ -823,43 +722,6 @@ impl<'a> ContactForecast<'a> {
         }
         self.gentler_pickup_controls(controls, |input| self.avoids_bad_pickup_contact(input, 0.9))
             .unwrap_or((0.0, 0.0))
-    }
-
-    pub(in crate::npc) fn guard_inbound_pickup(&self, controls: (f64, f64)) -> Option<(f64, f64)> {
-        let ship = self.sources[0].object;
-        let item = self.target();
-        let offset = item.position - ship.position;
-        let speed = (ship.velocity - item.velocity).dot(offset.normalized());
-        if speed < 68.0 {
-            return None;
-        }
-        let horizon = 2.0;
-        let ordinary = self.predict(controls.0, controls.1, horizon, 0.0)?;
-        if ordinary.pickup_impact < 24.0 || self.reliable_pickup(&ordinary, controls, horizon) {
-            return None;
-        }
-        // A coast check can pass while the bow is still a second or more
-        // away from the item. Check turns to either side before the hull
-        // reaches it, including their actual effect on both cargo hatches.
-        [-0.64, -0.41, -0.22, 0.0, 0.22, 0.41, 0.64]
-            .into_iter()
-            .flat_map(|turn| [(0.0, turn), (0.20, turn)])
-            .filter_map(|input| {
-                let plan = HeldControls::coast_after(input, 0.4);
-                let path = self.held_motion(plan, horizon)?;
-                let caught = self.reliable_held_pickup(&path, plan, horizon);
-                if !path.safe || !caught && path.pickup_impact > 8.0 {
-                    return None;
-                }
-                let cost = if caught {
-                    path.seconds
-                } else {
-                    path.distance + path.closest_distance * 0.4
-                } + (input.1 - controls.1).abs() * 2.0;
-                Some((caught, cost, input))
-            })
-            .min_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)))
-            .map(|(_, _, input)| input)
     }
 
     pub(in crate::npc) fn guard_clearance_controls(&self, controls: (f64, f64)) -> (f64, f64) {
@@ -973,7 +835,7 @@ impl<'a> ContactForecast<'a> {
         controls: HeldControls,
         horizon: f64,
         course: ForecastCourse<'_>,
-        pickup_limit: Option<PickupForecastLimit<'_>>,
+        latest_catch: Option<f64>,
     ) -> Option<ContactPrediction> {
         let (mut thrust, mut turn) = controls.initial;
         let rules = &self.options.catalog.simulation;
@@ -1064,6 +926,7 @@ impl<'a> ContactForecast<'a> {
             collecting: SmallVec::new(),
             drills,
         };
+        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
         let mut closest_squared = f64::INFINITY;
         let mut closest_centers = self.sources[0]
             .object
@@ -1071,6 +934,7 @@ impl<'a> ContactForecast<'a> {
             .distance_squared(self.sources[1].object.position);
         let mut drill_contacts = SmallVec::<[DrillContact; 4]>::new();
         let mut spent = [false; MAX_PROJECTILE_FORECASTS];
+        #[cfg(any(test, all(feature = "benchmark-fixtures", feature = "test-fixtures")))]
         let mut additional_catches = SmallVec::new();
         let dt = rules.simulation_step;
         let substeps = rules.update_tiers["visible"].substeps;
@@ -1092,7 +956,6 @@ impl<'a> ContactForecast<'a> {
             .collect();
         let mut parents = SmallVec::<[MovementParent; 2]>::new();
         let mut seconds = 0.0;
-        let mut initial_input_failure_time = None;
         let mut projectile_hit = false;
         let mut hatch_colliders = Vec::new();
         let check_pickup_exit = self.precise_pickup && self.sources.len() > 2;
@@ -1253,6 +1116,7 @@ impl<'a> ContactForecast<'a> {
                     );
                 }
             }
+            #[cfg(any(test, all(feature = "benchmark-fixtures", feature = "test-fixtures")))]
             let arrived = listener.arrived;
             world.step_with(
                 dt,
@@ -1264,6 +1128,7 @@ impl<'a> ContactForecast<'a> {
             // Either hatch can collect first. In open space the pilot can
             // retarget immediately, so only credit items caught by arrival.
             if !listener.collecting.is_empty() {
+                #[cfg(any(test, all(feature = "benchmark-fixtures", feature = "test-fixtures")))]
                 let count_catches = self.precise_pickup
                     && (!arrived
                         || self.rocks
@@ -1271,6 +1136,10 @@ impl<'a> ContactForecast<'a> {
                                 .as_ref()
                                 .is_some_and(|(at, _, _)| elapsed <= at + 0.45));
                 for item in listener.collecting.drain(..) {
+                    #[cfg(any(
+                        test,
+                        all(feature = "benchmark-fixtures", feature = "test-fixtures")
+                    ))]
                     if count_catches && item != self.target().id {
                         additional_catches.push(item);
                     }
@@ -1390,17 +1259,12 @@ impl<'a> ContactForecast<'a> {
                 projectile_hit = true;
                 listener.safe = false;
             }
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
             if catch.is_none() && !self.options.centers.is_empty() {
                 closest_squared = closest_squared
                     .min(self.hatch_distance_squared(&bodies[0].object, &bodies[1].object));
             }
             if check_pickup_exit && listener.arrived && catch.is_none() {
-                if listener.safe
-                    && let Some(limit) = pickup_limit
-                    && !(limit.can_improve)(&bodies[0].object, seconds, listener.pickup_impact)
-                {
-                    return None;
-                }
                 catch = Some((seconds, bodies[0].object.clone(), bodies[1].object.clone()));
             }
             if coast_start.is_none()
@@ -1412,22 +1276,11 @@ impl<'a> ContactForecast<'a> {
             }
             if listener.safe
                 && !listener.arrived
-                && let Some(limit) = pickup_limit
-                && seconds >= limit.latest_catch
+                && latest_catch.is_some_and(|latest| seconds >= latest)
             {
                 return None;
             }
             if !listener.safe {
-                let control_time = tick as f64 * dt + 1e-9;
-                initial_input_failure_time = match course {
-                    ForecastCourse::Follow { .. } => tick < interval,
-                    ForecastCourse::Hold { coast_after } => {
-                        control_time < coast_after
-                            && controls.after.is_none_or(|(delay, _)| control_time < delay)
-                    }
-                    _ => false,
-                }
-                .then_some(control_time);
                 break;
             }
             if listener.arrived && !check_pickup_exit
@@ -1448,20 +1301,21 @@ impl<'a> ContactForecast<'a> {
                 objects.next().expect("forecast created the target"),
             )
         });
+        #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
         let distance = self.hatch_distance_squared(&ship, &target).sqrt();
         Some(ContactPrediction {
             safe: listener.safe,
             collision_damage: listener.collision_damage,
             projectile_hit,
             arrived: listener.arrived,
-            initial_input_failure_time,
             seconds,
-            distance,
+            #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
             closest_distance: closest_squared.sqrt().min(distance),
             closest_centers: closest_centers.sqrt(),
             pickup_impact: listener.pickup_impact,
             loose_ore_impact: listener.loose_ore_impact,
             ore_positions,
+            #[cfg(any(test, all(feature = "benchmark-fixtures", feature = "test-fixtures")))]
             additional_catches,
             #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
             catch_mount: listener.catch_mount,
@@ -1539,6 +1393,7 @@ impl<'a> ContactForecast<'a> {
         false
     }
 
+    #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     fn hatch_distance_squared(&self, ship: &GameObject, target: &GameObject) -> f64 {
         let (sin, cos) = (-ship.rotation).sin_cos();
         let local = RotValue { sin, cos }.rotate(target.position - ship.position);
@@ -1622,8 +1477,7 @@ impl<'a> ContactForecast<'a> {
         let mut angle = heading_error(course.y.atan2(course.x) - ship.rotation);
         if !docking && let Some(center) = self.pickup_center {
             let offset = target.position - ship.position;
-            let aim = center + Vector::new(0.0, self.pickup_offset);
-            let bias = Self::hatch_bearing(ship, target, aim) - offset.y.atan2(offset.x);
+            let bias = Self::hatch_bearing(ship, target, center) - offset.y.atan2(offset.x);
             angle = heading_error(angle + bias);
         }
         if docking && angle.abs() >= 1.65 {

@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use crate::npc::shared::approach_pickup::PickupRequirement;
+use crate::npc::shared::approach_pickup::{PickupRequirement, continuing_pickup_pass};
 use crate::npc::shared::docking::DockingGuide;
 use crate::npc::shared::flight_recovery::waypoint_progress_duration;
 use crate::npc::shared::forecast_contact::HeldControls;
@@ -279,8 +279,6 @@ pub struct Controller {
     pub(super) pocket_escape: Option<PocketEscape>,
     pub(super) pocket_escape_after: f64,
     pub(super) pickup_approach: PickupApproach,
-    pub(super) pickup_order: Vec<i64>,
-    pub(super) pickup_order_uses_hatches: bool,
     pub(super) last_cargo: usize,
     pub(super) catch_coast_until: f64,
     pub(super) pickup_departure_until: f64,
@@ -481,8 +479,6 @@ impl Controller {
                 "initial": approach.drill.controls.initial,
                 "after": approach.drill.controls.after,
             })),
-            "pickupOrder": self.pickup_order,
-            "pickupOrderUsesHatches": self.pickup_order_uses_hatches,
             "pickupCut": self.pickup_exit_cut.and_then(|cut| {
                 cut.approach.map(|(starts_at, approach)| serde_json::json!({
                     "item": cut.item,
@@ -551,8 +547,6 @@ impl Controller {
             self.pocket_escape_after = 0.0;
             self.pickup_exit_cut = None;
             self.pickup_split = None;
-            self.pickup_order.clear();
-            self.pickup_order_uses_hatches = false;
             self.outbound_destination = None;
             self.outbound_pickup = None;
             self.passed_pickups.clear();
@@ -1479,7 +1473,6 @@ impl Controller {
                             face,
                             (movement.staged_cut && !movement.direct_stage)
                                 .then_some(movement.position),
-                            environment,
                         )
                         .into_iter()
                         .find_map(verified)
@@ -1907,36 +1900,6 @@ impl Controller {
         self.ore_cut = None;
     }
 
-    fn checked_pickup<'a>(
-        &mut self,
-        environment: &mut impl MinerEnvironment,
-        movement: &'a Movement,
-        nearby: &'a [Movement],
-        changed: bool,
-    ) -> Option<(&'a Movement, Input, f64)> {
-        let (input, seconds) = environment.verified_pickup(
-            self.ship_id,
-            &mut self.pilot,
-            movement,
-            PickupRequirement::Any,
-        )?;
-        // On a new approach, a nearby item may enter the hatch before
-        // the ship finishes a wide turn to the original target.
-        if changed && seconds > 1.5 {
-            for other in nearby {
-                if let Some((input, time)) = environment.verified_pickup(
-                    self.ship_id,
-                    &mut self.pilot,
-                    other,
-                    PickupRequirement::Within(seconds - 0.9),
-                ) {
-                    return Some((other, input, time));
-                }
-            }
-        }
-        Some((movement, input, seconds))
-    }
-
     fn collect_ore(
         &mut self,
         now: f64,
@@ -1971,7 +1934,12 @@ impl Controller {
         movement.guard_collection_departure = distant
             && (now < self.pickup_departure_until
                 || self.catch_coast_until > 0.0 && now < self.catch_coast_until + 1.1);
-        let checked = self.checked_pickup(environment, &movement, &close_pickups, changed_pickup);
+        let checked = environment.verified_pickup(
+            self.ship_id,
+            &mut self.pilot,
+            &movement,
+            PickupRequirement::Any,
+        );
         if checked.is_none()
             && let Some(item) = environment.item(movement.ignore_id)
             && let Some(hull) = environment.ship(self.ship_id)
@@ -1987,8 +1955,8 @@ impl Controller {
         }
         let horn = &catalog.module_specs["hornDrill"];
         let damage_rate = horn.damage * horn.damage_steps_per_second;
-        let target = checked.map_or(&movement, |(target, _, _)| target);
-        let pickup_seconds = checked.map(|(_, _, seconds)| seconds);
+        let target = &movement;
+        let pickup_seconds = checked.map(|(_, seconds)| seconds);
         let active_split = self
             .pickup_split
             .filter(|split| split.item == target.ignore_id && now < split.until);
@@ -2076,7 +2044,7 @@ impl Controller {
                 return input;
             }
         }
-        if let Some((target, input, _)) = checked {
+        if let Some((input, _)) = checked {
             // A checked pivot can sweep the next piece into the hatch
             // while coasting. Holding the bow straight invalidates it.
             if now < self.catch_coast_until
@@ -2090,11 +2058,7 @@ impl Controller {
             #[cfg(feature = "benchmark-fixtures")]
             {
                 self.decision = Some((target.position, target.ignore_id));
-                self.pickup_plan = Some(if target.ignore_id == movement.ignore_id {
-                    self.pilot.verified_pickup_plan()
-                } else {
-                    "Taking a quicker checked hatch approach"
-                });
+                self.pickup_plan = Some(self.pilot.verified_pickup_plan());
             }
             return input;
         }
@@ -2127,24 +2091,6 @@ impl Controller {
         {
             self.record_plan("Clearing a triangle from the pickup lane");
             return input;
-        }
-        // Try another nearby ready item when the current one needs a
-        // longer cut. Only switch if the forecast can complete it now.
-        for other in close_pickups {
-            if let Some((input, _)) = environment.verified_pickup(
-                self.ship_id,
-                &mut self.pilot,
-                &other,
-                PickupRequirement::Any,
-            ) {
-                self.state.target_id = Some(other.ignore_id);
-                #[cfg(feature = "benchmark-fixtures")]
-                {
-                    self.decision = Some((other.position, other.ignore_id));
-                    self.pickup_plan = Some("Taking a reachable nearby item first");
-                }
-                return input;
-            }
         }
         if let Some(cut) = self.pickup_approach.cut_pickup_pocket(
             now,
@@ -2287,9 +2233,16 @@ impl Controller {
                 }
                 return Some(input);
             }
-            // Leave time to line up a catch before a fast transit takes us
-            // past the piece. Close approaches still require a verified catch.
-            if staged.is_none() && gap > ship.model_radius * 1.8 {
+            // After a catch the ship can already be closing on the next
+            // piece. Keep steering toward it instead of resuming the trip.
+            if staged.is_none()
+                && (gap > ship.model_radius * 1.8
+                    || continuing_pickup_pass(
+                        ship,
+                        pickup.position - ship.position,
+                        ship.velocity - pickup.velocity,
+                    ))
+            {
                 staged = Some((pickup, until));
             }
         }

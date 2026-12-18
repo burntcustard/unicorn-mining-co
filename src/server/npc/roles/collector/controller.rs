@@ -234,20 +234,7 @@ impl Controller {
             }
             return Input::default();
         };
-        let next_positions: Vec<_> = self
-            .state
-            .items
-            .iter()
-            .filter(|item| item.id != id && !item.taken)
-            .filter_map(|item| environment.item(item.id).filter(|item| eligible(item)))
-            .map(|item| item.position)
-            .collect();
-        let movement = environment.pickup_approach(
-            ship.motion,
-            self.state.home.position,
-            Movement::pickup(id, position, velocity),
-            next_positions,
-        );
+        let movement = Movement::pickup(id, position, velocity);
         environment.collect(
             self.ship_id,
             &mut self.pilot,

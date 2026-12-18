@@ -13,6 +13,55 @@ use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
 
 #[test]
+fn passing_turn_accounts_for_crossing_traffic_and_head_on_ties() {
+    let ship = ShipMotion {
+        velocity: Vector::new(100.0, 0.0),
+        spin: -0.2,
+        ..Default::default()
+    };
+    let mut other = GameObject::new(
+        1,
+        ObjectProperties::default(),
+        &Catalog::load().unwrap().simulation,
+    );
+    other.position = Vector::new(100.0, 10.0);
+    assert_eq!(flight_recovery::passing_turn(ship, &other, 1.5), -1.0);
+    other.velocity.y = -25.0;
+    assert_eq!(flight_recovery::passing_turn(ship, &other, 1.5), 1.0);
+    other.velocity.y = -10.0;
+    assert_eq!(flight_recovery::passing_turn(ship, &other, 1.5), -1.0);
+}
+
+#[test]
+fn hull_alternatives_keep_the_first_try_and_skip_the_failed_input() {
+    let alternatives = |input| flight_recovery::hull_alternatives(input).collect::<Vec<_>>();
+    assert_eq!(
+        alternatives((0.0, 0.0)),
+        [(0.0, 0.55), (0.0, -0.55), (0.3, 0.55), (0.3, -0.55)]
+    );
+    let reduced = 1.0 - 0.55;
+    assert_eq!(
+        alternatives((0.0, 1.0)),
+        [
+            (0.0, 0.4),
+            (0.0, 0.0),
+            (0.0, reduced),
+            (0.3, 1.0),
+            (0.3, reduced)
+        ]
+    );
+    assert_eq!(alternatives((1.0, 0.25)).len(), 9);
+}
+
+#[test]
+fn waypoint_inputs_keep_the_last_try_for_equal_scores() {
+    let inputs = flight_recovery::waypoint_inputs(1.0, 1.0, [0.0; 3]).collect::<Vec<_>>();
+    assert_eq!(inputs, [(0.0, 1.0 - 0.18), (0.0, 1.0)]);
+    let inputs = flight_recovery::waypoint_inputs(-0.2, 0.2, [0.25, 0.5, 1.0]);
+    assert_eq!(inputs.count(), 12);
+}
+
+#[test]
 fn either_pilot_recovers_a_turn_held_at_zero_by_hull_clearance() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let mut fixture = Fixture::new(Arc::clone(&catalog));

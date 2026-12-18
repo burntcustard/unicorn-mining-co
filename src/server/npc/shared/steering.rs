@@ -229,6 +229,7 @@ impl Predictor {
         }
         let mut best = nominal;
         let (mut best_thrust, mut best_turn) = (thrust, turn);
+        let thrusts = [0.0, 0.4, 0.7, 1.0].map(|value| restart_thrust(self.ship, value));
         for offset in [
             0.0, -0.15, 0.15, -0.35, 0.35, -0.7, 0.7, -1.2, 1.2, -2.0, 2.0, PI,
         ] {
@@ -238,19 +239,19 @@ impl Predictor {
                 self.ship.maximum_turn_rate,
                 1.8,
             );
-            for candidate_thrust in [0.0, 0.4, 0.7, 1.0] {
-                let candidate_thrust = restart_thrust(self.ship, candidate_thrust);
+            for (index, &candidate_thrust) in thrusts.iter().enumerate() {
+                // Coasting follows the same path at every heading. The minimum
+                // restart thrust can also make several powered inputs identical.
+                if candidate_thrust == 0.0 && (offset != 0.0 || thrust == 0.0)
+                    || index > 0 && candidate_thrust == thrusts[index - 1]
+                    || offset == 0.0 && candidate_turn == turn && candidate_thrust == thrust
+                {
+                    continue;
+                }
                 let candidate = self.project(angle, candidate_thrust, candidate_turn);
                 let penalty = candidate.position.distance(nominal.position)
                     + candidate.velocity.distance(nominal.velocity) * self.rules.response_time;
-                if best.safe && -penalty <= best.score {
-                    continue;
-                }
-                let mut candidate = self.inspect(candidate);
-                candidate.score -= penalty;
-                if candidate.safe && !best.safe
-                    || candidate.safe == best.safe && candidate.score > best.score + 0.001
-                {
+                if let Some(candidate) = self.inspect(candidate, penalty, Some(&best)) {
                     best = candidate;
                     best_thrust = candidate_thrust;
                     best_turn = candidate_turn;

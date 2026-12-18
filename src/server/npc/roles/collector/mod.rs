@@ -2,7 +2,7 @@
 
 mod controller;
 mod dispatch;
-pub(in crate::npc) mod item_selection;
+mod item_selection;
 
 pub use controller::*;
 pub use dispatch::*;
