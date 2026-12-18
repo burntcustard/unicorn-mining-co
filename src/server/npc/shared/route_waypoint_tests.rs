@@ -257,6 +257,11 @@ fn distant_rocks_only_need_a_detour_when_the_ship_approaches() {
         &rocks,
         false
     ));
+
+    // Backing out of probe range shouldn't cancel the detour.
+    options.position.x = 0.0;
+    options.tick += 1;
+    assert!(route.waypoint(options, &rocks).1);
 }
 
 #[test]

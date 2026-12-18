@@ -168,7 +168,7 @@ impl RoutePlan {
         // steer toward the destination until a nearby obstacle needs a turn.
         let offset = target - position;
         let distance = offset.length();
-        let end = if distance > SECTION_LENGTH * 2.0 {
+        let end = if self.points.is_empty() && distance > SECTION_LENGTH * 2.0 {
             position.add_scaled(offset, 1400.0 / distance)
         } else {
             target
