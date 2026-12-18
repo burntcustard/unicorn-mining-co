@@ -144,7 +144,9 @@
 [ ] New sound: Asteroid split
 [ ] New sound: Asteroid segment destroyed (empty)
 [ ] New sound: Asteroid segment destroyed (with item)
-[ ] Add sound: turret (and other weapons?) deploy/retract
+[ ] Add sound: Repair
+[ ] Add sound: Refuel
+[ ] Add sound: Turret (and other weapons?) deploy/retract
 [ ] Sound volume slider in settings
 [x] Fix ships in stations rendering on map
 [x] Zoom in and zoom out buttons in big map
@@ -160,6 +162,17 @@
 [ ] New station: Interstellar-like
 [ ] Add tooltips, including for abbr elements
 [ ] Modify existing and/or add weapons that push and pull on hit
+[ ] Make miner get upset when you steal their items
+[ ] Give miner AI NPC real names
+[ ] Pirate needs to say the players name at the start of engagement
+[ ] Fix bug: 'You got away this time' spam
+[ ] Launch queued time is too long and not obvious enough
+[ ] Change diamond mission indicator to orange arrow
+[ ] Fix bug: flash on docked UI opening
+[ ] Shield bonk noise too loud when hitting it slowly
+[ ] Things in markey you cannot afford should have red not grey text
+[ ] Add ability to target on expanded minimap
+[ ] Fix turrets accidentally aiming slightly off of enemy
 
 ## Big future things
 
