@@ -76,7 +76,15 @@ test('docking', async ({ page }) => {
     page.locator('.toast-notifications[hidden] .notification'),
   ).toContainText('Removed');
   await connection.close({ code: 4002 });
-  await expect(page.locator('.center-notifications')).toContainText(
-    'AWAY TOO LONG',
-  );
+
+  const alert = page.locator('.center-notifications .notification', {
+    hasText: 'AWAY TOO LONG',
+  });
+
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  expect(
+    await alert.evaluate((card) =>
+      card.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    ),
+  ).toBe(true);
 });

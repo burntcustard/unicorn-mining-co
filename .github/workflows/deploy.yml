@@ -57,6 +57,17 @@ jobs:
             > "$RUNNER_TEMP/deploy-artifacts.sha256"
       - name: Test production build
         run: npm test -- --skip-build --suite production
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium --only-shell
+      - name: Test client components in Chromium
+        run: npm run test:client-unit
+      - name: Build docking fixture
+        # Keep a cold Cargo build outside the Playwright test timeout.
+        run: >-
+          cargo build --locked --manifest-path src/server/Cargo.toml
+          --no-default-features --features test-fixtures --example trade_fixture
+      - name: Test production client and server in Chromium
+        run: npm run test:client-integration
       - name: Package tested artifacts
         run: |
           sha256sum --check "$RUNNER_TEMP/deploy-artifacts.sha256"

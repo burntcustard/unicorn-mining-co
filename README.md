@@ -187,6 +187,10 @@ Install Chromium once with `npx playwright install chromium --only-shell` or set
   Run `npm run build` and start the [local services](#run-locally) first.
   Filter by filename with `npm run test:client-integration -- flight`.
 
+The deployment workflow runs both browser suites before packaging the game.
+In CI, Playwright starts the built server with a separate test database and
+waits for the server and Vite preview to be ready.
+
 ## Source layout
 
 - `src/specs` holds authored game data and tuning shared by the client and Rust server.

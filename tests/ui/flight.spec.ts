@@ -1,4 +1,6 @@
 import { decodeClientMessage } from '../../src/client/protocol/binary-control';
+import { colors } from '../../src/specs/colors';
+import { startingSectorId } from '../../src/specs/sectors';
 import { expect, test } from './test';
 
 test('flight', async ({ page }) => {
@@ -14,6 +16,7 @@ test('flight', async ({ page }) => {
   await expect(page.locator('.hud-panels')).toBeVisible();
 
   const telemetry = page.locator('.hud-telemetry');
+  const chat = page.locator('.chat-panel input');
 
   await keyboard.press('v');
   await expect(telemetry.locator('.telemetry-player')).toHaveText([
@@ -21,13 +24,29 @@ test('flight', async ({ page }) => {
     /Pos /,
   ]);
   await expect(telemetry).not.toContainText('NaN');
-  await keyboard.press('t');
+  // Other pilots may leave while the map is open. Target the spawn station.
+  const kind = page.locator('.hud-target [data-kind]');
+
+  await expect
+    .poll(async () => {
+      await keyboard.press('t');
+
+      return kind.evaluate(async (label) => {
+        await new Promise(requestAnimationFrame);
+        return label.textContent;
+      });
+    })
+    .toBe('Station');
+
   await expect(telemetry.locator('.telemetry-target').first()).toContainText(
     'Distance',
   );
+
   await keyboard.press('Enter');
-  await expect(page.locator('.chat-panel input')).toBeFocused();
+  await expect(chat).toBeFocused();
   await keyboard.press('v');
+  await keyboard.press('m');
+  await expect(chat).toHaveValue('vm');
   await expect(telemetry, 'typing in chat suppresses shortcuts').toBeVisible();
   await keyboard.press('Escape');
   await keyboard.press('v');
@@ -64,8 +83,40 @@ test('flight', async ({ page }) => {
         .data.some(Boolean),
     ),
   ).toBe(true);
+
+  await plot
+    .locator(`button:enabled:not([value="${startingSectorId}"])`)
+    .first()
+    .click();
+
+  await page
+    .locator('.hud-map canvas')
+    .evaluate((canvas: HTMLCanvasElement, color) => {
+      const ctx = canvas.getContext('2d');
+      const fillText = ctx.fillText;
+
+      // Canvas expands shorthand colors when reading back fillStyle.
+      ctx.save();
+      ctx.fillStyle = color;
+      const orange = ctx.fillStyle;
+
+      ctx.restore();
+
+      ctx.fillText = function (text, ...args) {
+        if (this.fillStyle === orange && /^\d+km$/.test(text)) {
+          performance.mark('waypoint-distance');
+          ctx.fillText = fillText;
+        }
+
+        fillText.call(this, text, ...args);
+      };
+    }, colors.orange[2]);
+
   await keyboard.press('m');
   await expect(plot).toBeHidden();
+  await page.waitForFunction(
+    () => performance.getEntriesByName('waypoint-distance').length,
+  );
   await keyboard.press('m');
   expect(await painted.isVisible(), 'the painted map is reused').toBe(true);
   expect(requests).toBe(0);

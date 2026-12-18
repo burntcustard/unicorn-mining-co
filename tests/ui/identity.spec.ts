@@ -1,18 +1,28 @@
-import { encodeClientMessage } from '../../src/client/protocol/binary-control';
+import {
+  encodeClientMessage,
+  encodeServerControl,
+} from '../../src/client/protocol/binary-control';
 import { expect, test } from './test';
 
 test('identity', async ({ page }) => {
   const play = encodeClientMessage({ type: 'play' });
+  const connection = page.waitForEvent('websocket');
   let sockets = 0;
   let plays = 0;
 
-  page.on('websocket', (socket) => {
-    sockets++;
+  page.on('websocket', () => sockets++);
 
-    socket.on('framesent', ({ payload }) => {
-      if (Buffer.isBuffer(payload) && payload.equals(play)) plays++;
-    });
+  await page.addInitScript(() => {
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.id === 'canvas') performance.mark('world-frame');
+      return clear.apply(this, args);
+    };
   });
+
+  const worldFrames = () =>
+    page.evaluate(() => performance.getEntriesByName('world-frame').length);
 
   const readSave = () =>
     page.evaluate(() => ({
@@ -25,13 +35,19 @@ test('identity', async ({ page }) => {
     }));
 
   const pilot = page.locator('.ui-main [data-pilot]');
+  const playButton = page.locator('[command="--play"]');
   const saves = page.locator('[command="--saves"]');
   const name = `UI${crypto.randomUUID().slice(0, 8)}`;
   const displayName = name + '🦄<&';
 
   await page.goto('/');
+  const socket = await connection;
+
+  socket.on('framesent', ({ payload }) => {
+    if (Buffer.isBuffer(payload) && payload.equals(play)) plays++;
+  });
+
   await page.waitForFunction(() => localStorage.getItem('playerToken'));
-  expect(sockets).toBe(1);
   await page.locator('[command="--settings"]').click();
   await page.locator('[data-bindings] button').first().click();
   await page.keyboard.press('q');
@@ -41,13 +57,12 @@ test('identity', async ({ page }) => {
   const { token, preferences } = await readSave();
 
   expect(preferences.every(Boolean)).toBe(true);
-  await page.locator('[command="--play"]').click();
+  await playButton.click();
   await page.locator('#profile-name').fill(displayName);
   expect(plays).toBe(0);
+  expect(await worldFrames()).toBe(0);
   await page.keyboard.press('Enter');
-  await expect(page.locator('.hud-panels')).toBeVisible();
-  expect(plays).toBe(1);
-  expect(sockets, 'Play reuses the prepared connection').toBe(1);
+  await expect.poll(worldFrames).toBeGreaterThan(0);
   expect(
     await page.evaluate(
       () => canvas.width === Math.trunc(innerWidth * devicePixelRatio * 0.5),
@@ -66,12 +81,37 @@ test('identity', async ({ page }) => {
   await expect(pilot).toHaveText(name + '□□&');
   await page.keyboard.press('Escape');
   await expect(page.locator('.ui-main')).not.toBeAttached();
-  await page.keyboard.press('Escape');
-  await page.locator('[command="--disconnect"]').click();
-  await expect(pilot).toBeVisible();
-  expect(sockets, 'Disconnect keeps the prepared connection').toBe(1);
+
+  const disconnect = async () => {
+    await page.keyboard.press('Escape');
+    await page.locator('[command="--disconnect"]').click();
+  };
+
+  const left = encodeServerControl({ type: 'leave' });
+
+  await Promise.all([
+    socket.waitForEvent(
+      'framereceived',
+      ({ payload }) => Buffer.isBuffer(payload) && payload.equals(left),
+    ),
+    disconnect(),
+  ]);
+
+  // Disconnect clears the world once. Subsequent menu frames must leave it idle.
+  await page.evaluate(async () => {
+    performance.clearMarks('world-frame');
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+
+  expect(await worldFrames()).toBe(0);
   expect(await readSave()).toMatchObject({ token, preferences });
 
+  await playButton.click();
+  await expect.poll(worldFrames).toBeGreaterThan(0);
+  expect(sockets, 'Both plays reuse the prepared connection').toBe(1);
+  expect(plays).toBe(2);
+  await disconnect();
   await saves.click();
   await page.locator('[commandfor="clear-save"][command="show-modal"]').click();
   await page.locator('#clear-save [value="confirm"]').click();

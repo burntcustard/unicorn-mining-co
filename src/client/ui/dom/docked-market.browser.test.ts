@@ -309,6 +309,41 @@ test('mission acceptance respects cargo space, pending requests and changes to a
   });
 });
 
+test('the mission board tracks a second job and completes an untracked job', async () => {
+  await dock();
+  const send = vi.fn();
+  const survey = mission('survey', { canComplete: true });
+
+  setMissionActionDispatcher(send);
+  button('[value="missions"]').click();
+  missionState.active = [survey, delivery];
+  missionState.busy = false;
+  ui.current.update();
+  row('mission:deliver-1').click();
+  expect(button('[command="--complete"]')).toBeNull();
+  await userEvent.click(button('[command="--track"]'));
+
+  expect(send).toHaveBeenLastCalledWith({
+    command: 'TRACK',
+    missionId: delivery.id,
+  });
+
+  // The server sends the tracked mission first.
+  missionState.active = [delivery, survey];
+  missionState.busy = false;
+  ui.current.update();
+  expect(button('[data-missions] button')).toBe(row('mission:deliver-1'));
+  expect(row('mission:deliver-1').ariaPressed).toBe('true');
+  expect(button('[command="--track"]')).toBeNull();
+  row('mission:survey-1').click();
+  await userEvent.click(button('[command="--complete"]'));
+
+  expect(send).toHaveBeenLastCalledWith({
+    command: 'COMPLETE',
+    missionId: survey.id,
+  });
+});
+
 test('delivery cargo prevents selling the ship and is separate from ordinary goods in Trade', async () => {
   await dock();
   const send = vi.fn();

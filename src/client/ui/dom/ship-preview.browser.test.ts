@@ -37,7 +37,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test('saved and live ships render the same idle image and only active previews keep drawing', () => {
+const hasImage = () =>
+  target
+    .getContext('2d')
+    .getImageData(0, 0, target.width, target.height)
+    .data.some(Boolean);
+
+test('a fresh preview reconstructs the same idle image from a saved ship as a live ship', () => {
   const ship = createPlayerShip(createWorld());
   const saved: ShipPreview = [
     ship.definitionId,
@@ -55,21 +61,47 @@ test('saved and live ships render the same idle image and only active previews k
 
   preview.update(ship);
   vi.advanceTimersToNextFrame();
+  expect(hasImage()).toBe(true);
   const image = target.toDataURL();
 
+  // A matching live loadout would otherwise skip fitting the saved modules.
+  preview.destroy();
+  target.getContext('2d').reset();
+  preview = shipPreview.createShipPreview(target);
   preview.update(saved);
   vi.advanceTimersToNextFrame();
   expect(target.toDataURL()).toBe(image);
   expect(vi.getTimerCount()).toBe(0);
-  preview.update(ship, { mount: 0 });
+});
+
+test('an active preview pauses at zero width or height and resumes on resize alone', async () => {
+  const resize = async (width: number, height: number) => {
+    target.style.width = `${width}px`;
+    target.style.height = `${height}px`;
+
+    // Let the preview's observer schedule the next frame without an update.
+    await new Promise<void>((resolve) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+
+      observer.observe(target);
+    });
+
+    vi.advanceTimersToNextFrame();
+  };
+
+  preview.update(createPlayerShip(createWorld()), { mount: 0 });
   vi.advanceTimersToNextFrame();
   expect(vi.getTimerCount()).toBe(1);
-  target.style.height = '0px';
-  vi.advanceTimersToNextFrame();
+  await resize(0, 128);
   expect(vi.getTimerCount()).toBe(0);
-  target.style.height = '128px';
-  preview.update(ship, { mount: 0 });
-  vi.advanceTimersToNextFrame();
+  await resize(128, 0);
+  expect(vi.getTimerCount()).toBe(0);
+  target.getContext('2d').reset();
+  await resize(128, 128);
+  expect(hasImage()).toBe(true);
   expect(vi.getTimerCount()).toBe(1);
   preview.destroy();
   expect(vi.getTimerCount()).toBe(0);

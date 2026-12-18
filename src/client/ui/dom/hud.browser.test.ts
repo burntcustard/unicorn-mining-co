@@ -241,17 +241,37 @@ test('expands from the same HUD corner and redraws immediately on zoom and drag'
   expect(expanded.bottom).toBeCloseTo(compact.bottom, 0);
   expect(expanded.right).toBeCloseTo(compact.right, 0);
   expect(expanded.left).toBeGreaterThan(stores.right);
-  const view = () => vi.mocked(renderSectorMap).mock.lastCall[0];
-  const center = { ...view().mapCenter };
+  const draws = vi.mocked(renderSectorMap).mock;
+  const view = () => draws.lastCall[0];
 
   panel.querySelector<HTMLButtonElement>('[command="--zoom-in"]').click();
   expect(view().range).toBe(mapRange / 2);
   panel.querySelector<HTMLButtonElement>('[command="--zoom-out"]').click();
   expect(view().range).toBe(mapRange);
+
+  // Check the same pointer event so a late ResizeObserver redraw can't pass.
+  const center = Vec.clone(view().mapCenter);
+  let beforeMove: number;
+  let redrawn = false;
+
+  canvas.addEventListener(
+    'pointermove',
+    () => {
+      beforeMove = draws.calls.length;
+    },
+    { capture: true },
+  );
+
+  canvas.addEventListener('pointermove', () => {
+    redrawn ||=
+      draws.calls.length > beforeMove &&
+      Vec.distance(center, view().mapCenter) > 0;
+  });
+
   await userEvent.pointer([
     { target: canvas, keys: '[MouseLeft>]' },
     { target: canvas, coords: { x: 80, y: 100 }, keys: '[/MouseLeft]' },
   ]);
-  expect(view().mapCenter).not.toEqual(center);
+  expect(redrawn).toBe(true);
   expect(panel.classList.contains('hud-map-dragging')).toBe(false);
 });

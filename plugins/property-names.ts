@@ -362,7 +362,6 @@ export const propertyNames = [
   'speed',
   'step',
   'sync',
-  'target',
   'targetNext',
   'targets',
   'text',

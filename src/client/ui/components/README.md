@@ -2,7 +2,9 @@
 
 Keep one component per `.tsx` file. The [build transform](../../../../plugins/ui-tsx.ts)
 compiles TSX into HTML template strings and ordinary function calls. Vite and
-the Node test loader use the same transform. No JSX runtime ships to the browser.
+Vitest use this transform. No JSX runtime ships to the browser.
+Run component tests in Vitest. The Node test loader uses standard JSX semantics,
+so Node tests of the compiler should call `compileUi` or `renderPage` directly.
 
 The game and each development tool use an `index.tsx` entry page. Default-export
 one self-contained `<html>` element and reference the startup modules with

@@ -1,6 +1,36 @@
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { clearFrame, hudContext, init } from '../core';
+import { saveNativeHud } from '../ui/dom/graphics';
 import { DrawingPath } from './drawing-path';
 import { WorldRenderer } from './world-renderer';
+
+// DrawingPath reads the renderer preference at import time.
+vi.hoisted(() => localStorage.setItem('unicorn-renderer', 'webgl'));
+
+test('WebGL keeps a separate 2D overlay at world resolution', () => {
+  const { canvas, context } = init();
+
+  if (!(context instanceof WorldRenderer)) {
+    throw Error('Expected a WebGL world');
+  }
+
+  onTestFinished(() => {
+    context.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    localStorage.removeItem('unicorn-renderer');
+    saveNativeHud(true);
+  });
+
+  const overlay = hudContext();
+
+  overlay.fillRect(0, 0, 1, 1);
+  saveNativeHud(false);
+  clearFrame();
+  // Check the clear before resizing the overlay, which also erases the pixels.
+  expect(overlay.getImageData(0, 0, 1, 1).data[3]).toBe(0);
+  expect(hudContext()).toBe(overlay);
+  expect(overlay.canvas.width).toBe(canvas.width);
+  expect(overlay.canvas.height).toBe(canvas.height);
+});
 
 /*
  * Compare interiors and thin, axis-aligned edges with the native canvas renderer.

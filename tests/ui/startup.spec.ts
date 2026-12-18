@@ -78,6 +78,34 @@ test('startup', async ({ page }) => {
   expect(messages).not.toContain('play');
   expect(snapshots).toBe(0);
 
+  const ship = page.locator('.ui-preview');
+
+  await expect(ship).toBeInViewport({ ratio: 1 });
+  await expect(ship).toHaveCSS('opacity', '1');
+
+  const previewImage = await ship.evaluate((canvas: HTMLCanvasElement) => {
+    const { width, height } = canvas;
+    const ctx = canvas.getContext('2d');
+    const painted = (x: number, y: number, w: number, h: number) =>
+      ctx.getImageData(x, y, w, h).data.some(Boolean);
+
+    return {
+      onRight: canvas.getBoundingClientRect().left >= innerWidth / 2,
+      painted: painted(0, 0, width, height),
+      clipped:
+        painted(0, 0, width, 1) ||
+        painted(0, height - 1, width, 1) ||
+        painted(0, 0, 1, height) ||
+        painted(width - 1, 0, 1, height),
+    };
+  });
+
+  expect(previewImage).toEqual({
+    onRight: true,
+    painted: true,
+    clipped: false,
+  });
+
   const audioContexts = () =>
     page.evaluate(() => performance.getEntriesByName('audio').length);
 
