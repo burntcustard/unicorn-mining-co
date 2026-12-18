@@ -1,9 +1,8 @@
 //! Persistent pilot decisions for arrivals, detours, and passing attacks.
 
 use crate::npc::shared::approach_pickup::{
-    COLLECTION_APPROACH_TIME, CollectionProgress, collect_controls,
+    COLLECTION_APPROACH_TIME, CollectionProgress, HatchPass, collect_controls,
 };
-use crate::npc::shared::approach_pickup::{HatchAim, HatchPass};
 use crate::npc::shared::combat_flight::{AttackAim, CombatTurn, Pass, aim_turn};
 use crate::npc::shared::flight_recovery::{approach_thrust_limit, damped_turn, limit_on_approach};
 use crate::npc::shared::forecast_contact::{ContactForecast, HeldControls, pickup_turn};
@@ -181,11 +180,9 @@ pub struct Pilot {
     pub(in crate::npc) target_id: i64,
     pub(in crate::npc) target_motion: MotionObservation,
     pub(in crate::npc) collection: CollectionProgress,
-    pub(super) pickup_hatch: Option<(i64, HatchAim)>,
-    pub(super) retry_pickup_search: [(i64, u64); 3],
+    pub(super) pickup_hatch: Option<(i64, Vector)>,
+    pub(super) pickup_retry: Option<(i64, u64)>,
     pub(super) hatch_pass: Option<HatchPass>,
-    pub(in crate::npc) hatch_pass_retry: u64,
-    pub(in crate::npc) pivot_retry: Option<(i64, u64)>,
 }
 impl Pilot {
     pub(in crate::npc) fn careful(&self) -> bool {
@@ -239,7 +236,7 @@ impl Pilot {
                     && (ship.velocity - target.velocity).length_squared() <= 48.0_f64.powi(2)
             })
         {
-            return self.finish_close_pickup(context, forecast, (thrust, turn));
+            return forecast.guard_pickup_controls((thrust, turn), true);
         }
         self.hatch_pass = None;
         if !context.launching && destination.collect {
@@ -283,9 +280,7 @@ impl Pilot {
                     } else {
                         (controls.0.min(forecast.pickup_thrust_limit()), controls.1)
                     };
-                    forecast
-                        .guard_inbound_pickup(input)
-                        .unwrap_or_else(|| forecast.guard_pickup_controls(input, true))
+                    forecast.guard_pickup_controls(input, true)
                 });
         }
         // Hatch and docking forecasts score the actual thrust and turn.
@@ -591,14 +586,7 @@ impl Pilot {
             let Some(forecast) = forecast.filter(|forecast| !forecast.centers().is_empty()) else {
                 return (0.0, 0.0);
             };
-            return collect_controls(
-                &mut self.avoidance,
-                ship,
-                rules,
-                destination,
-                obstacles,
-                forecast,
-            );
+            return collect_controls(&mut self.avoidance, ship, rules, obstacles, forecast);
         }
         self.route_waypoint = Some(RouteWaypoint {
             position: waypoint,

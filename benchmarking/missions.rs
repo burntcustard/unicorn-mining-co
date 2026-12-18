@@ -3,14 +3,38 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use unicorn_mining_server::game_session::authoritative::run_mission;
-use unicorn_mining_server::specs::Catalog;
+use unicorn_mining_server::game_session::authoritative::{run_escort, run_mission};
+use unicorn_mining_server::specs::{
+    Catalog,
+    missions::Difficulty::{Hard, Medium},
+};
 
 fn main() -> ExitCode {
     let catalog = Arc::new(Catalog::load().unwrap());
     let filters: Vec<_> = std::env::args().skip(1).collect();
     let mut success = true;
     let mut ran = false;
+    // Keep the CPU diagnostic separate from the default mission suite.
+    if filters.iter().any(|name| name == "escort") {
+        ran = true;
+        for (tier, station, round) in [
+            (Medium, 4_057_430_279, 0),
+            (Medium, 2_219_482_918, 0),
+            (Medium, 3_975_901_303, 0),
+            (Medium, 1_357_933_383, 0),
+            (Medium, 3_545_071_155, 0),
+            (Hard, 3_682_209_681, 9),
+            (Hard, 3_646_502_402, 0),
+        ] {
+            match run_escort(Arc::clone(&catalog), tier, station, round) {
+                Ok(report) => println!("PASS escort {report}"),
+                Err(error) => {
+                    eprintln!("FAIL {tier:?} escort station {station} round {round} {error}");
+                    success = false;
+                }
+            }
+        }
+    }
     // Select a seeded rotation (also the delivery variant) and a route length.
     for (kind, completed, jumps) in [
         ("bounty", 0, 0),
@@ -62,7 +86,7 @@ fn main() -> ExitCode {
         }
     }
     if !ran {
-        eprintln!("Choose fetch, delivery, survey, clear or bounty.");
+        eprintln!("Choose fetch, delivery, survey, clear, bounty or escort.");
     }
     if ran && success {
         ExitCode::SUCCESS

@@ -1,5 +1,6 @@
 //! A fixture pilot uses ordinary controls on a fresh, fully simulated board.
 
+pub mod escort;
 mod mining;
 mod survey;
 
@@ -14,24 +15,10 @@ fn account(session: &AuthoritativeSession) -> &Account {
     session.accounts.get(&1).unwrap()
 }
 
-fn start(
-    session: &mut AuthoritativeSession,
-    kind: &str,
-    completed: u32,
-    jumps: usize,
-) -> Result<Mission, String> {
-    let player = session.accounts.get_mut(&1).unwrap();
-    player.missions.log.completed = completed;
-    let sector = &mut session.sectors[player.sector];
-    let home = sector.regions.nearest_station(Vector::ZERO).unwrap();
-    let world = &mut sector.running.world;
-    let ship = world
-        .entities
-        .get_mut(&player.ship_id)
-        .and_then(ship_mut)
-        .unwrap();
-    ship.craft.object.position = home.position;
-    ship.craft.docked_to = Some(sector.regions.id_offset + i64::from(home.id));
+fn equip(world: &mut World, id: i64, station: i64, position: Vector, kind: &str) {
+    let ship = world.entities.get_mut(&id).and_then(ship_mut).unwrap();
+    ship.craft.object.position = position;
+    ship.craft.docked_to = Some(station);
     for (mount, module) in [
         (2, "laserTurret"),
         (3, "powerPlant2A"),
@@ -47,12 +34,26 @@ fn start(
             Some(InstalledModule::new(
                 world.ids.object(),
                 module.into(),
-                Arc::clone(&session.catalog.module_specs[module]),
+                Arc::clone(&world.catalog.module_specs[module]),
             )),
         );
     }
     ship.stored_power = ship.power_rates().capacity;
-    let origin = ship.craft.docked_to.unwrap();
+}
+
+fn start(
+    session: &mut AuthoritativeSession,
+    kind: &str,
+    completed: u32,
+    jumps: usize,
+) -> Result<Mission, String> {
+    let player = session.accounts.get_mut(&1).unwrap();
+    player.missions.log.completed = completed;
+    let sector = &mut session.sectors[player.sector];
+    let home = sector.regions.nearest_station(Vector::ZERO).unwrap();
+    let world = &mut sector.running.world;
+    let origin = sector.regions.id_offset + i64::from(home.id);
+    equip(world, player.ship_id, origin, home.position, kind);
     let tier = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard][jumps];
     // The starter board intentionally has no hard work. Request the case's
     // station tier and cargo variant, retaining normal map and offer generation.
@@ -88,6 +89,11 @@ fn start(
         false,
         completed.into(),
     );
+    accept(session, origin, kind)
+}
+
+fn accept(session: &mut AuthoritativeSession, origin: i64, kind: &str) -> Result<Mission, String> {
+    let index = account(session).sector;
     session.mission_action(1, "LIST", "");
     let job = session.sectors[index].station_offers[&origin]
         .iter()
@@ -193,6 +199,21 @@ pub fn run_mission(
     for tick in 0..contract.expires_at {
         socket.drain(|_| {});
         let player = session.accounts.get(&1).unwrap();
+        let id = player.ship_id;
+        let index = player.sector;
+        let sector = session.sectors.runtimes[index].as_mut().unwrap();
+        let world = &sector.running.world;
+        let Some(ship) = world
+            .entity(id)
+            .and_then(ship_ref)
+            .filter(|s| !s.craft.object.dead)
+        else {
+            return Err(format!(
+                "ship lost after {:.1}s, {progress}",
+                tick as f64 * step
+            ));
+        };
+        // Ship loss also clears active contracts. Check survival before payout.
         let Some(mission) = player.missions.log.active.first() else {
             let paid = player.credits - initial - sale;
             if player.missions.log.completed != completed + 1 || paid != f64::from(reward) {
@@ -208,23 +229,9 @@ pub fn run_mission(
                 session.sectors.tick as f64 * step
             ));
         };
-        let id = player.ship_id;
-        let index = player.sector;
-        let sector = session.sectors.runtimes[index].as_mut().unwrap();
         // Keep normal encounter timing and miner assignments while using
         // fast docking for background traffic on each route section.
         sector.npcs.use_fast_docking();
-        let world = &sector.running.world;
-        let Some(ship) = world
-            .entity(id)
-            .and_then(ship_ref)
-            .filter(|s| !s.craft.object.dead)
-        else {
-            return Err(format!(
-                "ship lost after {:.1}s, {progress}",
-                tick as f64 * step
-            ));
-        };
         let status = mission.status(Some(ship), sector);
         if status.unload && ship.craft.docked_to == Some(mission.origin) {
             let object_ids = ship

@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use crate::npc::roles::collector::{PickupItem, StationDispatch};
+use crate::npc::roles::collector::{Controller, PickupItem, State, StationDispatch};
 use crate::npc::sector::SectorNpcs;
 use crate::npc::sector::world_access::WorldAccess;
+use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::test_support::*;
 use crate::objects::craft::CargoObject;
 use crate::objects::item::Item;
@@ -108,4 +109,61 @@ fn collectors_consume_normal_held_launch_controls() {
     npcs.update(fixture.context());
     let input = fixture.inputs[&observer].input;
     assert!(input.thrust > 0.0 || input.turn != 0.0);
+}
+
+#[test]
+fn collectors_prefer_a_quick_pass_and_check_missing_items_at_their_last_position() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let mut fixture = Fixture::new(Arc::clone(&catalog));
+    let mut npcs = SectorNpcs::new(0, &catalog);
+    let world = &mut fixture.running.world;
+    let item = |id, x| PickupItem {
+        id,
+        position: Vector::new(x, 0.0),
+        name: "gold".into(),
+        taken: false,
+    };
+    let behind = item(world.ids.entity(), -150.0);
+    let ahead = item(world.ids.entity(), 1500.0);
+    let position = Vector::new(220.0, 0.0);
+    add_mined_gold(
+        world,
+        ahead.id,
+        ObjectProperties {
+            position,
+            ..ObjectProperties::default()
+        },
+    );
+    let mut collector = Controller::restore(
+        1,
+        1,
+        State {
+            items: vec![behind, ahead],
+            ..State::default()
+        },
+    );
+    let access = WorldAccess::new(fixture.context(), &mut npcs.access);
+    let ship = ShipMotion {
+        velocity: Vector::new(65.0, 0.0),
+        maximum_speed: 200.0,
+        maximum_turn_rate: 2.0,
+        drag: 0.5,
+        ..ShipMotion::default()
+    };
+    assert_eq!(
+        collector.pickup_target(1.0, ship, &access),
+        (1, Some(Vector::ZERO))
+    );
+    assert_eq!(collector.state.items[1].position, position);
+
+    let returning = ShipMotion {
+        velocity: -ship.velocity,
+        rotation: std::f64::consts::PI,
+        ..ship
+    };
+    assert_eq!(collector.pickup_target(2.0, returning, &access).0, 1);
+    assert_eq!(collector.state.attempt_started_at, 1.0);
+    collector.state.target_id = None;
+    assert_eq!(collector.pickup_target(3.0, returning, &access), (0, None));
+    assert_eq!(collector.state.items[0].position, Vector::new(-150.0, 0.0));
 }

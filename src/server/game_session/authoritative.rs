@@ -44,7 +44,7 @@ use sectors::{NpcPhase, SectorRuntime, Sectors, reset_location};
 mod hangar;
 mod missions;
 #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
-pub use missions::benchmark::run_mission;
+pub use missions::benchmark::{escort::run_escort, run_mission};
 #[cfg(feature = "test-fixtures")]
 pub mod trade_fixture;
 use accounts::{AccountStorage, unix_seconds};

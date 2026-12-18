@@ -18,7 +18,7 @@ impl ProcessSample {
 }
 
 #[cfg(unix)]
-fn process_cpu_seconds() -> io::Result<f64> {
+pub(super) fn process_cpu_seconds() -> io::Result<f64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: getrusage writes the process counters into a valid rusage allocation.
     let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
@@ -34,7 +34,7 @@ fn process_cpu_seconds() -> io::Result<f64> {
 }
 
 #[cfg(not(unix))]
-fn process_cpu_seconds() -> io::Result<f64> {
+pub(super) fn process_cpu_seconds() -> io::Result<f64> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "process CPU timing requires Unix",

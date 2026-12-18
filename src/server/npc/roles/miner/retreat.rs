@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 use crate::npc::shared::approach_pickup::PickupRequirement;
 use crate::npc::shared::combat_flight::{AttackWeapon, attack_weapon};
-use crate::npc::shared::flight_recovery::PROJECTILE_EVASION_TIME;
+use crate::npc::shared::flight_recovery::{PROJECTILE_EVASION_TIME, distinct_inputs, passing_turn};
 use crate::npc::shared::forecast_contact::{
     ContactPrediction, HeldControls, MAX_PROJECTILE_FORECASTS, contact_forecast,
 };
@@ -788,9 +788,27 @@ pub(in crate::npc) fn avoid_retreat_traffic(
         return controls;
     }
     let route = (movement.position - ship.position).normalized();
-    [-1.0, -0.65, -0.35, 0.0, 0.35, 0.65, 1.0]
-        .into_iter()
-        .flat_map(|turn| [0.0, 0.25, 0.48, controls.0].map(|thrust| (thrust, turn)))
+    let side = passing_turn(ship, forecast.target(), horizon);
+    let turn = side * 0.35;
+    let corrections = if ship.velocity.length_squared() >= (ship.maximum_speed * 0.75).powi(2) {
+        // At speed a shallow correction is enough. Allow the crossing
+        // ship to pass by shedding speed or holding the current heading.
+        [(0.48, -turn), (0.48, turn), (0.48, 0.0), (0.0, 0.0)]
+    } else {
+        // At low speed keep the current bank if possible. If the hull
+        // cannot clear the crossing, allow a hard turn in either direction.
+        let bank = if ship.spin.abs() > 0.35 {
+            ship.spin.signum()
+        } else {
+            side
+        } * 0.65;
+        let thrust = controls.0.max(0.48);
+        [(0.0, bank), (0.48, bank), (thrust, side), (thrust, -side)]
+    };
+    // A small correction while coasting can let the other ship pass.
+    let [a, b, c, d] = corrections;
+    distinct_inputs([a, b, c, d, (0.0, 0.0), (0.0, turn), (controls.0, turn)])
+        .filter(|&input| input != controls)
         .filter_map(|input| {
             let path = project(input).filter(|path| path.safe)?;
             let clear = path.closest_centers >= margin;

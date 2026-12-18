@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
-use crate::npc::shared::approach_pickup::{continuing_pickup_pass, eligible};
+use crate::npc::shared::approach_pickup::{continuing_pickup_pass, eligible, nearby_pickup_pass};
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::SIGHT_RANGE;
 use crate::npc::shared::pilot::Movement;
-use crate::npc::shared::route_pickup::{PickupRoute, pickup_departure};
 use crate::npc::shared::steering::heading_error;
 use crate::objects::ship::Ship;
 use crate::simulation::asteroid::Asteroid;
@@ -514,14 +513,7 @@ impl Controller {
         pickups
             .into_iter()
             .take(3)
-            .map(|(_, _, item)| {
-                environment.pickup_approach(
-                    ship,
-                    self.state.home.position,
-                    Movement::pickup(item.id, item.position, item.velocity),
-                    vec![destination],
-                )
-            })
+            .map(|(_, _, item)| Movement::pickup(item.id, item.position, item.velocity))
             .collect()
     }
 
@@ -571,20 +563,19 @@ impl Controller {
             .copied()
             .map(|item| {
                 let target = Movement::pickup(item.id, item.position, item.velocity);
-                let route = super::clearance::pickup_route_cost(motion, &target, environment);
-                let lead = (item.position - position).normalized();
-                let drift = (item.velocity - motion.velocity)
-                    .dot(lead)
-                    .clamp(0.0, 100.0);
+                // Allow half a second of relative motion while turning.
+                let drift = item.position - position + (item.velocity - motion.velocity) * 0.5;
+                let distance = pickup_distance(motion, item, drift)
+                    + super::clearance::pickup_obstruction_cost(motion, &target, environment);
                 let stayed = if self.state.target_id == Some(item.id) {
-                    motion.model_radius * 1.25
+                    motion.model_radius * 1.5
                 } else {
                     0.0
                 };
                 let priority = self.survey.released.get(&item.id).map_or(0, |ore| {
                     1 + u8::from(ore.source.is_some() && ore.source == self.state.departure_batch)
                 });
-                let cost = target_cost((route + drift * 0.7 - stayed).max(0.0), item.price);
+                let cost = target_cost((distance - stayed).max(0.0), item.price);
                 (item, priority, cost)
             })
             .collect();
@@ -633,11 +624,24 @@ impl Controller {
             .held_pickup_target(tick)
             .filter(|&item| self.input.cargo_hatch && self.state.target_id == Some(item))
             .and_then(|id| candidates.iter().copied().find(|item| item.id == id));
-        // The live pilot will check the remaining maneuver against the
-        // actual hatch and nearby geometry. Keep it eligible as the ship
-        // accelerates past the range used to start a new alternative pass.
+        // Keep a committed pass while the ship accelerates. Otherwise a
+        // nearby item crossing our course can beat the usual work priority.
         let target = held.unwrap_or_else(|| {
-            self.pickup_order_target(nearest, &candidates, motion, free_space, now, environment)
+            candidates
+                .iter()
+                .copied()
+                .filter(|item| {
+                    let offset = item.position - position;
+                    let relative = motion.velocity - item.velocity;
+                    item.id == nearest.id
+                        || (nearby_pickup_pass(motion, offset, relative)
+                            || continuing_pickup_pass(motion, offset, relative))
+                            && environment.clear_view(position, item.position, item.id)
+                })
+                .map(|item| (item, pickup_cost(motion, item, nearest.id)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(item, _)| item)
+                .unwrap_or(nearest)
         });
         let primary = approach(target);
         let target_is_distant =
@@ -653,143 +657,9 @@ impl Controller {
                     || target_is_distant && continuing_pickup_pass(motion, offset, relative)
             })
             .take(2)
-            .map(|(item, ..)| approach(item))
+            .map(|(item, ..)| Movement::pickup(item.id, item.position, item.velocity))
             .collect();
         Some((primary, close))
-    }
-
-    fn pickup_order_target<'a>(
-        &mut self,
-        nearest: &'a GameObject,
-        candidates: &[&'a GameObject],
-        ship: ShipMotion,
-        slots: usize,
-        now: f64,
-        environment: &impl MinerEnvironment,
-    ) -> &'a GameObject {
-        self.pickup_order
-            .retain(|id| candidates.iter().any(|item| item.id == *id));
-        let active = self
-            .state
-            .target_id
-            .filter(|target| self.pickup_order.contains(target));
-        let planned = active.or_else(|| self.pickup_order.first().copied());
-        let previous = planned.and_then(|id| candidates.iter().copied().find(|item| item.id == id));
-        let rebase = previous.is_some() && self.pickup_order_uses_hatches && active.is_none();
-        let leaving_catch = self.catch_coast_until > 0.0 && now < self.catch_coast_until + 1.1;
-        let source = |item: &GameObject| self.survey.released.get(&item.id)?.source;
-        if self.pickup_order_uses_hatches
-            && self.pickup_order.len() == 1
-            && (active.is_none() || leaving_catch)
-            && let Some(previous) = previous
-            && previous.id != nearest.id
-            && nearest.position.distance_squared(ship.position) < (ship.model_radius * 2.6).powi(2)
-            && previous.position.distance_squared(ship.position) > (ship.model_radius * 8.5).powi(2)
-            && environment.clear_view(ship.position, nearest.position, nearest.id)
-            && let Some(id) = source(nearest)
-            && source(previous) == Some(id)
-        {
-            // Rock can briefly hide loose ore as the ship finishes a catch.
-            // Take it when it comes back into sight before a long return trip.
-            self.pickup_order[0] = nearest.id;
-            self.pickup_order_uses_hatches = false;
-            return nearest;
-        }
-        if let Some(previous) = previous
-            && (!rebase || self.pickup_order.len() < 2)
-        {
-            return previous;
-        }
-        let mut batch: Vec<_> = if rebase {
-            // The preceding catch may have used a different mouth or left
-            // the ship on the other side of the rock. Plan from its real pose.
-            candidates
-                .iter()
-                .copied()
-                .filter(|item| self.pickup_order.contains(&item.id))
-                .collect()
-        } else {
-            let Some(id) = source(nearest).filter(|_| slots >= 2) else {
-                return nearest;
-            };
-            candidates
-                .iter()
-                .copied()
-                .filter(|item| {
-                    source(item) == Some(id)
-                        && item.position.distance_squared(ship.position)
-                            < (ship.model_radius * 10.0).powi(2)
-                })
-                .collect()
-        };
-        if !(2..=slots.min(12)).contains(&batch.len()) {
-            return previous.unwrap_or(nearest);
-        }
-        if batch.len() == 2
-            && batch[0].position.distance_squared(batch[1].position)
-                < (ship.model_radius * 2.0).powi(2)
-        {
-            // Check the immediate hatches and nearby cuts for two pieces
-            // in the same pocket. Route the pair if there is a clear path between them.
-            return previous.unwrap_or(nearest);
-        }
-        batch.sort_unstable_by_key(|item| item.id);
-        let home = self.state.home.position;
-        let large_batch = batch.len() >= 8;
-        let route = environment.ship(self.ship_id).and_then(|craft| {
-            super::clearance::pickup_batch_route(
-                ship,
-                craft,
-                &batch,
-                home,
-                rebase || !large_batch,
-                environment,
-            )
-        });
-        if route.is_none()
-            && let Some(previous) = previous
-        {
-            return previous;
-        }
-        self.pickup_order_uses_hatches = route.is_some();
-        if route.is_none() && !large_batch {
-            return nearest;
-        }
-        let route = route.unwrap_or_else(|| {
-            let cost = |from: ShipMotion, item: &GameObject| {
-                let movement = Movement::pickup(item.id, item.position, item.velocity);
-                super::clearance::pickup_route_cost(from, &movement, environment) / 55.0
-            };
-            PickupRoute {
-                items: (0..batch.len()).collect(),
-                entry: batch
-                    .iter()
-                    .map(|item| cost(ship, item) + pickup_departure(ship, item.position) * 0.5)
-                    .collect(),
-                travel_times: batch
-                    .iter()
-                    .map(|from| {
-                        let origin = ShipMotion {
-                            position: from.position,
-                            velocity: from.velocity,
-                            ..ship
-                        };
-                        batch.iter().map(|item| cost(origin, item)).collect()
-                    })
-                    .collect(),
-                exit: batch
-                    .iter()
-                    .map(|item| item.position.distance(home) / 175.0)
-                    .collect(),
-            }
-        });
-        let prices = batch
-            .iter()
-            .any(|item| item.price != batch[0].price)
-            .then(|| batch.iter().map(|item| item.price).collect::<Vec<_>>());
-        let order = route.order(prices.as_deref(), 0.35);
-        self.pickup_order = order.iter().map(|&index| batch[index].id).collect();
-        order.first().map_or(nearest, |&first| batch[first])
     }
 
     pub(super) fn observe_released_ore(
@@ -1016,6 +886,30 @@ pub(super) fn wanted_pickup(item: &GameObject, catalog: &Catalog) -> bool {
     item.mined && eligible(item) && item.resource.is_some_and(|ore| wanted(ore, catalog))
 }
 
+// Count a radian of turning as about 15 metres of travel. The catch point
+// stays in the middle of the item, but a rotating edge can hit the wing.
+// Use at most one radius of edge travel to break close calls.
+fn pickup_distance(ship: ShipMotion, item: &GameObject, drift: Vector) -> f64 {
+    let angle = heading_error(drift.y.atan2(drift.x) - ship.rotation).abs();
+    let edge = item.radius * (item.spin.abs() * 0.5).min(1.0);
+    drift.length() + angle * 15.0 + edge
+}
+
+// Compare closest approach over the next second in the ship's frame.
+// Keep the preferred item when the costs are close.
+fn pickup_cost(ship: ShipMotion, item: &GameObject, preferred: i64) -> f64 {
+    let offset = item.position - ship.position;
+    let relative = ship.velocity - item.velocity;
+    let seconds = (offset.dot(relative) / relative.length_squared().max(1.0)).clamp(0.0, 1.0);
+    let drift = offset - relative * seconds;
+    let priority = if preferred == item.id {
+        ship.model_radius * 0.5
+    } else {
+        0.0
+    };
+    pickup_distance(ship, item, drift) - priority
+}
+
 // Doubling sale value justifies about seven percent more travel.
 fn target_cost(distance: f64, price: f64) -> f64 {
     distance / price.max(1.0).powf(0.1)
@@ -1050,6 +944,41 @@ mod tests {
     use crate::simulation::asteroid_geometry::{AsteroidOutlines, AsteroidSegment};
     use crate::simulation::game_object::ObjectProperties;
     use crate::simulation::polygon::ShapeOutline;
+
+    #[test]
+    fn nearby_pickups_favor_relative_motion_and_keep_close_calls_stable() {
+        let catalog = Catalog::load().unwrap();
+        let ship = ShipMotion {
+            model_radius: 40.0,
+            velocity: Vector::new(40.0, 0.0),
+            ..Default::default()
+        };
+        let item = |id, x, speed| {
+            GameObject::new(
+                id,
+                ObjectProperties {
+                    position: Vector::new(x, 0.0),
+                    velocity: Vector::new(speed, 0.0),
+                    ..Default::default()
+                },
+                &catalog.simulation,
+            )
+        };
+        let near = item(1, 75.0, 40.0);
+        let similar = item(2, 70.0, 40.0);
+        let incoming = item(3, 90.0, -30.0);
+        let cost = |item: &GameObject| pickup_cost(ship, item, near.id);
+        assert!(cost(&incoming) < cost(&near));
+        assert!(cost(&near) < cost(&similar));
+        assert!(cost(&near).is_finite());
+        let mut spinning = item(4, 70.0, 40.0);
+        spinning.radius = 8.0;
+        spinning.spin = -0.5;
+        assert!(cost(&spinning) > cost(&similar));
+        assert!(cost(&spinning) < cost(&similar) + spinning.radius);
+        spinning.spin = 12.0;
+        assert_eq!(cost(&spinning), cost(&similar) + spinning.radius);
+    }
 
     #[test]
     fn loose_ore_reserves_hold_space_for_a_partial_asteroid_batch() {

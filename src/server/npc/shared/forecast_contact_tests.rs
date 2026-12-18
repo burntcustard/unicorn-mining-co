@@ -3,7 +3,7 @@ use smallvec::SmallVec;
 use crate::gameplay::collision_world::{CollisionEntity, GameCollisions, ObjectCollider};
 use crate::gameplay::game_collisions::ColliderGeometry;
 use crate::npc::shared::forecast_contact::{
-    ContactForecast, ForecastKind, ForecastOptions, ForecastSource, PickupForecastLimit,
+    ContactForecast, ForecastKind, ForecastOptions, ForecastSource,
 };
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::pilot::{FlightContext, Pilot};
@@ -172,37 +172,14 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
         };
         let path = forecast.held_motion(controls, 1.6).unwrap();
         let reliable = forecast.reliable_held_pickup(&path, controls, 1.6);
-        if let Some(item) = &neighbor
-            && path.additional_catches.contains(&item.object.id)
-        {
-            let destinations = [item.object.position];
-            assert_eq!(forecast.maximum_pickup_savings(&destinations), 1.5);
-            assert_eq!(forecast.maximum_pickup_savings(&[]), 0.0);
-            let competitive = |deadline, best| {
-                forecast.held_competitive_pickup(
-                    controls,
-                    1.6,
-                    PickupForecastLimit {
-                        latest_catch: deadline,
-                        can_improve: &|_, seconds, _| seconds < best,
-                    },
-                )
-            };
-            let on_time = competitive(path.seconds, f64::INFINITY).unwrap();
-            assert_eq!(on_time.ship.position, path.ship.position);
-            assert_eq!(on_time.additional_catches, path.additional_catches);
-            assert!(
-                competitive(path.seconds - 2.0 * rules.simulation_step, f64::INFINITY).is_none()
-            );
-            assert!(competitive(path.seconds, path.seconds).is_none());
-            assert!(forecast.has_close_pickup_followup(&destinations));
-            assert_eq!(
-                forecast.additional_pickup_savings(&path, &destinations),
-                1.5
-            );
-            assert_eq!(forecast.additional_pickup_savings(&path, &[]), 0.0);
+        if path.arrived {
+            // A deadline can end the check before the catch, but must
+            // never truncate the coast after it that checks the exit.
+            let short = forecast
+                .held_motion(controls, path.seconds - 2.0 * rules.simulation_step)
+                .unwrap();
+            assert!(!short.arrived);
         }
-        let next = neighbor.as_ref().map(|item| item.object.position);
         let verified = Pilot::miner().verified_pickup(
             FlightContext {
                 ship: motion,
@@ -213,8 +190,8 @@ fn stock_pickup_forecast_distinguishes_a_catching_bounce_from_a_deflection() {
                 obstacles: &[],
                 target: None,
             },
-            &mut forecast,
-            next.as_slice(),
+            &forecast,
+            crate::npc::shared::approach_pickup::PickupRequirement::Any,
         );
         (path, reliable, verified)
     };

@@ -59,16 +59,11 @@ impl WorldAccess<'_, '_> {
         let mut forecast = None;
         if try_verified_pickup && pickup_in_range(running, id, movement) {
             forecast = pickup_forecast(running, ship, id, movement.ignore_id, true);
-            if let Some(scene) = &mut forecast {
-                let aim = (scene.pickup_center, scene.pickup_offset);
-                if let Some((input, _)) =
-                    verify_pickup(pilot, context, scene, movement, PickupRequirement::Any)
-                {
-                    return input;
-                }
-                // Candidate aims are provisional. Start steering from the
-                // scene's default aim before selecting the pilot's preferred hatch.
-                (scene.pickup_center, scene.pickup_offset) = aim;
+            if let Some(scene) = &forecast
+                && let Some((input, _)) =
+                    verify_pickup(pilot, context, scene, PickupRequirement::Any)
+            {
+                return input;
             }
             if !opening || !collect_nearby {
                 forecast = None;
@@ -276,15 +271,11 @@ impl WorldAccess<'_, '_> {
                 ..Movement::default()
             },
         );
-        let Some(mut forecast) = contact_forecast(running, context.ship, id, station_id, true, &[])
-        else {
-            return fallback;
-        };
         guide.movement(
             context,
             docking_station(station),
             (local.parent == Some(station_id)).then_some(local.rate),
-            &mut forecast,
+            || contact_forecast(running, context.ship, id, station_id, true, &[]),
         )
     }
 }
@@ -400,18 +391,10 @@ pub(super) fn pickup_in_range(running: &RunningWorld, id: i64, movement: &Moveme
 pub(super) fn verify_pickup(
     pilot: &mut Pilot,
     context: FlightContext<'_>,
-    forecast: &mut ContactForecast<'_>,
-    movement: &Movement,
+    forecast: &ContactForecast<'_>,
     requirement: PickupRequirement,
 ) -> Option<(Input, f64)> {
-    let pickup = match requirement {
-        PickupRequirement::Any => {
-            pilot.verified_pickup(context, forecast, &movement.next_positions)
-        }
-        PickupRequirement::Within(seconds) => {
-            pilot.verified_pickup_before(context, forecast, &movement.next_positions, seconds)
-        }
-    }?;
+    let pickup = pilot.verified_pickup(context, forecast, requirement)?;
     let (thrust, turn) = pickup.controls;
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
     pilot.record_pickup_forecast(context, Some(forecast), pickup.controls);

@@ -27,9 +27,10 @@ before measuring performance.
 
 Run `npm run benchmark:missions` for requisitions, deliveries, surveys,
 clearances and bounties. These cases use the original seeded offer pool
-without Escort or Ambush. The benchmark runs each distinct medium bounty
-loadout once, so repeated entries in the [pirate spec](../src/specs/npcs/pirate.ts)
-only affect the odds in the game. Use `npm run benchmark:missions -- bounty`
+without Escort or Ambush. Each Medium bounty case names the pirate's weapon.
+The benchmark runs each distinct loadout once, so repeated entries in the
+[pirate spec](../src/specs/npcs/pirate.ts) only affect the odds in the game.
+Use `npm run benchmark:missions -- bounty`
 for the six bounty cases. Use `npm run benchmark:missions -- clear` to fly
 local, one-jump and two-jump clearance jobs.
 
@@ -40,8 +41,9 @@ pin the jump count within that difficulty’s allowed range. It equips a Mustang
 with a 2A power plant and laser turret. On deliveries the pilot uses the
 turret to defend the ship while flying the route. For bounties it swaps
 the cargo hatches for two fixed lasers and follows the field marker until
-the named pirate comes into sight. The pilot reads the simulation state,
-accepts a real offer and uses the game’s NPC steering and player controls.
+the named pirate comes into sight. The hunter coasts while closing within
+laser range so it can keep its beams on target. The pilot reads the simulation
+state, accepts a real offer and uses the game’s NPC steering and player controls.
 It requests gate access, mines gold, clears marked obstructions, fights and
 docks as needed. Survey cases use the search light on the marked asteroids
 and return to the issuer. The benchmark
@@ -52,6 +54,37 @@ reward, including any ore or freight sale and speed bonus. The pilot checks the 
 pirate’s hull and verifies an interception on each high-risk delivery.
 The command prints each result and exits with a failure if any case fails or
 reaches its configured mission deadline.
+
+### Two-player Escort CPU
+
+Run `npm run benchmark:missions -- escort` on Unix for seven additional seed-25
+contracts. Each Medium job stays in Axius and has one raider. The Hard jobs
+cross a gate to Mentor. These cases run only when requested. Set
+`ESCORT_TRACE=1` for one line per game second with the current wave, raiders,
+asteroid count within 1,100 m of the transport and miner states in its sector.
+
+| Difficulty | Issuing station | Board round | What to look for                                               |
+| ---------- | --------------- | ----------- | -------------------------------------------------------------- |
+| Medium     | 4057430279      | 0           | Open space                                                     |
+| Medium     | 2219482918      | 0           | Dense asteroid field without an active miner                   |
+| Medium     | 3975901303      | 0           | Dense asteroid field with a miner drilling elsewhere in Axius  |
+| Medium     | 1357933383      | 0           | Field edge with a miner collecting ore                         |
+| Medium     | 3545071155      | 0           | Long delay in the field and costly ore pickups before the raid |
+| Hard       | 3682209681      | 9           | Three raiders in an asteroid field during the first wave       |
+| Hard       | 3646502402      | 0           | A miner collecting ore during the last wave in Mentor          |
+
+The fixture repositions two Mustangs to follow the transport and fires on
+the first raider. The owner has a laser turret. Both clients acknowledge
+snapshots. The transport, raiders and background NPCs use normal steering,
+combat and docking. Each case checks the payout, all waves and continued
+snapshot delivery to both players.
+
+The benchmark measures process CPU around each authoritative tick, including
+snapshot generation. It excludes the fixture controls, network transport and
+persistence. Travel covers ticks without raiders. The peak is the busiest
+complete one-second interval, and the tick budget is 33.33 ms at 30 Hz.
+The simulation runs without sleeping, so compare CPU milliseconds per game
+second across runs. A local peak cannot establish whether Fly throttled.
 
 ## Rendering
 

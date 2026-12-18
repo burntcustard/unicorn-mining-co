@@ -49,7 +49,7 @@ fn miner_flies_around_the_station_to_a_bay_on_the_far_side() {
         },
         station,
         None,
-        &mut BayForecast(false),
+        || -> Option<BayForecast> { panic!("a bay on the far side needs no direct forecast") },
     );
     let closest = closest_point_on_segment(station.position, ship.position, movement.position);
     assert!(closest.length() > station.radius + ship.model_radius * 2.0);
@@ -84,7 +84,7 @@ fn only_routine_arrivals_pause_on_the_bay_centerline() {
     };
     let thrust = |guide: &mut DockingGuide, context| {
         guide
-            .movement(context, station, None, &mut BayForecast(true))
+            .movement(context, station, None, || Some(BayForecast(true)))
             .controls
             .unwrap()
             .thrust

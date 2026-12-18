@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::npc::sector::SectorNpcs;
 use crate::npc::shared::perception::{Obstacle, clear_segment};
 use crate::npc::shared::pilot::{Cruise, FlightContext, Movement, Pilot};
-use crate::npc::shared::route_waypoint::{RouteOptions, RoutePlan};
+use crate::npc::shared::route_waypoint::{RouteOptions, RoutePlan, plan_route};
 use crate::npc::test_support::ship_motion;
 use crate::npc::test_support::*;
 use crate::objects::item::Item;
@@ -13,6 +13,31 @@ use crate::simulation::game_object::ObjectProperties;
 use crate::simulation::world::EntityKind;
 use crate::specs::Catalog;
 use crate::utilities::vector::Vector;
+
+#[test]
+fn blocked_destination_stops_at_the_closest_clear_cell() {
+    let target = Vector::new(493.0, 7.0);
+    let rock = Obstacle::circle(target, 83.0);
+    let path = plan_route(Vector::ZERO, target, 24.0, &[rock]);
+    let nearest = (14..=26)
+        .flat_map(|x| (-6..=6).map(move |y| Vector::new(f64::from(x * 24), f64::from(y * 24))))
+        .map(|point| point.distance(target))
+        .filter(|&gap| gap >= 107.0)
+        .min_by(f64::total_cmp)
+        .unwrap();
+    assert_eq!(path.last().unwrap().distance(target), nearest);
+}
+
+#[test]
+fn a_detour_can_still_finish_on_the_far_side_of_a_wall() {
+    let target = Vector::new(452.0, 0.0);
+    let wall = (-9..=9)
+        .map(|y| Obstacle::circle(Vector::new(420.0, f64::from(y * 48)), 6.0))
+        .collect::<Vec<_>>();
+    let path = plan_route(Vector::ZERO, target, 24.0, &wall);
+    assert_eq!(path.last(), Some(&target));
+    assert!(path.iter().any(|point| point.y.abs() > 432.0));
+}
 
 #[test]
 fn only_paced_flight_needs_extra_room_for_held_input_at_speed() {
@@ -210,6 +235,28 @@ fn route_options() -> RouteOptions {
         rules: catalog.npc_movement,
         traveling: true,
     }
+}
+
+#[test]
+fn distant_rocks_only_need_a_detour_when_the_ship_approaches() {
+    let mut route = RoutePlan::default();
+    let mut options = route_options();
+    options.target.x = 7500.0;
+    let rocks = [Obstacle::circle(Vector::new(2300.0, 0.0), 120.0)];
+    assert_eq!(route.waypoint(options, &rocks), (options.target, false));
+
+    options.position.x = 1500.0;
+    options.tick += 1;
+    let (waypoint, detour) = route.waypoint(options, &rocks);
+    assert!(detour && waypoint.y != 0.0);
+    let radius = options.ship_radius + options.rules.clearance_distance;
+    assert!(clear_segment(
+        options.position,
+        waypoint,
+        radius,
+        &rocks,
+        false
+    ));
 }
 
 #[test]

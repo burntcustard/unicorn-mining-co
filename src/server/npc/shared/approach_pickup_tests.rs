@@ -297,6 +297,19 @@ fn a_straight_pickup_depends_on_the_installed_hatch_geometry() {
         let motion = ShipMotion::from_ship(ship, &catalog, ship.craft.object.radius);
         let forecast =
             pickup_forecast(&fixture.running, motion, id, item, true).expect("pickup scene");
+        if definition == "courser" && lateral == 0.0 {
+            let stationary = ShipMotion {
+                velocity: Vector::ZERO,
+                ..motion
+            };
+            let plan = super::approach_pickup::intercept(
+                stationary,
+                &forecast,
+                catalog.simulation.simulation_step,
+            )
+            .unwrap();
+            assert!(plan.controls.initial.1.abs() < 1e-6);
+        }
         let coast = HeldControls {
             initial: (0.0, 0.0),
             after: None,
@@ -333,7 +346,7 @@ fn a_time_limited_pickup_bypasses_the_retry_delay() {
     npcs.access.shared_planning = true;
     fixture.players.clear();
     let mut pilot = Pilot::miner();
-    pilot.retry_pickup_search[2] = (ore, u64::MAX);
+    pilot.pickup_retry = Some((ore, u64::MAX));
     let movement = Movement::pickup(ore, position, Vector::ZERO);
     let mut access = WorldAccess::new(fixture.context(), &mut npcs.access);
     assert!(

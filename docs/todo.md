@@ -173,6 +173,7 @@
 [ ] Things in markey you cannot afford should have red not grey text
 [ ] Add ability to target on expanded minimap
 [ ] Fix turrets accidentally aiming slightly off of enemy
+[ ] Add more NPC chatter e.g. "You're blocking the exit player_name!"
 
 ## Big future things
 

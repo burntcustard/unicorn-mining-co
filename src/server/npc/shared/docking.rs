@@ -64,12 +64,12 @@ impl DockingGuide {
         })
     }
 
-    pub fn movement(
+    pub fn movement<F: DockingForecast>(
         &mut self,
         context: FlightContext<'_>,
         station: DockingStation<'_>,
         parent_rate: Option<f64>,
-        forecast: &mut impl DockingForecast,
+        forecast: impl FnOnce() -> Option<F>,
     ) -> Movement {
         let ship = context.ship;
         if station.bays.is_empty() {
@@ -206,14 +206,14 @@ impl DockingGuide {
         }
     }
 
-    fn direct_dock(
+    fn direct_dock<F: DockingForecast>(
         &mut self,
         context: FlightContext<'_>,
         station: DockingStation<'_>,
         bay: f64,
         parent_rate: Option<f64>,
         drift: Vector,
-        forecast: &mut impl DockingForecast,
+        forecast: impl FnOnce() -> Option<F>,
     ) -> Option<Input> {
         let ship = context.ship;
         let axis = direction_of(station.rotation + bay);
@@ -256,8 +256,9 @@ impl DockingGuide {
         ) {
             return None;
         }
+        let mut forecast = forecast()?;
+        let (mut thrust, mut turn) = forecast.controls(bay);
         for attempt in 0..2 {
-            let (mut thrust, mut turn) = forecast.controls(bay);
             if attempt == 0 && thrust == 0.0 {
                 continue;
             }

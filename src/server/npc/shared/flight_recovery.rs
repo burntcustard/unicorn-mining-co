@@ -77,6 +77,9 @@ pub(in crate::npc) fn verified_station_approach(
         return None;
     }
     let limit = station_thrust_limit(context, object.id);
+    if limit - ordinary.0 <= 0.12 {
+        return None;
+    }
     let forecast = contact_forecast(running, ship, id, object.id, false, &[])?;
     // Keep boarding speed only while the ship can still coast to a stop
     // outside the moving hull if the bay fails to line up.
@@ -537,6 +540,27 @@ fn stage_translation(
         .map(|(_, input)| input)
 }
 
+// max_by favors the last equal score. Keep the last occurrence of each
+// input when steering or cruise limits collapse several choices into one.
+pub(in crate::npc) fn distinct_inputs<T: Copy + PartialEq, const N: usize>(
+    values: [T; N],
+) -> impl Iterator<Item = T> {
+    values
+        .into_iter()
+        .enumerate()
+        .filter_map(move |(i, value)| (!values[i + 1..].contains(&value)).then_some(value))
+}
+
+pub(super) fn waypoint_inputs(
+    turn: f64,
+    desired: f64,
+    thrust: [f64; 3],
+) -> impl Iterator<Item = (f64, f64)> {
+    let turns = [turn, desired, desired - 0.18, desired + 0.18].map(|turn| turn.clamp(-1.0, 1.0));
+    distinct_inputs(turns)
+        .flat_map(move |turn| distinct_inputs(thrust).map(move |power| (power, turn)))
+}
+
 pub(in crate::npc) fn verify_waypoint_approach(
     running: &RunningWorld,
     id: i64,
@@ -640,10 +664,8 @@ pub(in crate::npc) fn verify_waypoint_approach(
     } else {
         [0.12, 0.23, 0.36]
     };
-    let feed = [controls.1, desired, desired - 0.18, desired + 0.18]
-        .into_iter()
-        .filter(|_| angle.abs() <= 0.85)
-        .flat_map(|turn| thrust.map(|thrust| (thrust, turn.clamp(-1.0, 1.0))))
+    let feed = waypoint_inputs(controls.1, desired, thrust)
+        .filter(|&input| angle.abs() <= 0.85 && input != controls)
         .filter_map(|input| {
             let path = forecast.coast_motion(input, horizon)?;
             let gain = progress(&path) - input.1.abs() * 1.5;
@@ -684,6 +706,44 @@ pub(in crate::npc) fn verify_waypoint_approach(
         .map_or(controls, |(_, input)| input)
 }
 
+/// Bank toward the space on our side of the closest pass. For a
+/// head-on encounter either side works, so continue the current turn.
+pub(in crate::npc) fn passing_turn(ship: ShipMotion, other: &GameObject, horizon: f64) -> f64 {
+    let offset = ship.position - other.position;
+    let relative = ship.velocity - other.velocity;
+    let gap = closest_point_on_segment(Vector::ZERO, offset, offset.add_scaled(relative, horizon));
+    let side = direction_of(ship.rotation).cross(gap);
+    if side.abs() < 1.0 {
+        ship.spin.signum()
+    } else {
+        side.signum()
+    }
+}
+
+pub(super) fn hull_alternatives((thrust, turn): (f64, f64)) -> impl Iterator<Item = (f64, f64)> {
+    let right = (turn + 0.55).clamp(-1.0, 1.0);
+    let left = (turn - 0.55).clamp(-1.0, 1.0);
+    let inputs = [
+        (thrust, turn),
+        (thrust * 0.5, turn),
+        (0.0, turn),
+        (thrust * 0.5, turn * 0.4),
+        (0.0, turn * 0.4),
+        (0.0, 0.0),
+        (0.0, right),
+        (0.0, left),
+        (0.3, right),
+        (0.3, left),
+    ];
+    // The original input has already failed. Try each alternative once
+    // in order, since the first safe maneuver wins.
+    inputs
+        .into_iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(move |(i, input)| (!inputs[..i].contains(&input)).then_some(input))
+}
+
 pub(in crate::npc) fn protect_hull(
     running: &RunningWorld,
     id: i64,
@@ -700,12 +760,13 @@ pub(in crate::npc) fn protect_hull(
         .obstacles
         .iter()
         .filter(|obstacle| {
-            let craft = running
-                .world
-                .entity(obstacle.entity_id)
-                .and_then(as_ship)
-                .is_some_and(|ship| !ship.craft.object.dead && ship.craft.docked_to.is_none());
-            (obstacle.asteroid || obstacle.station || craft)
+            (obstacle.asteroid
+                || obstacle.station
+                || running
+                    .world
+                    .entity(obstacle.entity_id)
+                    .and_then(as_ship)
+                    .is_some_and(|ship| !ship.craft.object.dead && ship.craft.docked_to.is_none()))
                 && closest_point_on_segment(
                     obstacle.position,
                     motion.position,
@@ -730,17 +791,7 @@ pub(in crate::npc) fn protect_hull(
         return controls;
     };
     let mut best = controls;
-    for input in [
-        (controls.0 * 0.5, controls.1),
-        (0.0, controls.1),
-        (controls.0 * 0.5, controls.1 * 0.4),
-        (0.0, controls.1 * 0.4),
-        (0.0, 0.0),
-        (0.0, (controls.1 + 0.55).clamp(-1.0, 1.0)),
-        (0.0, (controls.1 - 0.55).clamp(-1.0, 1.0)),
-        (0.3, (controls.1 + 0.55).clamp(-1.0, 1.0)),
-        (0.3, (controls.1 - 0.55).clamp(-1.0, 1.0)),
-    ] {
+    for input in hull_alternatives(controls) {
         let Some(path) = forecast.coast_motion(input, horizon) else {
             continue;
         };
