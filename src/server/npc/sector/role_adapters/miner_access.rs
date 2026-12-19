@@ -17,7 +17,7 @@ use crate::npc::shared::perception::{physical_bounds, segment_distance_squared};
 use crate::npc::shared::pilot::direction_of;
 use crate::npc::shared::ship_status::as_ship;
 use crate::npc::shared::ship_status::as_station;
-use crate::objects::search_light::{Illumination, SearchBeam};
+use crate::objects::modules::search_light::{Illumination, SearchBeam};
 use crate::objects::ship::{Ship, ShipLoadout};
 use crate::objects::station::Station;
 use crate::protocol::StationDescription;

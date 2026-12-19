@@ -19,15 +19,17 @@ fn equip(world: &mut World, id: i64, station: i64, position: Vector, kind: &str)
     let ship = world.entities.get_mut(&id).and_then(ship_mut).unwrap();
     ship.craft.object.position = position;
     ship.craft.docked_to = Some(station);
-    for (mount, module) in [
-        (2, "laserTurret"),
-        (3, "powerPlant2A"),
-        (0, "laser"),
-        (6, "laser"),
-    ] {
-        if kind != "bounty" && module == "laser" {
-            continue;
-        }
+    let loadout: &[_] = if kind == "bounty" {
+        &[
+            (2, "shieldGeneratorSm"),
+            (3, "powerPlant2A"),
+            (0, "laser"),
+            (6, "laser"),
+        ]
+    } else {
+        &[(2, "laserTurret"), (3, "powerPlant2A")]
+    };
+    for &(mount, module) in loadout {
         assert!(ship.craft.mounts[mount].accepts(module));
         ship.fit(
             mount,

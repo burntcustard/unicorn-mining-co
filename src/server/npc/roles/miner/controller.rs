@@ -12,7 +12,7 @@ use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::shared::ship_status::ShipStatus;
 use crate::npc::shared::work_environment::WorkEnvironment;
-use crate::objects::search_light::{Illumination, SearchBeam, search_beams};
+use crate::objects::modules::search_light::{Illumination, SearchBeam, search_beams};
 use crate::objects::ship::{Ship, ShipLoadout};
 use crate::protocol::{Input, SimulationEvent, StationDescription};
 use crate::simulation::asteroid::Asteroid;

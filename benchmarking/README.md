@@ -37,12 +37,12 @@ local, one-jump and two-jump clearance jobs.
 Each case starts a fresh seed-25 session at the nearest station. The fixture
 uses the normal offer generator with the case’s difficulty and cargo variant
 so it can also exercise hard jobs at the starting station. Survey cases
-pin the jump count within that difficulty’s allowed range. It equips a Mustang
-with a 2A power plant and laser turret. On deliveries the pilot uses the
-turret to defend the ship while flying the route. For bounties it swaps
-the cargo hatches for two fixed lasers and follows the field marker until
-the named pirate comes into sight. The hunter coasts while closing within
-laser range so it can keep its beams on target. The pilot reads the simulation
+pin the jump count within that difficulty’s allowed range. The pilot flies a
+Mustang with a 2A power plant and a laser turret for defense on deliveries.
+For bounties, the pilot replaces the turret with a small shield generator
+and the cargo hatches with two fixed lasers. The hunter follows the field
+marker, raises the shield on sighting the named pirate and coasts while
+closing within laser range to keep its beams on target. The pilot reads the simulation
 state, accepts a real offer and uses the game’s NPC steering and player controls.
 It requests gate access, mines gold, clears marked obstructions, fights and
 docks as needed. Survey cases use the search light on the marked asteroids

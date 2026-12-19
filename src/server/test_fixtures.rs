@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
+use crate::objects::modules::search_light::search_beams;
 use crate::objects::ship::Ship;
 use crate::protocol::ProtocolError;
 use crate::replication::snapshot_writer::{SnapshotBatch, SnapshotMetadata, SnapshotWriter};
@@ -125,7 +126,7 @@ pub fn illuminated_segments(
 ) -> Vec<usize> {
     let parts = rock.segments().unwrap();
     let mut visible = Vec::new();
-    for lamp in crate::objects::search_light::search_beams(ship).filter(|lamp| lamp.active) {
+    for lamp in search_beams(ship).filter(|lamp| lamp.active) {
         let beam = lamp.trace(ship, world);
         if beam.reaches(rock) {
             for (_, part) in beam.illuminated(rock, &world.catalog) {

@@ -1,14 +1,18 @@
 //! Work detached triangles into the route between ore seams.
 
 use crate::npc::shared::approach_pickup::eligible;
-use crate::simulation::geometry::direction_of;
+use crate::npc::shared::forecast_motion::ShipMotion;
+use crate::npc::shared::pilot::Movement;
+use crate::protocol::Input;
+use crate::simulation::asteroid::Asteroid;
+use crate::simulation::geometry::{direction_of, rotate_point};
+use crate::specs::Catalog;
+use crate::utilities::vector::Vector;
 
+use super::clearance;
+use super::controller::{Activity, Controller, MinerEnvironment};
 use super::drilling::OreApproach;
-use super::ore_selection::{OreLoad, wanted};
-use super::{
-    Activity, Asteroid, Catalog, Controller, Input, MinerEnvironment, Movement, ShipMotion,
-    TargetAttempt, Vector, clearance, rotate_point,
-};
+use super::ore_selection::{OreLoad, TargetAttempt, wanted};
 
 #[derive(Default)]
 pub(super) struct FragmentWork {
