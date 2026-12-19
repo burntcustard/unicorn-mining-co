@@ -240,6 +240,23 @@ for (const Type of [Autogun, Laser]) {
   close(gun.aimRotation, 0, 'an intercept outside the aim arc leaves the mount straight');
 }
 
+// Projectiles inherit the firing ship's sideways motion, even when the enemy is still.
+for (const Type of [AutogunTurret, PlasmaAcceleratorTurret]) {
+  const { world, ship, gun, mount } = fixture(Type, {}, { velocity: Vec.create(0, 80) });
+  const target = addEntity(world, new Ship({ world, position: Vec.add(mount.localPosition, Vec.create(400, 0)) }));
+  activate(ship, gun);
+  ship.targetId = target.id;
+  ship.updateWeaponAim(2);
+  ship.cargoContents.push(new Item(autogunAmmo));
+  ship.firing = true;
+  ship.fireWeapons(0);
+  const [shot] = projectiles(world);
+  const flight = (target.position.x - shot.position.x) / shot.velocity.x;
+  assert(flight > 0);
+  pointClose(Vec.addScaled(shot.position, shot.velocity, flight), target.position,
+    'a turret on a strafing ship hits a stationary enemy');
+}
+
 // A fixed cannon with no aim assist points straight at an off-axis target.
 {
   const { world, ship, gun, mount } = fixture(CannonSm, { aimLimit: 0 }, { shipType: 'courser' });
@@ -545,9 +562,9 @@ for (const Type of [AutogunTurret, PlasmaAcceleratorTurret, LaserTurret]) {
   }));
   activate(ship, gun);
   ship.targetId = target.id;
-  ship.updateWeaponAim(10);
   ship.spin = 1;
   ship.velocity = Vec.create(25, -15);
+  ship.updateWeaponAim(10);
   const prediction = new FramePrediction();
   const input = { ...emptyPlayerInput(), autogunActive: true, plasmaActive: true, laserActive: true, targetId: target.id };
   const frame = { input, changes: [] };
@@ -561,8 +578,11 @@ for (const Type of [AutogunTurret, PlasmaAcceleratorTurret, LaserTurret]) {
       const rendered = sampled.entities.get(ship.id);
       const turret = rendered.modules.find(module => module.id === gun.id);
       const position = Vec.add(rendered.position, rotatePoint(mount.localPosition, rendered.rotation));
-      const desired = Math.atan2(target.position.y - position.y, target.position.x - position.x);
-      const error = desired - rendered.rotation - turret.aimRotation;
+      const forward = rotatePoint(Vec.create(1, 0), rendered.rotation + turret.aimRotation);
+      const muzzle = Vec.addScaled(position, forward, turret.barrelLength + (turret.projectile?.radius ?? 0) + 1);
+      const velocity = turret.projectile ? Vec.addScaled(rendered.velocity, forward, turret.projectile.speed) : forward;
+      const desired = Math.atan2(target.position.y - muzzle.y, target.position.x - muzzle.x);
+      const error = desired - Math.atan2(velocity.y, velocity.x);
       assert(Math.abs(Math.atan2(Math.sin(error), Math.cos(error))) < 0.005,
         'a tracking turret stays near the target throughout a turning hull display tick');
       close(turret.aimRotation, liveAim + turn * fraction,

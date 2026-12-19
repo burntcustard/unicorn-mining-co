@@ -77,7 +77,7 @@ impl Ship {
             let angle = if let Some(target) = target.filter(|_| active) {
                 let position = object.position + rotate_point(mount.position, object.rotation);
                 let mut direction = target.position - position;
-                if !spec.turret && spec.behavior == "weapon" {
+                if spec.behavior == "weapon" {
                     direction = projectile_lead(direction, target.velocity - object.velocity, spec);
                 }
                 if direction == Vector::ZERO && !spec.turret {
@@ -362,6 +362,33 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(ship.craft.object.velocity, after);
+    }
+
+    #[test]
+    fn moving_turret_hits_stationary_target() {
+        let mut catalog = load_example_catalog().unwrap();
+        let spec = Arc::make_mut(catalog.module_specs.get_mut("autogun").unwrap());
+        spec.turret = true;
+        spec.turret_turn_rate = 3.0;
+        spec.ammo = None;
+        let mut ship = fitting_ship("autogun", &catalog);
+        ship.craft.object.velocity = Vector::new(0.0, 80.0);
+        ship.craft.set_module_active("autogun", true);
+        ship.craft.update_modules(3.0, 1.0, Some(0));
+        let target = WeaponTarget {
+            position: Vector::new(400.0, 0.0),
+            velocity: Vector::ZERO,
+        };
+        ship.update_weapon_aim(2.0, Some(target));
+        ship.firing = true;
+        let shots = ship.fire_projectiles(0.0, &catalog, || 51);
+        let shot = &shots[0].object;
+        let flight = (target.position.x - shot.position.x) / shot.velocity.x;
+        let hit = shot.position + shot.velocity * flight;
+        assert!(
+            flight > 0.0 && hit.distance(target.position) < 1e-8,
+            "{hit:?}"
+        );
     }
 
     #[test]

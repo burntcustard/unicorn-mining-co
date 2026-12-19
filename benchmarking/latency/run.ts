@@ -57,7 +57,7 @@ const report: Value = {
     statistics:
       'Mean, minimum, maximum and observed/missed counts per observer and across per-trial means of exactly three observers. Three observations of one actor event are paired, not independent trials. Any missing observer makes that trial mean missing.',
     preparation:
-      'Genuine public profile/play, flight controls, physical station docking, normal server-confirmed purchase/equip with exactly one 200-round ammunition item, and normal launch. Preparation controls may use recordInput; measured events use trusted browser key automation. Ammunition is never refilled; exhaustion before all requested fire trials finishes the partial capture as invalid.',
+      'Genuine public profile/play, flight controls, normal server-confirmed station purchase/equip with exactly one 200-round ammunition item, and normal launch. Preparation controls may use recordInput; measured events use trusted browser key automation. Ammunition is never refilled; exhaustion before all requested fire trials finishes the partial capture as invalid.',
   },
 };
 

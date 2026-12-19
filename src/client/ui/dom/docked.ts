@@ -31,8 +31,7 @@ import { ThrusterStats } from '../components/dock/thruster-stats';
 import { WeaponStats } from '../components/dock/weapon-stats';
 import { moduleWeaponDps } from '../module-stats';
 import './docked.css';
-import pentagon from '../icons/corral-5.svg?raw';
-import hexagon from '../icons/corral-6.svg?raw';
+import { renderLandmarkIcon } from '../landmark-icon';
 import { createScreen, focusMenuTarget, nextMenuTarget, ui } from './ui';
 import { showNotification } from './notifications';
 import { player, paintUnlocked, unlockPaint } from '../../player';
@@ -686,12 +685,12 @@ const createDocked = () => {
     const launchLabel = queued ? 'Launch queued' : 'Requesting launch';
 
     text('[data-back-label]', launching ? launchLabel : backLabel);
+    query('[data-queue-notice]').hidden = !queued;
     query('nav').inert = query('.dock-workspace').inert = launching;
-    query('.dock-footer > div').hidden = launching;
     launchButton.disabled =
       launching || (!hasShip && !inDetails && !selection.key);
-    launchButton.querySelector('kbd').hidden = launching;
-    launchIcon.hidden = !hasShip || Boolean(inDetails || selection.key);
+    launchIcon.hidden =
+      launching || !hasShip || Boolean(inDetails || selection.key);
     query('[data-launch-unavailable]').hidden =
       launching || !launchButton.disabled;
 
@@ -737,10 +736,13 @@ const createDocked = () => {
     const stationName = station.name;
 
     text('[data-station]', stationName);
-    setHtml(
-      query('.dock-station-icon'),
-      station.definitionId === 'corral-6' ? hexagon : pentagon,
-    );
+    const icon =
+      query<HTMLCanvasElement>('.dock-station-icon').getContext('2d');
+
+    icon.setTransform(1, 0, 0, 1, 48, 48);
+    icon.clearRect(-48, -48, 96, 96);
+    icon.lineWidth = 6;
+    renderLandmarkIcon({ ctx: icon, object: station, radius: 42 });
     text('[data-fuel]', `${Math.round(ship.fuel)}/${ship.fuelCapacity} L`);
     text('[data-fuel-price]', money(ship.refuelCost));
     query<HTMLButtonElement>('[command="--refuel"]').disabled =
@@ -1067,6 +1069,10 @@ const createDocked = () => {
       delivery ? 'Sale + reward' : tradePriceLabel,
     );
     text('[data-trade-value]', money(tradeEntry ? tradePrice(tradeEntry) : 0));
+    query('[data-trade-value]').classList.toggle(
+      'text-red',
+      kind === 'shop' && player.credits < item?.price,
+    );
     query('[data-paint-panel]').hidden = trading || (!paintHull && !owned);
     query('[data-paint-heading]').hidden = paintHull;
     const paintUnsupported = module instanceof SearchLight;
@@ -1436,6 +1442,9 @@ const createDocked = () => {
 
       if (event.key === 'Tab') {
         ui.element.classList.remove('ui-arrow-navigation');
+
+        if (focused?.matches('abbr')) return;
+
         const available = buttons();
         const index = available.indexOf(focused as HTMLButtonElement);
 
@@ -1993,7 +2002,6 @@ const createDocked = () => {
   screen.signal.addEventListener('abort', preview.destroy);
 
   screen.signal.addEventListener('abort', () => {
-    // A predicted docking can be corrected before the request is sent.
     if (!player.launchRequested?.sent) player.launchRequested = undefined;
     thumbnailObserver.disconnect();
     shipPreview.clearItemThumbnail(detailPreview);

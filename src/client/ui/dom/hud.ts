@@ -7,7 +7,7 @@ import './hud.css';
 import { ui } from './ui';
 import { Item } from '../../objects/item';
 import { Ship } from '../../objects/ship';
-import { type GameObject } from '../../objects/game-object';
+import { GameObject } from '../../objects/game-object';
 import { type Module } from '../../objects/modules/module';
 import { type Pose } from '../../types';
 import { moduleRowsOf } from '../controls';
@@ -15,7 +15,7 @@ import { bindingLabel, defaultKeybindings } from '../../input/keybindings';
 import { comparePowerEntries, PowerParts } from '../components/power-parts';
 import { renderMinimap } from '../minimap';
 import { formatIndicatorDistance } from '../indicators';
-import { mapRange, renderSectorMap } from '../sector-map';
+import { isShipMarker, mapRange, renderSectorMap } from '../sector-map';
 import { deliveryFor, missionState } from '../../network/mission-actions';
 import { createMapFields } from '../map-fields';
 import { type MapMarker } from '../../protocol/network';
@@ -25,6 +25,7 @@ import { reconcileRows } from '../../utilities/reconcile-rows';
 import { colors } from '../../../specs/colors';
 import { jumpGateSpec } from '../../../specs/jump-gate';
 import { shipSpecsById } from '../../../specs/ships';
+import { stationSpecsById, type StationId } from '../../../specs/stations';
 import { autogunAmmo } from '../../../specs/items/autogun-ammo';
 import { renderTargetPreview } from '../target-preview';
 import { showNotification } from './notifications';
@@ -34,10 +35,12 @@ const hudInterval = 1000 / 30;
 export const createHud = ({
   onToggle = () => {},
   onMapView = () => {},
+  onMapTarget = () => {},
   now = () => performance.now(),
 }: {
   onToggle?: (Type: typeof Module) => void;
   onMapView?: (position: Vec.Value) => void;
+  onMapTarget?: (marker?: MapMarker) => void;
   now?: () => number;
 } = {}) => {
   const element = elementFromHtml(HudPanels());
@@ -85,13 +88,19 @@ export const createHud = ({
   let sectorName = '';
   let mapRequestedAt = -Infinity;
 
-  let drag: { id: number; position: Vec.Value } | undefined;
+  let drag: { id: number; position: Vec.Value; moved: boolean } | undefined;
 
   let mapWidth = 0;
   let mapOptions: Parameters<typeof renderMinimap>[0] | undefined;
   let nextMapDraw = -Infinity;
 
-  const drawMap = (scheduled = false) => {
+  const drawMap = ({
+    scheduled = false,
+    pointer,
+  }: {
+    scheduled?: boolean;
+    pointer?: Vec.Value;
+  } = {}) => {
     if (!mapOptions) return;
     const time = now();
 
@@ -103,8 +112,9 @@ export const createHud = ({
     const displayScale = (mapExpanded ? 600 : 300) / (mapWidth || 300);
 
     if (mapExpanded) {
-      renderSectorMap({
+      return renderSectorMap({
         ...mapOptions,
+        pointer,
         mapCenter,
         range,
         mapMarkers: fields
@@ -175,6 +185,7 @@ export const createHud = ({
       drag = {
         id: event.pointerId,
         position: Vec.create(event.clientX, event.clientY),
+        moved: false,
       };
 
       mapPanel.classList.add('hud-map-dragging');
@@ -187,6 +198,12 @@ export const createHud = ({
     (event) => {
       if (!drag || drag.id !== event.pointerId) return;
       const position = Vec.create(event.clientX, event.clientY);
+
+      if (!drag.moved && Vec.distanceSquared(position, drag.position) < 16) {
+        return;
+      }
+
+      drag.moved = true;
       const delta = Vec.scale(
         Vec.subtract(position, drag.position),
         (range * 600) / (296 * (mapWidth || 600)),
@@ -218,8 +235,18 @@ export const createHud = ({
   mapCanvas.addEventListener(
     'pointerup',
     (event) => {
-      if (mapCanvas.hasPointerCapture(event.pointerId)) {
-        mapCanvas.releasePointerCapture(event.pointerId);
+      if (event.pointerId !== drag?.id) return;
+
+      if (!drag.moved && !mapPanel.hidden) {
+        const bounds = mapCanvas.getBoundingClientRect();
+        const pointer = Vec.create(
+          ((event.clientX - bounds.left) * 600) / bounds.width - 300,
+          ((event.clientY - bounds.top) * 600) / bounds.height - 300,
+        );
+
+        if (Vec.lengthSquared(pointer) <= 298 ** 2) {
+          onMapTarget(drawMap({ pointer }));
+        }
       }
 
       stopDrag();
@@ -243,7 +270,7 @@ export const createHud = ({
 
   let moduleKey = '';
   let powerKey = '';
-  let previousTarget: GameObject | undefined;
+  let previousTarget: GameObject | number | undefined;
 
   let rows: { Type: typeof Module; element: HTMLElement }[] = [];
 
@@ -391,7 +418,7 @@ export const createHud = ({
       mapReady?: boolean;
       mapMarkers?: MapMarker[];
       traversedWormholeIds?: ReadonlySet<number>;
-      target?: GameObject;
+      target?: GameObject | MapMarker;
       objects: GameObject[];
       asteroidPositions?: Vec.Value[];
       convoyPosition?: Vec.Value;
@@ -457,9 +484,11 @@ export const createHud = ({
       if (pendingMap && mapReady) toggleMap();
 
       const mapTime = now();
+      const remotePilot =
+        target && !(target instanceof GameObject) && isShipMarker(target);
 
       if (
-        (expanded || !mapReady) &&
+        (expanded || !mapReady || remotePilot) &&
         mapTime - mapRequestedAt >= (expanded ? 1000 / 15 : 1000)
       ) {
         mapRequestedAt = mapTime;
@@ -660,6 +689,10 @@ export const createHud = ({
 
       hidden(targetPanel, !target);
 
+      const object = target instanceof GameObject ? target : undefined;
+      // Map updates replace lightweight markers even if their icon stays the same.
+      const preview = object || target?.id;
+
       if (target) {
         const delivery =
           isPlayerShip && target instanceof Item
@@ -675,8 +708,8 @@ export const createHud = ({
             jumpGateSpec.approachRadius ** 2
             ? 'Move closer to request access'
             : (!(target instanceof Ship) &&
-                target.targetLabel?.split('\n').at(-1)) ||
-              target.description;
+                object?.targetLabel?.split('\n').at(-1)) ||
+              object?.description;
 
         text('[data-description]', description || '');
         hidden(node('[data-description]'), !description);
@@ -684,7 +717,13 @@ export const createHud = ({
           '[data-distance]',
           `${Math.round(Vec.distance(ship.position, (poses.get(target.id) || target).position)).toLocaleString('en-US')}\u2009m`,
         );
-        text('[data-name]', target.name.replaceAll('\n', ' '));
+        const name =
+          target.name ||
+          stationSpecsById.get(target.definitionId as StationId)?.name ||
+          targetKinds.get(target.kind) ||
+          '';
+
+        text('[data-name]', name.replaceAll('\n', ' '));
         const transport =
           target instanceof Ship &&
           missionState.active.some(
@@ -695,16 +734,16 @@ export const createHud = ({
 
         hidden(
           node('[data-value-row]'),
-          transport || target.price === undefined,
+          transport || object?.price === undefined,
         );
 
-        if (target !== previousTarget) {
+        if (preview !== previousTarget) {
           const model =
             target instanceof Ship &&
             shipSpecsById.get(target.definitionId || 'mustang')?.name;
 
           text('[data-kind]', model || targetKinds.get(target.kind) || '');
-          const price = target.price;
+          const price = object?.price;
 
           text(
             '[data-value]',
@@ -717,11 +756,11 @@ export const createHud = ({
         }
       }
 
-      previousTarget = target;
+      previousTarget = preview;
 
       // Radar contacts need not be repainted at the display frame rate.
       // Direct map interactions and resizing still draw immediately.
-      if (now() >= nextMapDraw) drawMap(true);
+      if (now() >= nextMapDraw) drawMap({ scheduled: true });
     },
   };
 };

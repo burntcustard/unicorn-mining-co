@@ -239,6 +239,7 @@ pub struct Controller {
     pub observer_id: i64,
     pub state: State,
     pub(super) survey: SurveyMemory,
+    pub(in crate::npc) complain_after: f64,
     #[cfg(feature = "benchmark-fixtures")]
     pub decision: Option<(Vector, i64)>,
     #[cfg(feature = "benchmark-fixtures")]
@@ -325,7 +326,8 @@ impl Controller {
         now: f64,
         environment: &impl MinerEnvironment,
         events: &[SimulationEvent],
-    ) {
+    ) -> Option<i64> {
+        let mut thief = None;
         for event in events {
             match *event {
                 SimulationEvent::DrillDamage {
@@ -413,7 +415,20 @@ impl Controller {
                     self.think_after = 0.0;
                 }
                 SimulationEvent::ItemCollected { item_id, by, .. } => {
-                    self.survey.released.remove(&item_id);
+                    let released = self.survey.released.remove(&item_id).is_some();
+                    // A hatch can collect the drop before it enters survey memory.
+                    if by != self.observer_id
+                        && now >= self.complain_after
+                        && (released
+                            || events.iter().any(|event| {
+                                matches!(event,
+                                    SimulationEvent::ItemMined { item_id: drop, by, .. }
+                                        if *drop == item_id && *by == self.observer_id
+                                )
+                            }))
+                    {
+                        thief = Some(by);
+                    }
                     if self.pickup_split.is_some_and(|split| split.item == item_id) {
                         self.pickup_split = None;
                     }
@@ -432,6 +447,7 @@ impl Controller {
                 _ => {}
             }
         }
+        thief
     }
 
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]

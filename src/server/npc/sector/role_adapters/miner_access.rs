@@ -358,7 +358,13 @@ impl DispatchEnvironment for WorldAccess<'_, '_> {
         home_id: i64,
         rules: &Miner,
     ) -> Option<(i64, i64)> {
-        self.launch_from_station(&rules.ship, rules.name.clone(), home, home_id, |ship, _| {
+        // The mining benchmark follows a pilot named "miner" across trips.
+        let name = if self.repeat_trips() {
+            "miner".to_owned()
+        } else {
+            self.select_dialog(&rules.names)
+        };
+        self.launch_from_station(&rules.ship, name, home, home_id, |ship, _| {
             ship.npc_state = Activity::default().label()
         })
     }
@@ -373,10 +379,25 @@ impl DispatchEnvironment for WorldAccess<'_, '_> {
         if station.craft.object.dead
             || station.docking_bays.is_empty()
             || self.pirate_near(home.position, rules.threat_radius)
-            || !self.departure_lane_clear(station, rules)
         {
             return None;
         }
+        let radius = self.live().catalog.ship_specs.get(&rules.ship)?.radius;
+        if let Some(blocker) = self.departure_blocker(station, radius) {
+            // Station traffic control speaks once while the same pilot holds up a departure.
+            if !blocker.craft.docked()
+                && blocker.craft.launching == 0.0
+                && let Some(by) = blocker.craft.object.player_number
+                && self.state.blocked_exits.get(&home_id) != Some(&by)
+            {
+                let catalog = Arc::clone(&self.live().catalog);
+                if self.call_out(home_id, by, &catalog.miner_dialog.blocked_exit) {
+                    self.state.blocked_exits.insert(home_id, by);
+                }
+            }
+            return None;
+        }
+        self.state.blocked_exits.remove(&home_id);
         let sight = SIGHT_RANGE.min(rules.operating_radius);
         let nearby_rock = self
             .asteroids()
@@ -399,18 +420,14 @@ impl DispatchEnvironment for WorldAccess<'_, '_> {
     }
 }
 impl WorldAccess<'_, '_> {
-    fn departure_lane_clear(&self, station: &Station, rules: &Miner) -> bool {
+    fn departure_blocker(&self, station: &Station, radius: f64) -> Option<&Ship> {
         let world = self.live();
-        let Some(spec) = world.catalog.ship_specs.get(&rules.ship) else {
-            return false;
-        };
-        let radius = spec.radius;
         let slop = world.catalog.simulation.linear_slop;
         let origin = &station.craft.object;
         let distance = physical_bounds(station, false, slop).0 + radius;
         // Normal launch controls commit to a bay bearing before the miner can steer.
         let crossing_time = 1.0;
-        !world.entities().filter_map(as_ship).any(|ship| {
+        world.entities().filter_map(as_ship).find(|&ship| {
             let other = &ship.craft.object;
             if other.dead {
                 return false;
@@ -432,11 +449,10 @@ impl WorldAccess<'_, '_> {
             let clearance = radius + physical_bounds(ship, false, slop).0 + 2.0 * slop;
             let end = other.position.add_scaled(velocity, crossing_time);
             station.docking_bays.iter().any(|bay| {
-                let exit = origin
-                    .position
-                    .add_scaled(direction_of(origin.rotation + bay), distance);
-                segment_distance_squared(origin.position, exit, other.position, end)
-                    < clearance.powi(2)
+                let heading = direction_of(origin.rotation + bay);
+                let start = origin.position.add_scaled(heading, station.launch_offset);
+                let exit = origin.position.add_scaled(heading, distance);
+                segment_distance_squared(start, exit, other.position, end) < clearance.powi(2)
             })
         })
     }

@@ -6,12 +6,12 @@ export const DockInstruments = () => (
       <div class="dock-power-summary flex items-center justify-between gap-3">
         <h2 class="uppercase">Power</h2>&#32;
         <span>
-          <span class="text-muted">Output</span>&nbsp;
+          <span class="text-muted uppercase">Output</span>&nbsp;
           <span data-output />
         </span>
         &#32;
         <span>
-          <span class="text-muted">Storage</span>&nbsp;
+          <span class="text-muted uppercase">Storage</span>&nbsp;
           <span data-instrument-storage />
         </span>
       </div>

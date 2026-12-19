@@ -52,6 +52,11 @@ pub struct FeatureSpecification {
 pub struct RegionGeneration {
     pub features: Vec<FeatureSpecification>,
     pub station_stream: u32,
+    pub station_ids: Vec<String>,
+    pub rock_haven_interval: u32,
+    pub rock_haven_radius: f64,
+    pub rock_haven_clearance: f64,
+    pub station_asteroid_distance: f64,
     pub station_radius: f64,
     pub wreck_radius: f64,
     pub field_radius: f64,

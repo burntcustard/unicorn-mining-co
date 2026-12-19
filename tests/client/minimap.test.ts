@@ -551,12 +551,12 @@ for (const clientWidth of [300, 150]) {
 
         if (kind === 'station' && overlap > 0) {
           assert.equal(labels.length, 1);
-          assert.equal(labels[0].color, colors.green[2]);
+          const arrowColor = targeted ? colors.violet[2] : colors.green[2];
+
+          assert.equal(labels[0].color, arrowColor);
           assert.match(labels[0].text, /^[34]km$/);
           assert.deepEqual(contacts[1], [148 / displayScale - 8, 0]);
-          const arrow = strokes.findLast(
-            ({ color }) => color === colors.green[2],
-          )!;
+          const arrow = strokes.findLast(({ color }) => color === arrowColor)!;
 
           assert.equal(arrow.width, 2);
           assert.deepEqual(arrow.points, [
@@ -712,6 +712,17 @@ for (const dockedTo of [station.id, undefined]) {
   const [x, edge] = contacts.at(-1)!;
 
   assert(x === 0 && edge > step && edge < 32 * step);
+  assert.equal(rotations.at(-1), Math.PI / 2, 'the arrow points south');
+
+  assert.deepEqual(strokes.at(-1), {
+    color: colors.orange[2],
+    width: 2,
+    points: [
+      [5, 0],
+      [0, -5],
+      [0, 5],
+    ],
+  });
 
   closed.length = contacts.length = 0;
 
@@ -730,6 +741,8 @@ for (const dockedTo of [station.id, undefined]) {
   const [west, north] = contacts.at(-1)!;
 
   assert(west < 0 && north === 0);
+  assert.equal(rotations.at(-1), Math.PI, 'panning turns the arrow west');
+  assert.equal(strokes.at(-1)?.color, colors.orange[2]);
   assert.deepEqual(
     closed.find((path) => path.length === route.length),
     [

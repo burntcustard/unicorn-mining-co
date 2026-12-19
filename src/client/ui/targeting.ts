@@ -1,5 +1,6 @@
 import { targetKinds } from './target-kinds';
 import { type GameObject } from '../objects/game-object';
+import { type MapMarker } from '../protocol/network';
 import { type Pose } from '../types';
 import { type GameState } from '../game';
 import * as Vec from '../utilities/vector';
@@ -29,6 +30,8 @@ export const targetBounds = (object: GameObject, pose: Pose): Bounds => ({
 });
 
 export class Targeting {
+  private mapTarget?: MapMarker;
+  private lastPosition?: Vec.Value;
   private candidates: TargetView[] = [];
   private targetId?: number;
   private targetView?: TargetView;
@@ -36,8 +39,6 @@ export class Targeting {
 
   clear() {
     this.selectTarget();
-    this.targetId = undefined;
-    this.targetView = undefined;
     this.clearHover();
   }
 
@@ -47,6 +48,13 @@ export class Targeting {
 
   targetAt(pointer?: Vec.Value) {
     this.selectTarget(this.pick(pointer));
+  }
+
+  targetMarker(marker?: MapMarker) {
+    this.selectTarget(
+      this.candidates.find(({ object }) => object.id === marker?.id),
+      marker,
+    );
   }
 
   cycleTarget(reverse = false) {
@@ -69,8 +77,8 @@ export class Targeting {
     );
   }
 
-  private selectTarget(view?: TargetView) {
-    const id = view?.object.id;
+  private selectTarget(view?: TargetView, marker?: MapMarker) {
+    const id = view?.object.id ?? marker?.id;
 
     if (id !== undefined && id !== this.targetId) {
       playSound('acquire-target', { id });
@@ -82,11 +90,14 @@ export class Targeting {
 
     this.targetView = view;
     this.targetId = id;
+    this.mapTarget = marker;
+    this.lastPosition = undefined;
   }
 
   update({
     game,
     objects,
+    mapMarkers,
     poses,
     ship,
     pointer,
@@ -94,6 +105,7 @@ export class Targeting {
   }: {
     game: GameState;
     objects: GameObject[];
+    mapMarkers?: MapMarker[];
     poses: Map<number, Pose>;
     ship: GameObject;
     pointer?: Vec.Value;
@@ -102,7 +114,7 @@ export class Targeting {
     const shipPosition = poses.get(ship.id)?.position || ship.position;
     const previousCandidates = this.candidates;
 
-    this.candidates = objects
+    const contacts = objects
       .filter(
         (object) =>
           object !== ship &&
@@ -121,20 +133,45 @@ export class Targeting {
           bounds: targetBounds(object, pose),
           distance: Vec.distanceSquared(pose.position, shipPosition),
         };
-      })
-      .filter(
-        ({ bounds }) =>
-          bounds.right >= camera.x &&
-          bounds.left <= camera.x + game.width &&
-          bounds.bottom >= camera.y &&
-          bounds.top <= camera.y + game.height,
+      });
+
+    this.candidates = contacts.filter(
+      ({ bounds }) =>
+        bounds.right >= camera.x &&
+        bounds.left <= camera.x + game.width &&
+        bounds.bottom >= camera.y &&
+        bounds.top <= camera.y + game.height,
+    );
+
+    // Map targets can be outside the camera. Use the full object for aim and
+    // gate access once it is nearby, without adding it to keyboard cycling.
+    if (this.mapTarget) {
+      const marker = mapMarkers?.find(
+        (marker) =>
+          marker.id === this.targetId &&
+          marker.kind === this.mapTarget.kind &&
+          !(marker.kind === 'ship' && marker.definitionId),
       );
 
-    this.targetView = this.candidates.find(
+      if (marker !== this.mapTarget) this.lastPosition = undefined;
+      this.mapTarget = marker;
+
+      if (!marker || this.targetObject?.dockedTo) this.selectTarget();
+    }
+
+    this.targetView = (this.mapTarget ? contacts : this.candidates).find(
       ({ object }) => object.id === this.targetId,
     );
 
-    if (!this.targetView) this.selectTarget();
+    if (this.mapTarget && this.targetView) {
+      this.lastPosition = this.targetView.position;
+    } else if (
+      !this.targetView &&
+      !this.mapTarget &&
+      this.targetId !== undefined
+    ) {
+      this.selectTarget();
+    }
 
     const pointed = this.pick(pointer, pointerMoved ? undefined : this.hovered);
 
@@ -188,6 +225,15 @@ export class Targeting {
   }
 
   get target() {
+    if (this.targetObject) return this.targetObject;
+    // On leaving snapshot range the map can be several seconds older.
+    // Keep the last observed position until the next marker update arrives.
+    return this.lastPosition
+      ? { ...this.mapTarget, position: this.lastPosition }
+      : this.mapTarget;
+  }
+
+  get targetObject() {
     return this.targetView?.object;
   }
 

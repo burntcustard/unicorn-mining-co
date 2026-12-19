@@ -15,18 +15,23 @@ export const presentWorldSounds = ({
   playerNumber?: number;
   view: { position: Vec.Value; width: number; height: number };
 }) =>
-  sounds.forEach((sound) =>
-    playSound(sound.effect, {
-      id: sound.id,
-      by: sound.by,
-      volume:
-        sound.by === playerNumber
-          ? 1
-          : remoteSoundVolume({
-              position: sound.position,
-              view: view.position,
-              width: view.width,
-              height: view.height,
-            }),
-    }),
-  );
+  sounds.forEach(({ effect, id, by, position }) => {
+    const volume =
+      by === playerNumber
+        ? 1
+        : remoteSoundVolume({
+            position,
+            view: view.position,
+            width: view.width,
+            height: view.height,
+          });
+
+    // Light and hard shield contacts share one buffer and repeat cooldown.
+    const softBounce = effect === 10;
+
+    playSound(softBounce ? 5 : effect, {
+      id,
+      by,
+      volume: softBounce ? volume * 0.2 : volume,
+    });
+  });

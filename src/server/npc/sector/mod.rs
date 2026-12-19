@@ -92,6 +92,7 @@ impl SectorNpcs {
             miner_launches: BTreeMap::new(),
             marauders: marauder::Manager::new(tick, catalog),
             access: WorldAccessState {
+                blocked_exits: HashMap::new(),
                 obstacles: HashMap::new(),
                 obstacle_geometry: Default::default(),
                 destroyed_pirates: HashMap::new(),

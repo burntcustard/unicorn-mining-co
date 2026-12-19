@@ -35,7 +35,7 @@ export const renderMinimap = ({
   ship: Ship;
   objects: GameObject[];
   poses: Map<number, Pose>;
-  target?: GameObject;
+  target?: GameObject | MapMarker;
   asteroidPositions?: Vec.Value[];
   stationMarkers?: ReadonlyMap<number, ReplicatedEntity>;
   nextPortal?: MapMarker;
@@ -103,6 +103,8 @@ export const renderMinimap = ({
     }
   });
 
+  let targetDrawn = false;
+
   const drawContact = (object: GameObject | ReplicatedEntity | MapMarker) => {
     if (
       object.id === ship.id ||
@@ -122,6 +124,8 @@ export const renderMinimap = ({
     const item = object.kind === 'item';
     const rock = object.kind === 'asteroid';
 
+    targetDrawn ||= targeted;
+
     let markerRadius: number;
 
     if (waypoint) {
@@ -135,8 +139,12 @@ export const renderMinimap = ({
     }
 
     if (Vec.lengthSquared(offset) > (148 + markerRadius) ** 2) {
-      if (waypoint || object.kind === 'station') {
-        markers.direction(offset, object);
+      if (waypoint || targeted || object.kind === 'station') {
+        markers.direction({
+          offset,
+          target: object,
+          targeted: targeted && !waypoint,
+        });
       }
 
       return;
@@ -160,10 +168,11 @@ export const renderMinimap = ({
     } else if (rock) {
       if (!asteroidPositions || marked) dot(marked ? colors.orange[2] : '#fff');
     } else if (!markers.landmark(object)) {
+      const color =
+        'color' in object ? object.color : (object as Ship).shades[2];
+
       markers.contact(
-        'hostile' in object && object.hostile
-          ? colors.red[2]
-          : (object as Ship).shades[2],
+        'hostile' in object && object.hostile ? colors.red[2] : color,
       );
     }
 
@@ -178,6 +187,8 @@ export const renderMinimap = ({
 
   // The radar reaches farther than the full gate entity loads.
   if (nextPortal) drawContact(nextPortal);
+
+  if (target && !targetDrawn) drawContact(target);
 
   if (!ship.dockedTo) markers.pilot();
 

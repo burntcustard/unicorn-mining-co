@@ -18,21 +18,6 @@ fn fixture() -> AuthoritativeSession {
 fn dock(session: &mut AuthoritativeSession) -> i64 {
     let player = session.create_account(Instant::now()).unwrap();
     session.play(player);
-    let start = session.sectors.start;
-    let home = session.sectors[start]
-        .regions
-        .nearest_station(Vector::ZERO)
-        .unwrap();
-    let station = session.sectors[start].regions.id_offset + i64::from(home.id);
-    let id = session.accounts.get(&player).unwrap().ship_id;
-    let ship = session.sectors[start]
-        .running
-        .world
-        .entity_mut(id)
-        .and_then(ship_mut)
-        .unwrap();
-    ship.craft.object.position = home.position;
-    ship.craft.docked_to = Some(station);
     session.mission_action(player, "LIST", "");
     player
 }
@@ -351,11 +336,9 @@ fn posted_jobs_respect_station_profiles_and_have_reachable_destinations() {
     use Difficulty::*;
     let mut session = fixture();
     let start = session.sectors.start;
-    let routes = board::routes(
-        &session.sectors.map,
-        start,
-        offers(&session)[0].origin_position,
-    );
+    let origin = offers(&session)[0].origin_position;
+    assert_eq!(ship(&mut session).craft.object.position, origin);
+    let routes = board::routes(&session.sectors.map, start, origin);
     let mut mixed = false;
     for round in 0..32 {
         for (tiers, starter) in [

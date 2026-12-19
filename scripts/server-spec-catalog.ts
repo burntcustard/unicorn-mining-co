@@ -30,6 +30,7 @@ import { minerSpec } from '../src/specs/npcs/miner';
 import { pirateSpec } from '../src/specs/npcs/pirate';
 import { collectorSpec } from '../src/specs/npcs/collector';
 import { collectorDialog } from '../src/specs/dialog/collector';
+import { minerDialog } from '../src/specs/dialog/miner';
 import { npcMovement } from '../src/specs/npc-movement';
 import { jumpGateDialog } from '../src/specs/dialog/jump-gate';
 import { itemSilhouettes } from '../src/specs/items/silhouettes';
@@ -124,6 +125,7 @@ const catalog = {
   pirateSpec,
   collectorSpec,
   collectorDialog,
+  minerDialog,
   jumpGateDialog,
   pirateDialog,
   jumpGateSpec,

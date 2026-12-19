@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use super::world::{EntityKind, World};
+use crate::utilities::vector::Vector;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct LaunchQueue {
@@ -75,18 +76,21 @@ impl World {
 
     fn depart(&mut self, id: i64, station: i64) {
         // Sample the rotating bay at departure, not when the ship joined the line.
-        let bearing = self.entities.get_mut(&station).and_then(|entity| {
+        let departure = self.entities.get_mut(&station).and_then(|entity| {
             let EntityKind::Station(station) = &mut entity.model else {
                 return None;
             };
             let bearing = station.launch_bearing(|| self.random.next_float());
             station.end_trade_visit(id);
-            bearing
+            bearing.map(|angle| (angle, station.launch_offset))
         });
         if let Some(entity) = self.entity_mut(id)
             && let EntityKind::Ship(ship) = &mut entity.model
         {
-            ship.launch(bearing);
+            if let Some((angle, offset)) = departure {
+                ship.craft.object.position += Vector::new(angle.cos(), angle.sin()) * offset;
+            }
+            ship.launch(departure.map(|(angle, _)| angle));
         }
     }
 }

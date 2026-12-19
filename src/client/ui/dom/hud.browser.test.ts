@@ -20,11 +20,13 @@ function setup() {
   const ship = createPlayerShip(createWorld());
   let now = 0;
   const onMapView = vi.fn();
+  const onMapTarget = vi.fn();
 
   const hud = createHud({
     now: () => now,
     onToggle: (Type) => ship.toggle(Type),
     onMapView,
+    onMapTarget,
   });
 
   onTestFinished(() => {
@@ -49,7 +51,7 @@ function setup() {
     });
   };
 
-  return { ship, update, element: hud.element, onMapView };
+  return { ship, update, element: hud.element, onMapView, onMapTarget };
 }
 
 test('refreshes instruments and radar at 30 Hz, immediately when shown or entering a sector', () => {
@@ -198,7 +200,7 @@ test('warns outside escort range and hides the price of mission transports', () 
   expect(element.querySelector<HTMLElement>('.hud-mission').hidden).toBe(true);
 });
 
-test('retries missing map data once a second, then polls only while expanded', () => {
+test('retries missing map data and refreshes distant pilot targets once a second while compact', () => {
   const { element, update, onMapView } = setup();
   const toggle = element.querySelector<HTMLButtonElement>(
     '[command="--toggle"]',
@@ -221,10 +223,29 @@ test('retries missing map data once a second, then polls only while expanded', (
   toggle.click();
   update({ time: 3000 });
   expect(onMapView).toHaveBeenCalledTimes(4);
+
+  const target = {
+    kind: 'ship' as const,
+    id: 9,
+    name: 'Pax',
+    definitionId: '',
+    position: Vec.create(6000, 0),
+    radius: 0,
+    color: '#3f7',
+  };
+
+  update({ time: 3100, target: { ...target, kind: 'station' } });
+  expect(onMapView).toHaveBeenCalledTimes(4);
+  update({ time: 3200, target });
+  expect(onMapView).toHaveBeenCalledTimes(5);
+  update({ time: 4199, target });
+  expect(onMapView).toHaveBeenCalledTimes(5);
+  update({ time: 4200, target });
+  expect(onMapView).toHaveBeenCalledTimes(6);
 });
 
 test('expands from the same HUD corner and redraws immediately on zoom and drag', async () => {
-  const { element, update } = setup();
+  const { element, update, onMapTarget } = setup();
 
   update();
   const panel = element.querySelector('.hud-map');
@@ -274,4 +295,32 @@ test('expands from the same HUD corner and redraws immediately on zoom and drag'
   ]);
   expect(redrawn).toBe(true);
   expect(panel.classList.contains('hud-map-dragging')).toBe(false);
+  expect(onMapTarget).not.toHaveBeenCalled();
+
+  const station = {
+    id: 87,
+    kind: 'station' as const,
+    position: Vec.clone(view().mapCenter),
+    definitionId: 'corral-6',
+    radius: 0,
+    name: '',
+    color: '',
+  };
+
+  update({ mapMarkers: [station] });
+  await userEvent.click(canvas);
+  expect(onMapTarget).toHaveBeenCalledWith(station);
+  update({ target: station, mapMarkers: [station] });
+  expect(element.querySelector('.hud-target [data-name]').textContent).toBe(
+    'Corral-6',
+  );
+  expect(element.querySelector('.hud-target [data-kind]').textContent).toBe(
+    'Station',
+  );
+  expect(element.querySelector<HTMLElement>('[data-value-row]').hidden).toBe(
+    true,
+  );
+  update();
+  await userEvent.click(canvas);
+  expect(onMapTarget).toHaveBeenLastCalledWith(undefined);
 });

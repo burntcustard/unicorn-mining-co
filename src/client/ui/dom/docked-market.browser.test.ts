@@ -54,10 +54,15 @@ test('trading one bundle at a time preserves the stack and returns to the tab on
   player.credits = 0;
   ui.current.update();
   expect(row('shop:item-5').ariaDisabled).toBe('true');
+  const price = row('shop:item-5').querySelector('.dock-trade-price');
+
+  expect(getComputedStyle(price).color).toBe('rgb(255, 119, 119)');
+  expect(getComputedStyle(price).opacity).toBe('1');
   await userEvent.keyboard('{ArrowDown}');
   expect(button('[command="--launch"]')).toHaveFocus();
   // Unaffordable stock is skipped by arrow navigation but can still be inspected.
   await userEvent.click(row('shop:item-5'), { force: true });
+  expect(document.querySelector('[data-trade-value]')).toHaveClass('text-red');
   await userEvent.keyboard('{Enter} ');
   expect(row('shop:item-5')).toHaveFocus();
   expect(ship.cargoContents).toHaveLength(0);

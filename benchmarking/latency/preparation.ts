@@ -171,9 +171,9 @@ export async function prepareLatencyClients({
   };
 
   if (fire) {
-    stage = 'physical station docking';
+    stage = 'station outfitting';
     progress(
-      'Navigating the actor into a real station bay to purchase an autogun and ammunition.',
+      'Preparing the actor at a station to purchase an autogun and ammunition.',
     );
     let entering = false;
     let state = await execute(pages[0], 'inspect');
@@ -276,17 +276,22 @@ export async function prepareLatencyClients({
     progress(
       'Server confirmed the equipped autogun and one normal 200-round ammunition item.',
     );
-    // Use the docking screen's own launch action, then its ordinary launch input.
+  }
+
+  const launch = async (page: LatencyPage) => {
+    if (!(await execute(page, 'inspect')).own.dockedTo) return;
     assert(
-      await execute(pages[0], 'launch'),
+      await execute(page, 'launch'),
       'The normal docking screen did not expose Launch',
     );
     await until(
-      pages[0],
+      page,
       (state) => !state.own.dockedTo && !state.own.launching,
       'Normal station launch did not complete',
     );
-  }
+  };
+
+  await launch(pages[0]);
 
   const offsets = [
     Vec.create(),
@@ -343,6 +348,7 @@ export async function prepareLatencyClients({
   }
 
   await control(pages[0], neutralInput());
+  await Promise.all(pages.slice(1).map(launch));
   await pause(1500);
 
   stage = 'gathering the observer formation';

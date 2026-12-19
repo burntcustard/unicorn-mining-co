@@ -152,10 +152,12 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
     let id = npcs.miners[0].ship_id;
     assert_eq!(npcs.miners[0].state.home_id, home_id);
     let ship = fixture.ship(id);
-    assert_eq!(ship.craft.object.name, "miner");
+    let name = ship.craft.object.name.clone();
+    assert!(catalog.miner_spec.names.contains(&name));
     assert!(!ship.craft.object.hostile);
     assert!(ship.craft.cargo_contents.is_empty());
-    assert_eq!(ship.craft.object.position, home.position);
+    let offset = catalog.station_specs[&home.definition_id].launch_offset;
+    assert!((ship.craft.object.position.distance(home.position) - offset).abs() < 1e-9);
     assert!(ship.craft.launching > 0.0);
     let loadout = |ship: &Ship| {
         intact_modules(ship)
@@ -195,6 +197,7 @@ fn station_miner_restores_its_home_trip_and_stock_loadout() {
     assert_eq!(npcs.miners[0].state.home_id, home_id);
     let ship = restored.ship(id);
     assert_eq!(ship.craft.object.player_number, Some(120));
+    assert_eq!(ship.craft.object.name, name);
     assert!(!ship.craft.object.hostile);
     assert_eq!(ship.npc_state, "Returning");
 
@@ -271,11 +274,12 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     };
     load_diamond(&mut fixture);
     load_diamond(&mut fixture);
-    fixture.running.world.tick = npcs.pirates.dispatch_at;
+    // Check both loads before the miner's departure slot expires.
+    npcs.pirates.dispatch_at = 0;
     npcs.dispatch(fixture.context());
     assert_eq!(npcs.pirates.ship_ids().count(), 0);
     load_diamond(&mut fixture);
-    fixture.running.world.tick = npcs.pirates.dispatch_at;
+    npcs.pirates.dispatch_at = 0;
     npcs.dispatch(fixture.context());
     let pirate = npcs.pirates.ship_ids().next().unwrap();
     npcs.update(fixture.context());
@@ -326,11 +330,11 @@ fn pirates_pursue_a_loaded_miner_and_restore_the_encounter_by_ship_id() {
     assert!(npcs.miners[0].state.cargo_demanded);
     assert_eq!(restored.ship(miner).npc_state, "Returning");
     let messages: Vec<_> = npcs.drain_messages().collect();
-    assert!(
-        messages
-            .iter()
-            .any(|message| catalog.pirate_dialog.cargo_demand.contains(&message.text))
-    );
+    assert!(messages.iter().any(|message| {
+        catalog.pirate_dialog.cargo_demand.iter().any(|line| {
+            message.text == line.replace("{player}", &restored.ship(miner).craft.object.name)
+        })
+    }));
     assert!(
         messages
             .iter()

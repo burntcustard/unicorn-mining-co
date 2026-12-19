@@ -273,8 +273,12 @@ impl PirateEnvironment for WorldAccess<'_, '_> {
         self.queue_cargo_demand(id, victim, active);
     }
 
-    fn announce_attack(&mut self, id: i64, victim: &PilotId, lines: &[String]) {
-        self.warn_of_attack(id, victim, lines);
+    fn warn_of_attack(&mut self, id: i64, victim: &PilotId) {
+        if let PilotId::Miner(ship) = victim
+            && let Some(miner) = self.miner_mut(*ship)
+        {
+            miner.receive_attack_warning(id);
+        }
     }
 
     fn release_cargo(&mut self, id: i64) -> bool {

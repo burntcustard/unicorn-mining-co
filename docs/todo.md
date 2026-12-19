@@ -156,24 +156,23 @@
 [x] Make Items and other Game Objects block light
 [x] Consolidate/refine/reduce number of grey text color variants
 [-] Review beam laser stat panel it makes no sense
-[ ] Add sound: notification dismiss
-[ ] Start in station instead of next to it
-[ ] New station: asteroid
-[ ] New station: Interstellar Endurance like with 6,8,10,12 segment versions
-[ ] Add tooltips, including for abbr elements
-[ ] Modify existing and/or add weapons that push and pull on hit
-[ ] Make miner get upset when you steal their items
-[ ] Give miner AI NPC real names
-[ ] Pirate needs to say the players name at the start of engagement
-[ ] Fix bug: 'You got away this time' spam
-[ ] Launch queued time is too long and not obvious enough
-[ ] Change diamond mission indicator to orange arrow
-[ ] Fix bug: flash on docked UI opening
-[ ] Shield bonk noise too loud when hitting it slowly
-[ ] Things in markey you cannot afford should have red not grey text
-[ ] Add ability to target on expanded minimap
-[ ] Fix turrets accidentally aiming slightly off of enemy
-[ ] Add more NPC chatter e.g. "You're blocking the exit player_name!"
+[x] Add sound: notification dismiss
+[x] Start in station instead of next to it
+[x] New station: asteroid
+[x] New station: Interstellar Endurance like with 6,8,10,12 segment versions
+[x] Add tooltips, including for abbr elements
+[x] Make miner say upset-sounding message when you steal their items
+[x] Give miner AI NPC real names (x30 to randomly choose from)
+[x] Pirate should say players name as part of initial engagement message
+[x] Fix bug: 'You got away this time' spammed once per second or so x100s
+[x] Launch queued time is too long and not obvious enough
+[x] Change minmap diamond mission indicator to orange arrow like waypoints
+[x] Fix bug: flash on docked UI opening
+[x] Shield bonk noise too loud when hitting it slowly
+[x] Things in market you cannot afford should have red not grey text
+[x] Add ability to target on expanded minimap
+[x] Fix turrets accidentally aiming slightly off of enemy
+[x] Add more NPC chatter e.g. "You're blocking the exit player_name!"
 
 ## Big future things
 
@@ -191,6 +190,7 @@
 [ ] Make stars consistent with world location
 [ ] Module upgrades like autogun interval 150-160
 [ ] Module/gun that sets up traps like laser-wire or mines
+[ ] Modify existing and/or add weapons that push and pull on hit
 
 ## Js13kGames
 

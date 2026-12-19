@@ -237,6 +237,7 @@ const bundle = await rolldown({
                client.player.launchRequested = {shipId: client.shipId, stationId: 100, sent: false};
              };
              export const launchPending = client => Boolean(client.player.launchRequested);
+             export const confirmedDock = client => client.confirmedDock(client.shipId);
              export default (url = 'test', deferred = false) => new NetworkClient({url, deferred});
              export const startPlaying = client => client.enterWorld();
              export const returnToMenu = client => client.leaveWorld();
@@ -934,7 +935,13 @@ assert.deepEqual(inspectMissions(), [false, '', [], []]);
   built.applyDock(client);
   assert.equal(launchCount(), 0, 'wait for the server to confirm the dock');
   confirmDock(2, 100, client);
+  assert.equal(
+    built.confirmedDock(client),
+    undefined,
+    'wait for the snapshot to be applied',
+  );
   built.applyDock(client);
+  assert.equal(built.confirmedDock(client), 100);
   assert.equal(launchCount(), 1);
 
   for (let tick = 3; tick < 160; tick++) {
@@ -945,7 +952,13 @@ assert.deepEqual(inspectMissions(), [false, '', [], []]);
   assert(built.launchPending(client));
   assert.equal(launchCount(), 1, 'a long queue sends one launch request');
   confirmDock(160, null, client);
+  assert.equal(
+    built.confirmedDock(client),
+    100,
+    'stay docked until departure is applied',
+  );
   built.applyDock(client);
+  assert.equal(built.confirmedDock(client), undefined);
   assert(!built.launchPending(client), 'departure clears the request');
   confirmDock(161, 100, client);
   built.applyDock(client);

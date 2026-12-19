@@ -15,6 +15,7 @@ const translations: number[][] = [];
 let depth = 0;
 let sides = 0;
 const orangeShapes: number[] = [];
+const targetShapes: number[] = [];
 
 class MarkerPath {
   corners = 0;
@@ -41,6 +42,10 @@ const ctx = {
     clips.push(arcs.at(-1)!);
   },
   stroke(path?: MarkerPath) {
+    if (path && ctx.strokeStyle === colors.violet[2]) {
+      targetShapes.push(path.corners);
+    }
+
     if (ctx.strokeStyle !== colors.orange[2]) return;
 
     if (path) {
@@ -191,13 +196,48 @@ assert(
 assert.deepEqual(wormholeMarks, [], 'a traversed wormhole shows only its ring');
 assert.equal(depth, 0);
 
+const pointer = Vec.create((-2000 * 296) / (mapRange / 2), 0);
+
+assert.equal(
+  renderSectorMap({
+    ...options,
+    range: mapRange / 2,
+    pointer,
+    target: markers[2],
+  }),
+  markers[2],
+  'a click follows the rendered pose after zoom and pan',
+);
+
+assert.deepEqual(targetShapes, [6], 'the targeted pilot gets violet corners');
+
+for (const marker of markers) {
+  const pointed = renderSectorMap({
+    ...options,
+    mapCenter: marker.position,
+    pointer: Vec.create(),
+    mapMarkers: [marker],
+    poses: new Map(),
+  });
+
+  assert.equal(
+    pointed,
+    marker === field || marker.id === ship.id ? undefined : marker,
+    'only other pilots, stations and portals are targetable',
+  );
+}
+
 // Docked contacts share the station label area and have no ship marker.
 ship.dockedTo = 30;
 markers[1].definitionId = '30';
 markers[1].name = 'Your Pilot';
 markers[2].definitionId = '30';
 labels.length = labelColors.length = translations.length = 0;
-renderSectorMap(options);
+assert.equal(
+  renderSectorMap({ ...options, range: mapRange / 2, pointer }),
+  undefined,
+  'docked players have no targetable contact',
+);
 assert.deepEqual(labels, ['Your Pilot', 'Other Pilot']);
 assert.deepEqual(labelColors, ['#ff0', '#4df']);
 assert.equal(depth, 0);

@@ -10,6 +10,8 @@ const portalRingColors = [
   colors.violet[2],
 ];
 
+const rockOutline = [1, 0.81, 0.95, 0.92, 0.83, 1, 0.79, 0.98, 0.86];
+
 /**
  * Draw the same landmark symbol at map and target-panel sizes.
  */
@@ -32,8 +34,18 @@ export const renderLandmarkIcon = ({
     return false;
   }
 
-  const stationSides = definitionId === 'corral-6' ? 6 : 5;
-  const sides = kind === 'jumpGate' ? 8 : stationSides;
+  const rock = definitionId === 'rock-haven';
+  const meridian = kind === 'station' && definitionId?.startsWith('meridian-');
+  let sides = definitionId === 'corral-6' ? 6 : 5;
+
+  if (kind === 'jumpGate') {
+    sides = 8;
+  } else if (rock) {
+    sides = rockOutline.length;
+  } else if (meridian) {
+    sides = Math.min(12, Number(definitionId.slice(9)));
+  }
+
   const ringRadius = radius * (kind === 'jumpGate' ? 0.45 : 0.75);
 
   const ring = (color: string, start: number, end: number) => {
@@ -51,11 +63,19 @@ export const renderLandmarkIcon = ({
       for (let i = 0; i < sides; i++) {
         const angle = (i * Math.PI * 2) / sides - Math.PI / 2;
 
-        ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+        const reach = radius * (rock ? rockOutline[i] : 1);
+
+        ctx.lineTo(Math.cos(angle) * reach, Math.sin(angle) * reach);
       }
 
       ctx.closePath();
       ctx.stroke();
+
+      if (meridian) {
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.35, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
     if (kind === 'station') return;

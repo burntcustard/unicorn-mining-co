@@ -1,5 +1,6 @@
-import { afterEach, expect, onTestFinished, test } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
+import { preloadSound } from '../../audio/sound-loader';
 import { player, readSlate, syncPaintUnlocks } from '../../player';
 import { clearNotifications, showNotification } from './notifications';
 import { ui } from './ui';
@@ -30,6 +31,8 @@ test('shows the paint unlock once and the coordinates from every recovered messa
 });
 
 test('expands the latest three toasts on hover and pauses expiry until the pointer leaves', async () => {
+  const play = vi.spyOn(await preloadSound(), 'playSound');
+
   for (const heading of ['First', 'Second', 'Third', 'Latest']) {
     showNotification({ type: 'info', heading });
   }
@@ -61,6 +64,7 @@ test('expands the latest three toasts on hover and pauses expiry until the point
     .toBeCloseTo(8, 0);
 
   await userEvent.click(dismiss);
+  expect(play).toHaveBeenCalledWith('notification-dismiss');
   expect(stack.lastElementChild).toBe(third);
   expect(timers[3].playState).toBe('idle');
   await userEvent.hover(third.querySelector('[command="--dismiss"]'));
@@ -71,6 +75,7 @@ test('expands the latest three toasts on hover and pauses expiry until the point
   timers[0].finish();
   await expect.poll(() => stack.childElementCount).toBe(2);
   expect(stack.firstElementChild).toBe(second);
+  expect(play).toHaveBeenCalledOnce();
 });
 
 test('keeps connection alerts separate from receipts and cancels replaced countdowns', () => {

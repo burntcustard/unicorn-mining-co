@@ -64,7 +64,9 @@ export const DockInspector = () => (
         data-weapon-dps
         hidden
       >
-        <abbr title="Damage per second">DPS</abbr>
+        <abbr tabindex="0" aria-label="Damage per second">
+          DPS
+        </abbr>
         <span data-dps />
       </div>
       <div data-module-power hidden />

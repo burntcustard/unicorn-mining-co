@@ -71,7 +71,7 @@ pub fn build_world_sounds(
                 if shield[0] || shield[1] {
                     let id = if shield[0] { *a } else { *b };
                     sounds.push(WorldSound {
-                        effect: 5,
+                        effect: if *impact < 120.0 { 10 } else { 5 },
                         id,
                         by: owner(lookup, id),
                         position: *position,
@@ -249,7 +249,7 @@ mod tests {
         }
     }
 
-    fn collision(a: i64, b: i64, shield: [bool; 2]) -> SimulationEvent {
+    fn collision(a: i64, b: i64, shield: [bool; 2], impact: f64) -> SimulationEvent {
         SimulationEvent::CollisionEvent {
             by: ACTOR,
             shield,
@@ -257,7 +257,7 @@ mod tests {
             b,
             #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]
             parts: [None; 2],
-            impact: 400.0,
+            impact,
             colors: [String::new(), String::new()],
             damage: [2.0, 2.0],
             position: CONTACT,
@@ -295,9 +295,10 @@ mod tests {
         }];
         let mut sounds = Vec::new();
         for (a, b, shield) in [(SHIP, -99, [true, false]), (-99, SHIP, [false, true])] {
-            build_world_sounds(&[split(), collision(a, b, shield)], &Lookup, &mut sounds);
+            let hit = collision(a, b, shield, 400.0);
+            build_world_sounds(&[split(), hit.clone()], &Lookup, &mut sounds);
             assert_eq!(sounds, expected);
-            build_world_sounds(&[collision(a, b, shield), split()], &Lookup, &mut sounds);
+            build_world_sounds(&[hit, split()], &Lookup, &mut sounds);
             assert_eq!(sounds, expected);
         }
 
@@ -306,14 +307,11 @@ mod tests {
             by: ACTOR,
             child_ids: vec![],
         };
-        build_world_sounds(
-            &[collision(SHIP, -99, [true, false]), drill(-100), unrelated],
-            &Lookup,
-            &mut sounds,
-        );
+        let gentle = collision(SHIP, -99, [true, false], 60.0);
+        build_world_sounds(&[gentle, drill(-100), unrelated], &Lookup, &mut sounds);
         assert_eq!(
             sounds.iter().map(|sound| sound.effect).collect::<Vec<_>>(),
-            [5, 4]
+            [10, 4]
         );
     }
 }

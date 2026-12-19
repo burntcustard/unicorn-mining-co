@@ -1,3 +1,4 @@
+import { playSound } from '../../audio/sound-loader';
 import {
   Notification,
   type NotificationOptions,
@@ -205,7 +206,11 @@ export const showNotification = (options: NotificationOptions) => {
   panel.oncommand = (event) => {
     const { command } = event as CommandEvent;
 
-    if (command === '--dismiss') return dismiss();
+    if (command === '--dismiss') {
+      playSound('notification-dismiss');
+      return dismiss();
+    }
+
     touchExpanded = !touchExpanded;
     syncToastNotifications();
   };

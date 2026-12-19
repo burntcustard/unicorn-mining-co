@@ -6,6 +6,7 @@ import { autogunAmmo, diamond } from '../../../specs/items';
 import { Item } from '../../objects/item';
 import { Laser } from '../../objects/modules';
 import { player } from '../../player';
+import { updateWorld } from '../../simulation/update-world';
 import { syncDockedUi } from './docked-loader';
 import { ui } from './ui';
 
@@ -70,12 +71,41 @@ test('refueling and repairs charge their quotes once, then disable the services'
   expect(button('[command="--hull-paint"]')).toHaveFocus();
 });
 
+test('a predicted bay contact corrected on the next frame never opens the station', async () => {
+  const station = await dock();
+  const { ship } = player;
+
+  ui.clear();
+  ship.dockedTo = undefined;
+  ship.position.x = 150;
+  updateWorld({ world: ship.world, inputs: new Map() });
+  expect(ship.dockedTo).toBe(station.id);
+  syncDockedUi({ ship, available: true, confirmedDock: undefined });
+  expect(ui.current).toBeUndefined();
+  ship.dockedTo = undefined;
+  syncDockedUi({ ship, available: true, confirmedDock: undefined });
+  expect(ui.current).toBeUndefined();
+  ship.dockedTo = station.id;
+  syncDockedUi({ ship, available: true, confirmedDock: station.id });
+  expect(document.querySelector('#dock')).toBeVisible();
+});
+
 test('launch locks docking until the departure is confirmed', async () => {
   const station = await dock();
   const { ship } = player;
   const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  const footer = document.querySelector('.dock-footer');
+  const label = footer.querySelector('[data-back-label]');
+  const hints = footer.querySelector('div:last-child');
+  const showHints = hints.checkVisibility();
+  const fontSize = getComputedStyle(label).fontSize;
+  const borderTopColor = getComputedStyle(footer).borderTopColor;
 
   ui.current.escape();
+
+  expect(label).toHaveTextContent('Requesting launch');
+  expect(footer.querySelector('button kbd')).toBeVisible();
+  expect(footer.querySelector('[data-queue-notice]')).not.toBeVisible();
 
   expect(player.launchRequested).toEqual({
     shipId: ship.id,
@@ -90,11 +120,16 @@ test('launch locks docking until the departure is confirmed', async () => {
   now.mockReturnValue(1400);
   ui.current.update();
   ui.current.escape();
-  expect(document.querySelector('[data-back-label]').textContent).toBe(
-    'Launch queued',
-  );
+  expect(label).toHaveTextContent('Launch queued');
+  expect(label).toHaveStyle({ fontSize });
+  expect(footer).toHaveStyle({ borderTopColor });
+  expect(footer.querySelector('button kbd')).toBeVisible();
+  expect(footer.querySelector('[data-queue-notice]')).toBeVisible();
+  expect(footer.querySelector('.dock-launch-icon')).not.toBeVisible();
+  expect(hints.checkVisibility()).toBe(showHints);
+
   ship.dockedTo = undefined;
-  syncDockedUi({ ship, available: true });
+  syncDockedUi({ ship, available: true, confirmedDock: undefined });
   expect(document.querySelector('#dock')).toBeNull();
 });
 
@@ -164,6 +199,20 @@ test('choosing a laser shows beam statistics and buying fits it without using ca
   const stats = document.querySelector('[data-weapon-stats]');
 
   expect(stats.textContent).toMatch(/DPS[\d.]+ROF∞/);
+
+  for (const label of stats.querySelectorAll('abbr')) {
+    await userEvent.hover(label);
+
+    expect(label).toHaveStyle({
+      textDecorationLine: 'underline',
+      textDecorationStyle: 'solid',
+    });
+
+    expect(getComputedStyle(label, '::after').content).toBe(
+      `"${label.ariaLabel}"`,
+    );
+  }
+
   expect(stats.getBoundingClientRect().bottom).toBeLessThanOrEqual(
     document.querySelector('[data-module-power]').getBoundingClientRect().top,
   );

@@ -1175,7 +1175,7 @@ export class ProtocolClient {
     };
   }
 
-  async launch() {
+  async launch(workload: ProtocolWorkload) {
     this.assertHealthy();
 
     if (!this.ship?.dockedTo) return;
@@ -1190,7 +1190,7 @@ export class ProtocolClient {
       this.input({ ...neutralInput(), launch: true });
       await this.until(
         () => !this.ship?.dockedTo,
-        'Launching the equipped ship',
+        'Launching the ship',
         remaining(),
       );
       const heading = this.ship.rotation;
@@ -1219,6 +1219,7 @@ export class ProtocolClient {
         await wait(33);
       }
 
+      if (workload !== 'weapon') return;
       this.beginFlyout();
       const flightAt = performance.now();
 
@@ -2059,6 +2060,11 @@ async function workerMain() {
 
         await Promise.all(clients.map((client) => client.ready()));
         clients.forEach((client) => client.retainLoadout());
+
+        // Weapon clients buy their loadouts before joining the launch queue.
+        if (workload !== 'weapon') {
+          await Promise.all(clients.map((client) => client.launch(workload)));
+        }
       } else if (message.command === 'equip') {
         const client = clients.find(
           (client) => client.options.index === message.index,
@@ -2076,7 +2082,7 @@ async function workerMain() {
                 message.index === undefined ||
                 client.options.index === message.index,
             )
-            .map((client) => client.launch()),
+            .map((client) => client.launch(workload)),
         );
       } else if (message.command === 'hold') {
         phase = 'hold';

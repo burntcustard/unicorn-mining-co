@@ -315,6 +315,17 @@ impl Convoy {
             pace.unwrap_or(top).min(top * 0.9)
         };
         let mut movement = match self.order {
+            // Use a fixed destination through distant fields. Start tracking the
+            // rotating bay early enough to plan a detour on the final approach.
+            Order::Dock { station, position }
+                if self.position.distance_squared(position) > 6000.0_f64.powi(2) =>
+            {
+                Movement {
+                    position,
+                    target_id: station,
+                    ..Movement::default()
+                }
+            }
             Order::Dock { station, position } => access.return_movement(
                 self.ship_id,
                 &StationDescription {

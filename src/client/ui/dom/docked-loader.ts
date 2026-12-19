@@ -25,12 +25,16 @@ export const preloadDockedUi = () =>
 
 export const syncDockedUi = ({
   ship,
+  confirmedDock,
   available,
 }: {
   ship: Ship;
+  confirmedDock: number | undefined;
   available: boolean;
 }) => {
-  wanted = available && Boolean(ship.dockedTo);
+  // Predicted contact can disappear on the next frame after reconciliation.
+  wanted =
+    available && Boolean(confirmedDock) && ship.dockedTo === confirmedDock;
 
   if (!wanted && dockedScreen && ui.current === dockedScreen) {
     ui.back();

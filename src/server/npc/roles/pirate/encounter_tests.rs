@@ -264,7 +264,8 @@ fn countdown_and_attack_pause_keep_go_tick_boundaries() {
             fought = Some(tick);
         }
     }
-    let expected: Vec<_> = std::iter::once(dialog.cargo_demand[0].clone())
+    let demand = dialog.cargo_demand[0].replace("{player}", &host.player.display_name);
+    let expected: Vec<_> = std::iter::once(demand)
         .chain(
             (1..=5)
                 .rev()

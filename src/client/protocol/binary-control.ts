@@ -952,7 +952,7 @@ export function encodeServerControl(
       if (
         !Number.isInteger(sound.effect) ||
         sound.effect < 0 ||
-        sound.effect > 9 ||
+        sound.effect > 10 ||
         sound.effect === 8
       ) {
         throw new Error('Invalid gameplay sound');
@@ -1321,7 +1321,7 @@ export function decodeServerControl(
         sounds: Array.from({ length: count }, () => {
           const effect = reader.byte();
 
-          if (effect > 9 || effect === 8) {
+          if (effect > 10 || effect === 8) {
             throw new Error('Invalid gameplay sound');
           }
 

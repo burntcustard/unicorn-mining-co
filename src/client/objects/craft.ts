@@ -963,6 +963,14 @@ export class Craft extends GameObject {
         bays.length === 1 ? 0 : Math.floor(this.random.next() * bays.length);
 
       this.face(station.rotation + bays[index]);
+
+      if (station.launchOffset) {
+        Vec.set(
+          this.position,
+          movePoint(station.position, this.rotation, station.launchOffset),
+        );
+      }
+
       this.spin = 0;
     }
 

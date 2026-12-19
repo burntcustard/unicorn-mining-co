@@ -166,7 +166,10 @@ const featureCandidate = ({
       position,
       radius: specification.stationRadius,
       spin: randomSpin({ random }),
-      definitionId: random.next() < 0.5 ? 'corral-5' : 'corral-6',
+      definitionId:
+        specification.stationIds[
+          Math.floor(random.next() * specification.stationIds.length)
+        ],
       type: 'station',
     };
   }
@@ -262,8 +265,12 @@ const featuresWithin = ({
   const size = featureSettings[kind].size;
   const features: Feature[] = [];
 
-  for (let x = Math.floor(from.x / size); x <= Math.floor(to.x / size); x++) {
-    for (let y = Math.floor(from.y / size); y <= Math.floor(to.y / size); y++) {
+  // A position in the preceding cell can round up onto the lower boundary.
+  const firstX = Math.floor((from.x - 0.5) / size);
+  const firstY = Math.floor((from.y - 0.5) / size);
+
+  for (let x = firstX; x <= Math.floor(to.x / size); x++) {
+    for (let y = firstY; y <= Math.floor(to.y / size); y++) {
       const feature = acceptedFeature({
         worldSeed,
         sector,
@@ -286,8 +293,31 @@ const featuresWithin = ({
   return features;
 };
 
-export const generateStations = (options: FeatureBounds) =>
-  featuresWithin({ ...options, kind: stationFeature }) as StationDescription[];
+export const generateStations = (options: FeatureBounds) => {
+  const stations = featuresWithin({
+    ...options,
+    kind: stationFeature,
+  }) as StationDescription[];
+
+  for (const station of stations) {
+    if (station.id % specification.rockHavenInterval) continue;
+
+    const { position } = station;
+    const fields = nearbyFields({ ...options, from: position, to: position });
+    const radius = specification.rockHavenRadius;
+
+    if (
+      fields.some(
+        (field) =>
+          Vec.distance(position, field.position) + radius <= field.radius,
+      )
+    ) {
+      station.definitionId = 'rock-haven';
+    }
+  }
+
+  return stations;
+};
 
 export const generateWrecks = (options: FeatureBounds) =>
   featuresWithin({ ...options, kind: wreckFeature }) as WreckCandidate[];
@@ -297,6 +327,19 @@ export const generateWrecks = (options: FeatureBounds) =>
  */
 export const generateFields = (options: FeatureBounds) =>
   featuresWithin({ ...options, kind: fieldFeature }) as Field[];
+
+const nearbyFields = ({ from, to, ...options }: FeatureBounds) => {
+  const margin = Vec.create(
+    specification.fieldSearchMargin,
+    specification.fieldSearchMargin,
+  );
+
+  return generateFields({
+    ...options,
+    from: Vec.subtract(from, margin),
+    to: Vec.add(to, margin),
+  });
+};
 
 export const fieldMessage = ({
   position,
@@ -435,13 +478,7 @@ const generateCandidates = ({
   const from = Vec.scale(region, regionSize);
   const to = Vec.add(from, Vec.create(regionSize, regionSize));
 
-  const stations = featuresWithin({
-    worldSeed,
-    sector,
-    from,
-    to,
-    kind: stationFeature,
-  }) as StationDescription[];
+  const stations = generateStations({ worldSeed, sector, from, to });
 
   const wrecks = featuresWithin({
     worldSeed,
@@ -451,24 +488,7 @@ const generateCandidates = ({
     kind: wreckFeature,
   }) as WreckCandidate[];
 
-  const fields = generateFields({
-    worldSeed,
-    sector,
-    from: Vec.add(
-      from,
-      Vec.create(
-        -specification.fieldSearchMargin,
-        -specification.fieldSearchMargin,
-      ),
-    ),
-    to: Vec.add(
-      to,
-      Vec.create(
-        specification.fieldSearchMargin,
-        specification.fieldSearchMargin,
-      ),
-    ),
-  });
+  const fields = nearbyFields({ worldSeed, sector, from, to });
 
   const asteroids = fields.flatMap((field) => {
     const seed = mix(regionSeed({ worldSeed, sector, region }) ^ field.id);
@@ -533,31 +553,43 @@ export const generateRegion = ({
     ),
   );
 
-  const obstacles: { position: Vec.Value; radius: number }[] = nearby.flatMap(
-    ({ stations, wrecks }) => [...stations, ...wrecks],
+  const stations = nearby.flatMap(({ stations }) => stations);
+
+  const obstacles = nearby.flatMap(({ wrecks }) =>
+    wrecks.map(({ position, radius }) => ({
+      position,
+      clearance: radius + asteroidSpacing,
+    })),
   );
 
   if (sector) {
     obstacles.push(
       ...[...sector.gateSites, ...sector.wormholeSites].map((site) => ({
-        ...site,
-        radius:
-          sectorGeneration.gateArrivalDistance + sectorGeneration.gateClearance,
+        position: site.position,
+        clearance:
+          sectorGeneration.gateArrivalDistance +
+          sectorGeneration.gateClearance +
+          asteroidSpacing,
       })),
     );
   }
 
-  const overlaps = (
-    asteroid: AsteroidDescription,
-    other: { position: Vec.Value; radius: number },
-  ) =>
-    Vec.distance(asteroid.position, other.position) <
-    asteroid.radius + other.radius + asteroidSpacing;
-
   const candidates = nearby
     .flatMap(({ asteroids }) => asteroids)
     .filter(
-      (asteroid) => !obstacles.some((other) => overlaps(asteroid, other)),
+      (asteroid) =>
+        !stations.some(
+          ({ position, definitionId }) =>
+            Vec.distance(asteroid.position, position) <
+            (definitionId === 'rock-haven'
+              ? specification.rockHavenClearance + asteroid.radius
+              : specification.stationAsteroidDistance),
+        ) &&
+        !obstacles.some(
+          ({ position, clearance }) =>
+            Vec.distance(asteroid.position, position) <
+            asteroid.radius + clearance,
+        ),
     );
   const candidateSet = new Set(candidates);
   // An overlapping pair can occupy only the same or adjacent grid cells.
@@ -603,7 +635,10 @@ export const generateRegion = ({
       return ![-1, 0, 1].some((dy) =>
         [-1, 0, 1].some((dx) =>
           (buckets.get(`${x + dx},${y + dy}`) || []).some(
-            (other) => other.id < asteroid.id && overlaps(asteroid, other),
+            (other) =>
+              other.id < asteroid.id &&
+              Vec.distance(asteroid.position, other.position) <
+                asteroid.radius + other.radius + asteroidSpacing,
           ),
         ),
       );

@@ -230,6 +230,46 @@ updateSoundTargets();
 soundController.cycleTarget();
 assert.equal(playedSounds.length, 8, 'cycling with no candidates is silent');
 
+// Only map-selected contacts outlive the camera view.
+const mapController = new Targeting();
+const marker = {id: 32, kind: 'ship', position: {x: 8000, y: 0}, definitionId: ''};
+const remote = object(marker.id, 40, 0, {kind: 'ship'});
+const offscreen = object(marker.id, 800, 0, {kind: 'ship'});
+const refreshMap = (objects, mapMarkers) =>
+  mapController.update({game, objects, poses, ship, mapMarkers});
+playedSounds.length = 0;
+mapController.targetMarker(marker);
+refreshMap([], [marker]);
+assert.equal(mapController.target, marker, 'distant contacts remain targeted off screen');
+assert.equal(mapController.targetObject, undefined, 'a lightweight marker cannot steer weapons');
+refreshMap([offscreen], [marker]);
+assert.equal(mapController.targetObject, offscreen, 'a nearby offscreen ship can be tracked from the map');
+refreshMap([remote], [marker]);
+assert.equal(mapController.targetObject, remote, 'the visible ship takes over for weapon aim');
+refreshMap([], [marker]);
+assert.equal(mapController.targetObject, undefined, 'aim releases when the ship leaves snapshot range');
+assert.deepEqual(mapController.target.position, remote.position, 'an old marker cannot pull the contact back to its previous location');
+assert.equal(marker.position.x, 8000, 'the cached network marker is left untouched');
+const moved = {...marker, position: {x: 7200, y: 0}};
+refreshMap([], [moved]);
+assert.equal(mapController.target, moved, 'the target follows updated map positions');
+assert.deepEqual(playedSounds, [['acquire-target', {id: 32}]]);
+refreshMap([], [{...moved, definitionId: '123'}]);
+assert.equal(mapController.target, undefined, 'docking clears the distant ship target');
+mapController.targetMarker(marker);
+refreshMap([], []);
+assert.equal(mapController.target, undefined, 'an absent marker clears the target');
+refreshMap([remote], [marker]);
+mapController.targetMarker(marker);
+assert.equal(mapController.target, remote, 'a marker for a visible ship locks immediately');
+remote.dockedTo = 17;
+refreshMap([remote], [marker]);
+assert.equal(mapController.target, undefined, 'an old marker cannot retain a newly docked ship');
+remote.dockedTo = undefined;
+mapController.targetMarker(marker);
+mapController.targetMarker();
+assert.equal(mapController.target, undefined, 'empty map space releases the target');
+
 const asteroid = object(40, 20, 0);
 const asteroidPose = {position: {x: 20, y: 0}, rotation: 0};
 const hoverController = new Targeting();

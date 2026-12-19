@@ -1085,7 +1085,7 @@ export class Ship extends Craft {
         );
         const direction = Vec.subtract(targetPosition, position);
 
-        if (module instanceof Weapon && !module.turret) {
+        if (module instanceof Weapon) {
           const speed = module.projectile.speed;
           const muzzleDistance = projectileMuzzleDistance(module);
           const distanceSquared =
