@@ -80,6 +80,7 @@ export const createCorral = ({
     ...stationDefaults,
     name: `Corral-${sideCount}`,
     dockingBays,
+    bayBack: bay,
     hullSegments: [
       ...stationSides.map(({ opening, shapeOutline }) => ({
         disablePhysics: opening,

@@ -172,6 +172,8 @@ export const propertyNames = [
   'rawForwardThrust',
   'rawRotationalThrust',
   'turnRate',
+  'bayBack',
+  'insideHangar',
   'launchThrottle',
   'fuelThrottle',
   'cockpit',

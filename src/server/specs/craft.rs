@@ -215,6 +215,7 @@ pub struct Station {
     pub name: String,
     pub initial_cargo_contents: Vec<CargoStock>,
     pub docking_bays: Vec<f64>,
+    pub bay_back: f64,
     #[serde(default)]
     pub launch_offset: f64,
     pub local_movement_radius: f64,

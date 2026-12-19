@@ -286,10 +286,29 @@ fn cargo_door_points(geometry: CargoGeometry, progress: f64, side: f64) -> [Poin
 }
 
 impl Craft {
+    fn skip_collisions(&self) -> bool {
+        let object = &self.object;
+        self.docked()
+            || self.transit_time != 0.0
+            || (self.launching > 0.0
+                && object.local_movement.last_parent.is_some_and(|station| {
+                    let gap = station.bay_back - object.position.distance(station.position);
+                    gap > 0.0
+                        && !self.hulls.iter().any(|hull| {
+                            hull.present
+                                && hull
+                                    .plan
+                                    .points
+                                    .iter()
+                                    .any(|point| point[0] + hull.position.x >= gap)
+                        })
+                }))
+    }
+
     /// Live craft mutations that affect fixture geometry must advance the
     /// revision before the next collision synchronization.
     pub(crate) fn tracked_collision_source(&self) -> Option<u64> {
-        if self.docked() || self.transit_time != 0.0 {
+        if self.skip_collisions() {
             return None;
         }
         static SOURCE_HASHER: LazyLock<DefaultHashBuilder> =
@@ -307,7 +326,7 @@ impl Craft {
     }
 
     pub fn collision_source(&self) -> Option<u64> {
-        if self.docked() || self.transit_time != 0.0 {
+        if self.skip_collisions() {
             return None;
         }
 
@@ -379,7 +398,7 @@ impl Craft {
         projected_hatches: Option<(f64, f64, bool)>,
         use_colliders: impl FnOnce(&[ColliderGeometry<'_, ObjectCollider>]),
     ) {
-        if self.docked() || self.transit_time != 0.0 {
+        if self.skip_collisions() {
             use_colliders(&[]);
             return;
         }

@@ -7,6 +7,7 @@ export type ShipOffer = { ship: ShipId; price: number };
 export type StationSpec = {
   name: string;
   dockingBays: number[];
+  bayBack: number;
   launchOffset?: number;
   hullSegments: {
     points: number[][];

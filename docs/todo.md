@@ -173,6 +173,7 @@
 [x] Add ability to target on expanded minimap
 [x] Fix turrets accidentally aiming slightly off of enemy
 [x] Add more NPC chatter e.g. "You're blocking the exit player_name!"
+[ ] Make NPCs slow down significantly as they enter the docking bay
 
 ## Big future things
 

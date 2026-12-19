@@ -887,6 +887,29 @@ for (const rotation of [-2, 0, 0.7]) {
     station.dockingBays = [angle];
     const bearing = rotation + angle;
 
+    if (stationType.startsWith('meridian')) {
+      // Probe the two walls beside the pad and the clear space between them.
+      for (const offset of [-105, 0, 105]) {
+        const probe = createAsteroid(launchWorld, {
+          position: Vec.create(
+            station.bayBack * Math.cos(bearing) - offset * Math.sin(bearing),
+            station.bayBack * Math.sin(bearing) + offset * Math.cos(bearing),
+          ),
+          radius: 3,
+          radiusEven: 3,
+          pointCount: 6,
+        });
+
+        const contacts = detectCollisions({ entities: [station, probe] });
+
+        assert.equal(
+          contacts.some(({ collider }) => collider.physics),
+          offset !== 0,
+          `${station.name} bay ${angle} at offset ${offset}`,
+        );
+      }
+    }
+
     const ship = addEntity(
       launchWorld,
       createPlayerShip(launchWorld, {
@@ -945,7 +968,18 @@ for (const rotation of [-2, 0, 0.7]) {
     assert(Math.abs(Math.sin(ship.rotation - direction)) < 0.001);
     assert(Math.cos(ship.rotation - direction) > 0.99);
 
-    for (let tick = 0; tick < 150; tick++) flyThroughBay();
+    assert(ship.insideHangar());
+    assert.equal(ship.hitbox().length, 0);
+
+    for (let tick = 0; tick < 150; tick++) {
+      flyThroughBay();
+
+      const inside =
+        Vec.distance(ship.position, station.position) + 20 < station.bayBack;
+
+      assert.equal(ship.insideHangar(), inside);
+      assert.equal(ship.hitbox().length === 0, inside);
+    }
 
     assert(
       Vec.distance(ship.position, station.position) >

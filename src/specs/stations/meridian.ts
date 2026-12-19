@@ -77,6 +77,11 @@ export const createMeridian = ({
     [back, -cut],
   ];
   const hangar = mirror(side);
+  // Split each wall at the recessed corner. The roof between them is open.
+  const walls = [
+    [side[0], side[1], side[2], side[5], side[6]],
+    side.slice(2, 6),
+  ].flatMap((wall) => [wall, wall.map(([x, y]) => [x, -y]).reverse()]);
 
   // Continue the spoke edges across the roof to the corners of the recess.
   const flare = shoulder + 8;
@@ -112,6 +117,7 @@ export const createMeridian = ({
     ...stationDefaults,
     name: `Meridian-${sideCount}`,
     dockingBays,
+    bayBack,
     // Start under the connecting arm, the same distance from each rim.
     launchOffset: radius - 150,
     hullSegments: [
@@ -144,7 +150,9 @@ export const createMeridian = ({
       },
       ...pods.flatMap(({ angle, bay }) => [
         {
-          disablePhysics: bay,
+          collisionParts: bay
+            ? walls.map((wall) => rotatePoints(wall, angle))
+            : undefined,
           points: rotatePoints(bay ? hangar : smallPod, angle),
         },
         {

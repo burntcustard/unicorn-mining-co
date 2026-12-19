@@ -18,6 +18,7 @@ const guides = new WeakMap<Station, { radius: number }>();
 export class Station extends Craft {
   kind = 'station';
   dockingBays: number[];
+  declare bayBack: number;
   launchOffset: number;
 
   constructor({

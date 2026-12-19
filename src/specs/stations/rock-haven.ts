@@ -37,6 +37,7 @@ export const rockHaven = {
   ...stationDefaults,
   name: 'Rock Haven',
   dockingBays: [0],
+  bayBack: bay,
   hullSegments: [
     {
       disablePhysics: true,

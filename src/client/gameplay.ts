@@ -655,7 +655,16 @@ const gameLoop = GameLoop({
       ctx.restore();
     }
 
-    const visibleSprites = activeSprites.filter((object) => {
+    const outsideHangars = activeSprites.filter((object) => {
+      if (!(object instanceof Ship)) return true;
+
+      const prediction = predicted.entities.get(object.id);
+      const ship = prediction instanceof Ship ? prediction : object;
+
+      return !ship.insideHangar(remotePoses.get(ship.id)?.position);
+    });
+
+    const visibleSprites = outsideHangars.filter((object) => {
       // Moving craft can project beams beyond their hull. An unfitted station
       // only extends as far as its orbital guide and docking glow.
       if (
@@ -718,7 +727,7 @@ const gameLoop = GameLoop({
           : craft;
       });
 
-    const lightObjects = activeSprites.map((object) => {
+    const lightObjects = outsideHangars.map((object) => {
       const prediction = predicted.entities.get(object.id);
 
       return prediction && prediction.constructor === object.constructor
@@ -812,7 +821,7 @@ const gameLoop = GameLoop({
 
     renderDebug({
       game,
-      sprites: activeSprites,
+      sprites: outsideHangars,
       ship: renderedShip,
       poses: remotePoses,
     });
@@ -859,7 +868,7 @@ const gameLoop = GameLoop({
 
       targeting.update({
         game: view,
-        objects: activeSprites,
+        objects: outsideHangars,
         mapMarkers: network.mapMarkers,
         poses: remotePoses,
         ship: renderedShip,

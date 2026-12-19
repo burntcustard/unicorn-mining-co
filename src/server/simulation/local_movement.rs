@@ -8,6 +8,7 @@ pub struct MovementParent {
     pub position: Vector,
     pub spin: f64,
     pub radius_squared: f64,
+    pub bay_back: f64,
     pub resident: bool,
     pub dead: bool,
 }
@@ -19,6 +20,7 @@ impl MovementParent {
             position,
             spin,
             radius_squared: radius * radius,
+            bay_back: 0.0,
             resident: true,
             dead: false,
         }
@@ -41,7 +43,7 @@ pub struct LocalMovement {
     pub parent: Option<i64>,
     pub rate: f64,
     #[serde(skip)]
-    last_parent: Option<MovementParent>,
+    pub(crate) last_parent: Option<MovementParent>,
 }
 
 impl LocalMovement {

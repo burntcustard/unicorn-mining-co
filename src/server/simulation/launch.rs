@@ -82,15 +82,16 @@ impl World {
             };
             let bearing = station.launch_bearing(|| self.random.next_float());
             station.end_trade_visit(id);
-            bearing.map(|angle| (angle, station.launch_offset))
+            bearing.map(|angle| (angle, station.launch_offset, station.movement_parent()))
         });
         if let Some(entity) = self.entity_mut(id)
             && let EntityKind::Ship(ship) = &mut entity.model
         {
-            if let Some((angle, offset)) = departure {
+            if let Some((angle, offset, parent)) = departure {
+                ship.craft.object.local_movement.last_parent = Some(parent);
                 ship.craft.object.position += Vector::new(angle.cos(), angle.sin()) * offset;
             }
-            ship.launch(departure.map(|(angle, _)| angle));
+            ship.launch(departure.map(|(angle, ..)| angle));
         }
     }
 }
@@ -105,6 +106,46 @@ mod tests {
     use crate::objects::station::Station;
     use crate::specs::Catalog;
     use std::sync::Arc;
+
+    #[test]
+    fn meridian_launch_enables_collisions_at_the_bay() {
+        use crate::gameplay::collision_world::CollisionEntity;
+
+        let mut world = World::new(25.0, Arc::new(Catalog::load().unwrap()));
+        let mut station = Station::new(
+            1,
+            "meridian-6",
+            Default::default(),
+            None,
+            &world.catalog,
+            || world.ids.object(),
+        )
+        .unwrap();
+        station.docking_bays = vec![0.0];
+        let bay = station.bay_back;
+        world.add_entity(EntityKind::Station(Box::new(station)), false);
+        let id = world
+            .spawn_player_ship(1, "mustang", Default::default())
+            .unwrap();
+        let EntityKind::Ship(ship) = &mut world.entity_mut(id).unwrap().model else {
+            unreachable!()
+        };
+        ship.craft.docked_to = Some(1);
+        world.request_launch(id);
+        let EntityKind::Ship(ship) = &mut world.entity_mut(id).unwrap().model else {
+            unreachable!()
+        };
+        assert!(ship.craft.launching > 0.0);
+        assert!(ship.craft.tracked_collision_source().is_none());
+        ship.with_colliders(|parts| assert!(parts.is_empty()));
+
+        // The Mustang nose is 20 units forward, inside its 40-unit radius.
+        ship.craft.object.position.x = bay - 21.0;
+        ship.with_colliders(|parts| assert!(parts.is_empty()));
+        ship.craft.object.position.x = bay - 20.0;
+        assert!(ship.craft.tracked_collision_source().is_some());
+        ship.with_colliders(|parts| assert!(!parts.is_empty()));
+    }
 
     #[test]
     fn independent_stations_keep_fifo_order_and_skip_canceled_requests() {
