@@ -4,11 +4,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use serde::Serialize;
 
-use crate::npc::roles::collector::StationDispatch;
-use crate::npc::roles::collector::{CollectorEnvironment, Controller};
-use crate::npc::roles::marauder::{self};
-use crate::npc::roles::pirate::{self};
-use crate::npc::roles::{collector as collector_control, miner};
+use crate::npc::roles::collector::{CollectorEnvironment, Controller, StationDispatch};
+use crate::npc::roles::{collector, marauder, miner, pirate};
 use crate::npc::sector::convoy::Convoy;
 use crate::npc::sector::world_access::{WorldAccess, remove_mining_equipment};
 use crate::npc::sector::{NpcWorld, SectorNpcs};
@@ -187,7 +184,7 @@ enum SavedController {
     Convoy(Box<Convoy>),
     ConvoyWing,
     Pirate(pirate::SavedPirate),
-    Collector(collector_control::State),
+    Collector(collector::State),
     Marauder(marauder::State),
     Miner(miner::State),
 }

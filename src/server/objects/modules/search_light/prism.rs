@@ -391,9 +391,11 @@ mod tests {
     #[test]
     fn interior_matches_client_prism() {
         let catalog = Catalog::load().unwrap();
-        let samples: Vec<Sample> =
-            serde_json::from_str(include_str!("../../../../tests/fixtures/search-light.json"))
-                .unwrap();
+        let samples: Vec<Sample> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/search-light.json"
+        )))
+        .unwrap();
         for sample in samples {
             let polygon = |points: Vec<Point>, surface| {
                 Polygon::new(

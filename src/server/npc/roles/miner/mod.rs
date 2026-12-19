@@ -24,10 +24,3 @@ mod retreat_tests;
 
 #[cfg(test)]
 mod survey_tests;
-use crate::npc::shared::forecast_motion::ShipMotion;
-use crate::npc::shared::pilot::Movement;
-use crate::protocol::Input;
-use crate::simulation::{asteroid::Asteroid, geometry::rotate_point};
-use crate::specs::Catalog;
-use crate::utilities::vector::Vector;
-use ore_selection::TargetAttempt;

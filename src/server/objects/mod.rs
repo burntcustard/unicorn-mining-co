@@ -12,7 +12,6 @@ pub mod nav_beacon;
 pub mod portal;
 pub mod projectile;
 pub mod saved_ship;
-pub(crate) mod search_light;
 pub mod ship;
 mod ship_power;
 pub mod station;

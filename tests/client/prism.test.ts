@@ -843,7 +843,7 @@ for (const size of [0.1, 10, 10000]) {
   }
 }
 
-// The server runs this same grid through objects/search_light/prism.rs.
+// The server runs this same grid in the interior_matches_client_prism test.
 for (const sample of JSON.parse(
   readFileSync('tests/fixtures/search-light.json', 'utf8'),
 )) {

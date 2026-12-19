@@ -6,7 +6,7 @@ use crate::npc::roles::miner::ore_selection::{ore_value, wanted};
 use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::SIGHT_RANGE;
 use crate::npc::shared::pilot::Movement;
-use crate::objects::search_light::search_beams;
+use crate::objects::modules::search_light::search_beams;
 use crate::objects::ship::Ship;
 use crate::protocol::Input;
 use crate::simulation::asteroid::Asteroid;

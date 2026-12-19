@@ -47,7 +47,12 @@ jobs:
           SERVER_BUILD_TARGET: x86_64-unknown-linux-gnu
           RUSTFLAGS: '-C target-feature=+crt-static'
         run: |
-          npm run build
+          # The client and the server catalog both read the specs independently.
+          npm run build:server &
+          server_pid=$!
+          npm run build:client
+          wait "$server_pid"
+
           readelf -l bin/server > "$RUNNER_TEMP/server-elf.txt"
           if grep -q INTERP "$RUNNER_TEMP/server-elf.txt"; then
             echo "The production server must be statically linked." >&2
@@ -57,17 +62,6 @@ jobs:
             > "$RUNNER_TEMP/deploy-artifacts.sha256"
       - name: Test production build
         run: npm test -- --skip-build --suite production
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium --only-shell
-      - name: Test client components in Chromium
-        run: npm run test:client-unit
-      - name: Build docking fixture
-        # Keep a cold Cargo build outside the Playwright test timeout.
-        run: >-
-          cargo build --locked --manifest-path src/server/Cargo.toml
-          --no-default-features --features test-fixtures --example trade_fixture
-      - name: Test production client and server in Chromium
-        run: npm run test:client-integration
       - name: Package tested artifacts
         run: |
           sha256sum --check "$RUNNER_TEMP/deploy-artifacts.sha256"
@@ -81,6 +75,8 @@ jobs:
   rust-checks:
     name: Check Rust and cross-language fixtures
     runs-on: *runner
+    outputs:
+      docking-packets: ${{ steps.docking.outputs.packets }}
 
     steps:
       - uses: actions/checkout@v7
@@ -98,13 +94,19 @@ jobs:
       - *install-dependencies
       - name: Test cross-language fixtures
         run: npm test -- --skip-build --suite fixtures
+      - name: Prepare docking packets for Playwright
+        id: docking
+        # The trade integration test already built this example.
+        run: |
+          packets=$(echo '{"Kind":"setup"}' | src/server/target/debug/examples/trade_fixture)
+          echo "packets=$packets" >> "$GITHUB_OUTPUT"
       - name: Test Rust
         run: npm run test:server-unit
       - name: Lint Rust
         run: npm run lint:rust
 
   typescript-checks:
-    name: Check TypeScript and CSS
+    name: Check TypeScript, CSS and client components
     runs-on: *runner
 
     steps:
@@ -117,23 +119,47 @@ jobs:
           npm run lint:css
       - name: Test TypeScript
         run: npm test -- --skip-build --suite standalone
+      - &install-chromium
+        name: Install Chromium headless shell
+        # The Ubuntu runner already provides the required shared libraries.
+        run: npx playwright install chromium --only-shell
+      - name: Test client components in Chromium
+        run: npm run test:client-unit
 
-  deploy:
-    name: Deploy to Fly
-    needs: [build, rust-checks, typescript-checks]
+  browser-checks:
+    name: Test production client and server in Chromium
+    needs: [build, rust-checks]
     runs-on: *runner
 
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - *setup-node
+      - *install-dependencies
+      - *install-chromium
+      - &download-production
+        uses: actions/download-artifact@v8
         with:
           name: production
-      - name: Verify tested artifacts
+      - &verify-production
+        name: Verify production artifacts
         run: |
           tar -xf production.tar
           test -x bin/server
           sha256sum --check deploy-artifacts.sha256
+      - name: Run Playwright
+        env:
+          DOCKING_PACKETS: ${{ needs.rust-checks.outputs.docking-packets }}
+        run: npm run test:client-integration
 
+  deploy:
+    name: Deploy to Fly
+    needs: [browser-checks, typescript-checks]
+    runs-on: *runner
+
+    steps:
+      - uses: actions/checkout@v7
+      - *download-production
+      - *verify-production
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Deploy tested artifacts to Fly
         run: flyctl deploy --ha=false --local-only

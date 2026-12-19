@@ -8,6 +8,28 @@ import {
 } from '../../src/client/protocol/binary-control';
 import { expect, test } from './test';
 
+function dockingPackets() {
+  // CI passes the setup response from the Rust fixture job.
+  if (process.env.DOCKING_PACKETS !== undefined) {
+    return process.env.DOCKING_PACKETS;
+  }
+
+  // A local run may need to compile the fixture on a clean checkout.
+  test.setTimeout(180_000);
+  return execFileSync(
+    'cargo',
+    [
+      'run',
+      '--quiet',
+      '--locked',
+      '--no-default-features',
+      '--features=test-fixtures',
+      '--example=trade_fixture',
+    ],
+    { cwd: 'src/server', input: '{"Kind":"setup"}\n', encoding: 'utf8' },
+  );
+}
+
 test('docking', async ({ page }) => {
   const css = globSync('dist/*.css')
     .map((file) => readFileSync(file, 'utf8'))
@@ -24,21 +46,7 @@ test('docking', async ({ page }) => {
     expect(css).toContain(selector);
   }
 
-  // Cargo may need to compile the trade fixture on a clean checkout.
-  test.setTimeout(180_000);
-  const output = execFileSync(
-    'cargo',
-    [
-      'run',
-      '--quiet',
-      '--locked',
-      '--no-default-features',
-      '--features=test-fixtures',
-      '--example=trade_fixture',
-    ],
-    { cwd: 'src/server', input: '{"Kind":"setup"}\n', encoding: 'utf8' },
-  );
-  const [first, ...packets]: string[] = JSON.parse(output);
+  const [first, ...packets]: string[] = JSON.parse(dockingPackets());
   const welcome = decodeServerControl(Buffer.from(first, 'hex'));
 
   if (welcome.type !== 'welcome') {

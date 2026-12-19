@@ -68,10 +68,10 @@ impl SectorNpcs {
             // turning its fixed beams onto the pirate without rushing past.
             thrust: if in_range && closing { 0.0 } else { thrust },
             turn,
-            // Let the turret track while the fixed lasers turn toward the target.
-            fire: fire || (in_range && ship.stored_power > ship.power_rates().capacity * 0.5),
+            fire,
             target_id: Some(target_id),
             laser_active: true,
+            shield_generator: true,
             ..Default::default()
         }
     }

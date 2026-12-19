@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::search_light::coverage::SurveyCoverage;
+use super::modules::search_light::coverage::SurveyCoverage;
 use crate::specs::missions::{Difficulty, Shipment};
 use crate::utilities::vector::Vector;
 

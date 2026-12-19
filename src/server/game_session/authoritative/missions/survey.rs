@@ -1,6 +1,6 @@
 //! A survey begins at a real field center and samples its innermost asteroids.
 
-use crate::objects::search_light::{coverage::Exposure, search_beams};
+use crate::objects::modules::search_light::{coverage::Exposure, search_beams};
 use crate::protocol::AsteroidDescription;
 use crate::simulation::asteroid_geometry::point_count_for;
 use crate::simulation::region_manager::RegionManager;

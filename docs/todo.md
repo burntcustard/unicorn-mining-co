@@ -159,7 +159,7 @@
 [ ] Add sound: notification dismiss
 [ ] Start in station instead of next to it
 [ ] New station: asteroid
-[ ] New station: Interstellar-like
+[ ] New station: Interstellar Endurance like with 6,8,10,12 segment versions
 [ ] Add tooltips, including for abbr elements
 [ ] Modify existing and/or add weapons that push and pull on hit
 [ ] Make miner get upset when you steal their items

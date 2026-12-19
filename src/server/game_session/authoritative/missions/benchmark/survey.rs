@@ -4,7 +4,7 @@ use super::super::{Input, Mission, Objective, SectorRuntime, Ship, Vector, World
 use crate::npc::shared::perception::{can_see, clear_sight};
 use crate::npc::shared::pilot::{Movement, Pilot};
 use crate::npc::shared::steering::heading_error;
-use crate::objects::search_light::search_beams;
+use crate::objects::modules::search_light::search_beams;
 use crate::simulation::game_object::GameObject;
 use crate::simulation::geometry::{direction_of, rotate_point};
 

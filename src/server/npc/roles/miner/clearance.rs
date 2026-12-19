@@ -3,36 +3,39 @@
 use std::collections::HashMap;
 
 use crate::gameplay::collision_world::ColliderPart;
-use crate::npc::shared::approach_pickup::PickupRequirement;
-use crate::npc::shared::approach_pickup::pickup_centers;
+use crate::npc::shared::approach_pickup::{PickupRequirement, pickup_centers};
 use crate::npc::shared::flight_recovery::nearby_loose_ore;
 use crate::npc::shared::forecast_contact::HeldControls;
 use crate::npc::shared::forecast_contact::{
     ContactPrediction, ForecastKind, ForecastSource, add_pickup_neighbors, contact_forecast,
     contact_forecast_with_terrain_reach,
 };
+use crate::npc::shared::forecast_motion::ShipMotion;
 use crate::npc::shared::perception::{
     Obstacle, ObstacleGeometry, clear_segment, closest_point_on_segment, crosses_ray,
     physical_bounds, segment_crossing, segment_distance_squared,
 };
+use crate::npc::shared::pilot::Movement;
 use crate::npc::shared::route_waypoint::plan_route;
 use crate::npc::shared::ship_status::as_ship;
 use crate::npc::shared::steering::heading_error;
-use crate::objects::search_light::SearchBeam;
+use crate::objects::modules::search_light::SearchBeam;
 use crate::objects::ship::Ship;
 use crate::protocol::Input;
+use crate::simulation::asteroid::Asteroid;
 use crate::simulation::game_object::GameObject;
+use crate::simulation::geometry::rotate_point;
 use crate::simulation::running_world::RunningWorld;
 use crate::specs::{Catalog, Point};
+use crate::utilities::vector::Vector;
 use crate::utilities::vector_math::RotValue;
 
-use super::POCKET_ESCAPE_SECONDS;
-use super::controller::{Activity, Controller, PickupExitCut, PocketEscape};
-use super::drilling::DrillApproach;
-use super::drilling::cut_feed_candidate;
+use super::controller::{
+    Activity, Controller, MinerEnvironment, POCKET_ESCAPE_SECONDS, PickupExitCut, PocketEscape,
+};
+use super::drilling::{DrillApproach, cut_feed_candidate};
 use super::ore_selection::TargetAttempt;
 use super::seam_route::ore_entrances;
-use super::{Asteroid, MinerEnvironment, Movement, ShipMotion, Vector, rotate_point};
 
 fn edges(rock: &Asteroid) -> impl Iterator<Item = (Vector, Vector)> {
     let points = &rock.outline().points;

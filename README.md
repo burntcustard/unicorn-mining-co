@@ -187,9 +187,11 @@ Install Chromium once with `npx playwright install chromium --only-shell` or set
   Run `npm run build` and start the [local services](#run-locally) first.
   Filter by filename with `npm run test:client-integration -- flight`.
 
-The deployment workflow runs both browser suites before packaging the game.
-In CI, Playwright starts the built server with a separate test database and
-waits for the server and Vite preview to be ready.
+In CI, Vitest runs alongside the production build. The Rust checks pass the
+trade fixture's docking packets to Playwright so it can skip compiling the
+fixture again. Local docking tests generate those packets with Cargo.
+Playwright verifies the packaged client and server using Vite preview and a
+separate test database. Deployment uses the same archive after all checks pass.
 
 ## Source layout
 

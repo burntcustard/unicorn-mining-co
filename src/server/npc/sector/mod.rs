@@ -3,6 +3,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::npc::roles::collector::{CollectorDispatch, Controller};
+pub(crate) use crate::npc::roles::pirate::Bounty;
+use crate::npc::roles::{marauder, miner, pirate};
+use crate::npc::sector::world_access::{WorldAccess, WorldAccessState};
 use crate::protocol::InputFrame;
 use crate::simulation::running_world::RunningWorld;
 use crate::simulation::streaming::StreamingRegions;
@@ -11,14 +15,6 @@ use crate::specs::Catalog;
 use crate::utilities::seeded_random::SeededRandom;
 use crate::utilities::vector::Vector;
 
-use crate::npc::roles::collector::CollectorDispatch;
-use crate::npc::roles::collector::Controller;
-use crate::npc::roles::marauder::{self};
-pub(crate) use crate::npc::roles::pirate::Bounty;
-use crate::npc::roles::pirate::{self};
-
-use crate::npc::roles::miner;
-use crate::npc::sector::world_access::{WorldAccess, WorldAccessState};
 pub(crate) mod convoy;
 mod events;
 pub(crate) mod flight_context;
