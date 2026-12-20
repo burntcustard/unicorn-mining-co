@@ -64,7 +64,7 @@ enum FeatureData {
         resource: i32,
     },
     Station {
-        definition_id: &'static str,
+        definition_id: String,
         spin: f64,
     },
     Wreck {
@@ -222,11 +222,8 @@ impl RegionGenerator {
             }
             FeatureKind::Station => {
                 let spin = random_spin(&mut random);
-                let definition_id = if random.next_float() < 0.5 {
-                    "corral-5"
-                } else {
-                    "corral-6"
-                };
+                let ids = &self.spec.station_ids;
+                let definition_id = ids[(random.next_float() * ids.len() as f64) as usize].clone();
                 (
                     self.spec.station_radius,
                     FeatureData::Station {
@@ -318,7 +315,8 @@ impl RegionGenerator {
         mut visit: impl FnMut(&Feature),
     ) {
         let size = self.spec.features[kind as usize].size;
-        let start = cell_at(from, size);
+        // A position in the preceding cell can round up onto the lower boundary.
+        let start = cell_at(from - Vector::new(0.5, 0.5), size);
         let end = cell_at(to, size);
         for x in start.0..=end.0 {
             for y in start.1..=end.1 {
@@ -350,7 +348,7 @@ impl RegionGenerator {
         let mut stations = Vec::new();
         self.for_each_feature(world_seed, from, to, FeatureKind::Station, |feature| {
             if let FeatureData::Station {
-                definition_id,
+                ref definition_id,
                 spin,
             } = feature.data
             {
@@ -364,6 +362,21 @@ impl RegionGenerator {
                 });
             }
         });
+        for station in &mut stations {
+            if !station.id.is_multiple_of(self.spec.rock_haven_interval) {
+                continue;
+            }
+            let position = station.position;
+            if self
+                .nearby_fields(world_seed, position, position)
+                .iter()
+                .any(|field| {
+                    position.distance(field.position) + self.spec.rock_haven_radius <= field.radius
+                })
+            {
+                station.definition_id = "rock-haven".to_owned();
+            }
+        }
         stations
     }
 
@@ -587,37 +600,37 @@ impl RegionGenerator {
                 });
             }
         }
+        let spacing = self.spec.asteroid_spacing;
+        let mut stations = Vec::new();
         let mut obstacles: Vec<_> = self
             .connection_obstacles()
-            .map(|site| (site.position, self.connection_clearance()))
+            .map(|site| (site.position, self.connection_clearance() + spacing))
             .collect();
         for region in &nearby {
-            obstacles.extend(
-                region
-                    .stations
-                    .iter()
-                    .map(|station| (station.position, station.radius)),
-            );
+            for station in &region.stations {
+                if station.definition_id == "rock-haven" {
+                    obstacles.push((station.position, self.spec.rock_haven_clearance));
+                } else {
+                    stations.push(station.position);
+                }
+            }
             obstacles.extend(
                 region
                     .wrecks
                     .iter()
-                    .map(|wreck| (wreck.position, wreck.radius)),
+                    .map(|wreck| (wreck.position, wreck.radius + spacing)),
             );
         }
-        let spacing = self.spec.asteroid_spacing;
-        let overlaps = |asteroid: &AsteroidDescription, position, radius| {
-            asteroid.position.distance(position) < asteroid.radius + radius + spacing
-        };
         let mut candidates = Vec::new();
         let mut local_candidates = Vec::new();
         let mut max_radius: f64 = 0.0;
         for (index, region) in nearby.iter().enumerate() {
             for asteroid in &region.asteroids {
-                if obstacles
-                    .iter()
-                    .any(|&(position, radius)| overlaps(asteroid, position, radius))
-                {
+                if stations.iter().any(|&position| {
+                    asteroid.position.distance(position) < self.spec.station_asteroid_distance
+                }) || obstacles.iter().any(|&(position, clearance)| {
+                    asteroid.position.distance(position) < asteroid.radius + clearance
+                }) {
                     continue;
                 }
                 candidates.push(asteroid);
@@ -644,7 +657,8 @@ impl RegionGenerator {
                         buckets.get(&(x + dx, y + dy)).is_some_and(|neighbors| {
                             neighbors.iter().any(|other| {
                                 other.id < asteroid.id
-                                    && overlaps(asteroid, other.position, other.radius)
+                                    && asteroid.position.distance(other.position)
+                                        < asteroid.radius + other.radius + spacing
                             })
                         })
                     })
@@ -822,6 +836,42 @@ fn position_number(value: f64) -> String {
 mod tests {
     use super::super::sector_generation::generate_sector_map;
     use super::*;
+
+    #[test]
+    fn station_rounded_onto_a_cell_boundary_clears_both_regions() {
+        let catalog = Catalog::load().unwrap();
+        let map = generate_sector_map(43, &catalog).unwrap();
+        let mut generator = RegionGenerator::new(&catalog, map.sector("nastes"));
+        let home = generator.generate_region(43, Vector::new(-5.0, 14.0));
+        let neighbor = generator.generate_region(43, Vector::new(-6.0, 14.0));
+        let station = home.stations.first().expect("station on the cell boundary");
+        assert_eq!(station.position.x, -10000.0);
+        assert!(!neighbor.asteroids.is_empty());
+        let clearance = catalog.region_generation.station_asteroid_distance;
+        for rock in home.asteroids.iter().chain(&neighbor.asteroids) {
+            assert!(rock.position.distance(station.position) >= clearance);
+        }
+    }
+
+    #[test]
+    fn rock_haven_keeps_asteroids_close_even_across_region_boundaries() {
+        let catalog = Catalog::load().unwrap();
+        let map = generate_sector_map(25, &catalog).unwrap();
+        let mut generator = RegionGenerator::new(&catalog, map.sector("echemmon"));
+        let region = Vector::new(14.0, 13.0);
+        let neighbor = generator.generate_region(25, region + Vector::new(0.0, 1.0));
+        let home = generator.generate_region(25, region);
+        let station = &home.stations[0];
+        assert_eq!(station.definition_id, "rock-haven");
+        let movement = catalog.station_specs["rock-haven"].local_movement_radius;
+        for patch in [home.asteroids, neighbor.asteroids] {
+            let nearest = patch
+                .iter()
+                .map(|rock| rock.position.distance(station.position) - rock.radius)
+                .fold(f64::INFINITY, f64::min);
+            assert!((catalog.region_generation.rock_haven_clearance..movement).contains(&nearest));
+        }
+    }
 
     #[test]
     fn navigation_beacons_are_deterministic_and_clear_arrivals() {

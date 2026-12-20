@@ -34,8 +34,8 @@ const bundle = await rolldown({
         export const hello = () => encodeClientMessage({ type: 'hello', playerId: null });
         export const prepare = () => encodeClientMessage({ type: 'prepare', playerId: null });
         export const play = () => encodeClientMessage({ type: 'play' });
-        export const sendHatchInput = tick => encodeClientMessage({
-          type: 'input', tick, sequence: 1, input: { ...emptyPlayerInput(), cargoHatch: true },
+        export const launchWithHatch = tick => encodeClientMessage({
+          type: 'input', tick, sequence: 1, input: { ...emptyPlayerInput(), launch: true, cargoHatch: true },
         });
         export const map = () => encodeClientMessage({ type: 'sectorMap', position: { x: 0, y: 0 } });
         export const galacticMapRequest = () => encodeClientMessage({ type: 'galacticMap' });
@@ -93,7 +93,7 @@ const codec: {
   hello(): Bytes;
   prepare(): Bytes;
   play(): Bytes;
-  sendHatchInput(tick: number): Bytes;
+  launchWithHatch(tick: number): Bytes;
   map(): Bytes;
   galacticMapRequest(): Bytes;
   ack(sequence: number): Bytes;
@@ -329,7 +329,7 @@ try {
     },
   );
 
-  actor.socket.send(codec.sendHatchInput(Math.max(actor.tick, observer.tick)));
+  actor.socket.send(codec.launchWithHatch(Math.max(actor.tick, observer.tick)));
   const [snapshotBytes] = await Promise.all([acknowledged, heard]);
 
   console.log(

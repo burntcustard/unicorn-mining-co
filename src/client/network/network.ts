@@ -495,6 +495,10 @@ export class NetworkClient {
     return this.connected && ship instanceof Ship && ship.stranded;
   }
 
+  confirmedDock(shipId: number): number | undefined {
+    return this.authoritativeEntities.get(shipId)?.dockedTo;
+  }
+
   chatMessages: Extract<ServerMessage, { type: 'chat' }>[] = [];
 
   sendChat(channel: number, text: string) {
@@ -1475,7 +1479,7 @@ export class NetworkClient {
     if (this.shipDestroyed || this.shipStranded) this.send({ type: 'respawn' });
   }
 
-  // The predicted docking screen may open before a snapshot confirms docking.
+  // Station requests may wait for a new ship during a hangar switch.
   private get awaitingDock() {
     const ship = this.entityRecords.get(this.shipId);
 
@@ -1665,7 +1669,6 @@ export class NetworkClient {
     if (launch) {
       const dock = this.entityRecords.get(launch.shipId)?.dockedTo;
 
-      // The docking screen can open before a snapshot confirms the station.
       if (
         launch.shipId !== this.shipId ||
         this.ownedShips?.length === 0 ||

@@ -20,6 +20,21 @@ let targetCorners: Path2D;
 export const formatIndicatorDistance = (meters: number) =>
   meters >= 1000 ? `${Math.round(meters / 1000)}km` : `${Math.round(meters)}m`;
 
+export const shipContactPath = (
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+) => {
+  ctx.beginPath();
+
+  for (let i = 0; i < 3; i++) {
+    const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
+
+    ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+  }
+
+  ctx.closePath();
+};
+
 /**
  * Both maps use the same contact symbols, drawn in display pixels.
  * Each map projects its own positions relative to the center of the canvas.
@@ -84,15 +99,7 @@ export const createMapIndicators = ({
 
   const contact = (color: string) => {
     ctx.fillStyle = color;
-    ctx.beginPath();
-
-    for (let i = 0; i < 3; i++) {
-      const angle = (i * Math.PI * 2) / 3 - Math.PI / 2;
-
-      ctx.lineTo(Math.cos(angle) * iconRadius, Math.sin(angle) * iconRadius);
-    }
-
-    ctx.closePath();
+    shipContactPath(ctx, iconRadius);
     fillMarker();
   };
 
@@ -124,23 +131,38 @@ export const createMapIndicators = ({
     ctx.restore();
   };
 
-  const strokeMarker = (color: string, width: number) => {
+  const arrow = (offset: Vec.Value, color: string) => {
+    ctx.rotate(Math.atan2(offset.y, offset.x));
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(0, -5);
+    ctx.lineTo(0, 5);
+    ctx.closePath();
     ctx.strokeStyle = '#000';
     ctx.lineWidth = 6;
     ctx.stroke();
     ctx.strokeStyle = color;
-    ctx.lineWidth = width;
+    ctx.lineWidth = 2;
     ctx.stroke();
   };
 
-  const direction = (offset: Vec.Value, target: Contact) => {
+  const direction = ({
+    offset,
+    target,
+    targeted,
+  }: {
+    offset: Vec.Value;
+    target: Contact;
+    targeted: boolean;
+  }) => {
     const station = target.kind === 'station';
     const distance =
       Vec.distance(pose.position, target.position) - target.radius;
 
-    if (station && distance > replication.markerUnload) return;
+    if (station && !targeted && distance > replication.markerUnload) return;
 
-    const color = station ? colors.green[2] : colors.orange[2];
+    const normal = station ? colors.green[2] : colors.orange[2];
+    const color = targeted ? colors.violet[2] : normal;
     const dir = Vec.normalize(offset);
     const edge = radius / displayScale - 8;
     const text = formatIndicatorDistance(distance);
@@ -162,15 +184,11 @@ export const createMapIndicators = ({
     ctx.fillStyle = color;
     ctx.fillText(text, label.x, label.y);
     ctx.translate(dir.x * edge, dir.y * edge);
-    ctx.rotate(Math.atan2(offset.y, offset.x));
-
-    ctx.beginPath();
-    ctx.moveTo(5, 0);
-    ctx.lineTo(0, -5);
-    ctx.lineTo(0, 5);
-    ctx.closePath();
-    strokeMarker(color, 2);
+    arrow(offset, color);
     ctx.restore();
+
+    // Pointer coordinates are in canvas pixels, outside the scaled context.
+    return Vec.scale(dir, edge * displayScale, dir);
   };
 
   const pilot = () => {
@@ -198,7 +216,7 @@ export const createMapIndicators = ({
 
   // Draw above the pilot on final approach and at the rim beyond radar range.
   const mission = (offset: Vec.Value) => {
-    const limit = radius - 12 * displayScale;
+    const limit = radius - 8 * displayScale;
     const point =
       Vec.lengthSquared(offset) > limit * limit
         ? Vec.scale(Vec.normalize(offset), limit)
@@ -207,13 +225,7 @@ export const createMapIndicators = ({
     ctx.save();
     ctx.translate(point.x, point.y);
     ctx.scale(displayScale, displayScale);
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.lineTo(8, 0);
-    ctx.lineTo(0, 9);
-    ctx.lineTo(-8, 0);
-    ctx.closePath();
-    strokeMarker(colors.green[2], 3);
+    arrow(offset, colors.orange[2]);
     ctx.restore();
   };
 

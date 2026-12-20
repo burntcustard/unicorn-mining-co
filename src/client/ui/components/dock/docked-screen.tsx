@@ -11,7 +11,7 @@ export const DockedScreen = () => (
   >
     <header class="dock-header flex items-center justify-between">
       <div class="flex items-center gap-6">
-        <span class="dock-station-icon" />
+        <canvas class="dock-station-icon" width="96" height="96" />
         <div class="ui-heading-pair grid">
           <h1 class="text-lg uppercase" data-station />
           <span class="uppercase text-muted text-sm">Docked</span>
@@ -55,17 +55,26 @@ export const DockedScreen = () => (
       </div>
       <DockInspector />
     </div>
-    <footer class="dock-footer flex items-center justify-between text-muted text-sm">
-      <button commandfor="dock" command="--launch" class="ui-control uppercase">
-        <kbd>Esc</kbd>
-        <span data-back-label aria-live="polite">
-          Launch
-        </span>
-        <canvas class="dock-launch-icon ui-icon" />
-      </button>
-      <p class="ml-3 mr-auto" data-launch-unavailable hidden>
-        Unavailable - no ship
-      </p>
+    <footer class="dock-footer flex items-center justify-between gap-2 text-muted text-sm">
+      <div class="items-center flex-wrap gap-2">
+        <button
+          commandfor="dock"
+          command="--launch"
+          class="ui-control uppercase"
+        >
+          <kbd>Esc</kbd>
+          <span data-back-label aria-live="polite">
+            Launch
+          </span>
+          <canvas class="dock-launch-icon ui-icon" />
+        </button>
+        <p data-launch-unavailable hidden>
+          Unavailable - no ship
+        </p>
+        <p data-queue-notice hidden>
+          You’ll launch automatically.
+        </p>
+      </div>
       <div class="items-center gap-8 uppercase">
         <span class="ui-control">
           <span class="gap-1 flex items-center">

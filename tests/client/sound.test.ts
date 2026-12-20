@@ -184,6 +184,16 @@ assert.equal(lastVoice().destination.gain.value, 1, 'quiet remote effect cannot 
   assert.equal(context.sources.length, count + 4, 'nearby players all play the same gameplay effect, including on a shared object');
   assert.deepEqual(context.sources.slice(count).map(source => source.destination.gain.value), [1, .5, .25, .5], 'every gameplay effect applies ownership and offscreen attenuation');
 }
+{
+  const count = context.sources.length;
+  presentWorldSounds({ playerNumber: 1, view: { position: view.view, width: view.width, height: view.height }, sounds: [
+    { effect: 10, id: 42, by: 1, position: { x: 500, y: 500 } },
+    { effect: 10, id: 43, by: 2, position: { x: 500, y: 500 } },
+    { effect: 5, id: 42, by: 1, position: { x: 500, y: 500 } },
+  ] });
+  assert.deepEqual(context.sources.slice(count).map(source => source.destination.gain.value), [.2, .1, 1]);
+  assert.equal(context.sources[count].buffer, lastVoice().buffer);
+}
 const sourceCount = context.sources.length;
 updateThrusterSound(0);
 assert.equal(context.sources.length, sourceCount, 'idle thrusters create no voice');

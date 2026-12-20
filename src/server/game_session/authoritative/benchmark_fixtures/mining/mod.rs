@@ -448,15 +448,27 @@ impl MiningCase {
             id: ClientId(1),
             socket: socket.socket(),
         };
-        session.receive(&client, Control::Hello { player_id: None });
+        session.receive(&client, Control::Prepare { player_id: None });
         let index = session.sectors.start;
-        session.sectors[index].npcs.set_benchmark_miners(true);
-        let observer_ship = session.accounts.get(&1).unwrap().ship_id;
         let home = session.sectors[index]
             .regions
             .nearest_station(Vector::ZERO)
             .ok_or("no generated station")?;
         let home_id = session.sectors[index].regions.id_offset + i64::from(home.id);
+        // Keep the original observer position. It determines which rocks are
+        // streamed in before the miner launches, even when the observer is idle.
+        let account = session.accounts.get_mut(&1).unwrap();
+        let observer_ship = account.ship_id;
+        let (sin, cos) = 2.4_f64.sin_cos();
+        account.position = super::super::round_spawn(
+            home.position
+                .add_scaled(Vector::new(cos, sin), home.radius + 250.0),
+        );
+        let observer = account.hidden.as_mut().unwrap().model.craft_mut().unwrap();
+        observer.docked_to = None;
+        observer.object.position = account.position;
+        session.receive(&client, Control::Play);
+        session.sectors[index].npcs.set_benchmark_miners(true);
         let mut score = Evidence {
             launch_ok: true,
             ..Default::default()

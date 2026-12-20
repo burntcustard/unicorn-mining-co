@@ -422,6 +422,40 @@ fn a_delivery_raid_cuts_across_the_gate_approach_and_attacks_without_a_cargo_dem
 }
 
 #[test]
+fn a_docked_victim_escapes_once_while_another_ship_fights_the_pirate() {
+    let catalog = Arc::new(Catalog::load().unwrap());
+    let (mut fixture, mut npcs, courier) = encounter(&catalog);
+    let start = fixture.ship(courier).craft.object.position;
+    fixture.players[0].mission_raid = Some(start + Vector::new(3000.0, 0.0));
+    npcs.dispatch(fixture.context());
+    let greeting = npcs.drain_messages().next().unwrap();
+    assert!(greeting.text.contains(&fixture.players[0].display_name));
+
+    let pirate = &mut npcs.pirates.pirates[0];
+    let position = fixture.ship(pirate.ship_id).craft.object.position;
+    let defender = fixture.new_player(position + Vector::new(400.0, 0.0));
+    fixture.players[1].account = "defender".into();
+    pirate.aggressors.insert(fixture.players[1].observer_id);
+    fixture.ship_mut(courier).craft.docked_to = Some(pirate.state.home_id);
+
+    for tick in [1, 2, 300] {
+        fixture.running.world.tick = tick;
+        npcs.update(fixture.context());
+    }
+    let escaped =
+        catalog.pirate_dialog.escaped[0].replace("{player}", &fixture.players[0].display_name);
+    let messages: Vec<_> = npcs.drain_messages().collect();
+    let replies = messages.iter().filter(|m| m.text == escaped);
+    let cancellations = messages.iter().filter(|m| m.cargo_demand == Some(0));
+    assert_eq!(replies.count(), 1);
+    assert_eq!(cancellations.count(), 1);
+    assert_eq!(
+        npcs.pirates.pirates[0].state.input.target_id,
+        Some(defender)
+    );
+}
+
+#[test]
 fn a_delivery_raid_can_intercept_between_gates_without_a_station_to_launch_from() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let map = generate_sector_map(1, &catalog).unwrap();
@@ -607,14 +641,13 @@ fn pirates_launch_from_generated_stations_and_demand_cargo_privately() {
             .observer_range,
         SIGHT_RANGE
     );
-    assert_eq!(fixture.ship(pirate).craft.object.position, home.position);
-    assert_eq!(
-        fixture.ship(pirate).craft.launching,
-        catalog.simulation.flight.launch_duration
-    );
-    assert!(fixture.ship(pirate).craft.object.hostile);
+    let craft = &fixture.ship(pirate).craft;
+    let offset = catalog.station_specs[&home.definition_id].launch_offset;
+    assert!((craft.object.position.distance(home.position) - offset).abs() < 1e-9);
+    assert_eq!(craft.launching, catalog.simulation.flight.launch_duration);
+    assert!(craft.object.hostile);
     assert!(
-        matches!(fixture.ship(pirate).craft.cargo_contents.as_slice(), [CargoObject::Item(ammo)] if ammo.rounds.is_some())
+        matches!(craft.cargo_contents.as_slice(), [CargoObject::Item(ammo)] if ammo.rounds.is_some())
     );
 
     let craft = &mut fixture.ship_mut(pirate).craft;
@@ -624,11 +657,9 @@ fn pirates_launch_from_generated_stations_and_demand_cargo_privately() {
     assert_eq!(fixture.ship(pirate).npc_state, "Waiting");
     assert!(fixture.inputs.contains_key(&observer));
     let messages = npcs.drain_messages().collect::<Vec<_>>();
-    assert!(
-        messages
-            .iter()
-            .any(|message| message.recipient.is_none() && message.role == "hostile")
-    );
+    assert!(messages.iter().any(|message| message.recipient.is_none()
+        && message.role == "hostile"
+        && message.text.contains(&fixture.players[0].display_name)));
     assert!(
         messages
             .iter()

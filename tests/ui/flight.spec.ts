@@ -13,6 +13,8 @@ test('flight', async ({ page }) => {
     .locator('#profile-name')
     .fill('Pilot' + crypto.randomUUID().slice(0, 8));
   await keyboard.press('Enter');
+  await expect(page.locator('#dock [data-station]')).not.toBeEmpty();
+  await page.locator('[command="--launch"]').click();
   await expect(page.locator('.hud-panels')).toBeVisible();
 
   const telemetry = page.locator('.hud-telemetry');

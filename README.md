@@ -11,9 +11,14 @@ with **P** and Autoguns with **A**, then hold **Space** to fire when ready. Dock
 stations to sell cargo, refuel, repair, and buy equipment or a different hull.
 Your ship and progress are saved to your browser-linked account.
 
-Each station launches one ship every five seconds. Players and NPCs share
+New pilots start docked. Select **Launch** or press **Esc** to depart.
+Each station launches one ship every 2.5 seconds. Players and NPCs share
 the same queue. If you see **Launch queued**, your ship will leave
 automatically when it's your turn. Disconnecting gives up your place.
+
+Press **Tab** to expand the Mini Map. Drag to pan and use **+** or **-** to
+zoom. Click a station, portal, or other pilot to target it. Click empty space
+to clear the target.
 
 Open **Missions** at any station to accept jobs or manage **Current missions**.
 Each station offers up to seven jobs shared by all pilots. Taking a job removes
@@ -22,7 +27,7 @@ Every 10 minutes of world time, a new batch replaces all remaining offers.
 Jobs you’ve accepted keep their original deadlines.
 
 The newest job is tracked by default. Select **Track mission** to change which
-job the green radar diamond guides you toward. **Cancel mission** ends the
+job the orange Mini Map arrow guides you toward. **Cancel mission** ends the
 selected job immediately at any station, free of charge. The starting station
 offers mostly easy work and some medium jobs. Other stations can
 specialize in medium or hard work or offer several difficulties.
@@ -63,7 +68,7 @@ no gravity. If you fall behind, the pilot cuts thrust until you catch up.
 On hard missions, follow the transport through the Jump Gate to the
 neighboring sector. If you jump first and the transport is already approaching
 the gate, wait clear of the exit for it to follow. If you get separated, the
-green diamond guides you back to the transport. You get paid when it docks
+orange arrow guides you back to the transport. You get paid when it docks
 at the destination.
 A disabled transport can still be pushed into the docking bay. If the ship
 is destroyed the job fails, and even a full recovery of its gold pays less
@@ -83,7 +88,7 @@ to salvage if you can collect it.
 | Medium     | Kestrel   | Farthest local station, one pirate                    | One or two guards, possible turret                | 360$   |
 | Hard       | Kestrel   | One jump, two or three groups of two or three pirates | Two guards, two turrets and shields on every ship | 600$   |
 
-For a bounty, follow the green diamond to the marked asteroid field. The
+For a bounty, follow the orange arrow to the marked asteroid field. The
 pirate patrols between the rocks until they spot you. Destroy their ship
 to collect the bounty automatically.
 

@@ -21,6 +21,7 @@ use crate::utilities::seeded_random::SeededRandom;
 use crate::utilities::vector::Vector;
 
 pub(in crate::npc) struct WorldAccessState {
+    pub(super) blocked_exits: HashMap<i64, i64>,
     pub(in crate::npc) obstacles: HashMap<i64, ObstacleSnapshot>,
     pub(in crate::npc) obstacle_geometry: ObstacleGeometryCache,
     pub(in crate::npc) destroyed_pirates: HashMap<i64, ShipView>,
@@ -72,9 +73,10 @@ impl WorldAccess<'_, '_> {
         as_ship(self.live().entity(id)?)
     }
 
-    pub(in crate::npc) fn ship_name(&self, id: i64) -> Option<&str> {
-        self.live_ship(id)
-            .map(|ship| ship.craft.object.name.as_str())
+    pub(in crate::npc) fn speaker_name(&self, id: i64) -> Option<&str> {
+        self.live()
+            .entity(id)
+            .map(|entity| entity.model.object().name.as_str())
             .or_else(|| {
                 self.state
                     .destroyed_pirates
@@ -208,7 +210,7 @@ impl WorldAccess<'_, '_> {
         lines: &[String],
         substitutions: &[(&str, &str)],
     ) {
-        let Some(sender) = self.ship_name(id).map(str::to_owned) else {
+        let Some(sender) = self.speaker_name(id).map(str::to_owned) else {
             return;
         };
         let mut message = self.select_dialog(lines);

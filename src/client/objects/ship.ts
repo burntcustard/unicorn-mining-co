@@ -834,6 +834,8 @@ export class Ship extends Craft {
   }
 
   fly(forward: number, turn: number) {
+    if (turn && this.insideHangar()) turn = 0;
+
     this.forward = forward;
     this.turn = turn;
 
@@ -1085,7 +1087,7 @@ export class Ship extends Craft {
         );
         const direction = Vec.subtract(targetPosition, position);
 
-        if (module instanceof Weapon && !module.turret) {
+        if (module instanceof Weapon) {
           const speed = module.projectile.speed;
           const muzzleDistance = projectileMuzzleDistance(module);
           const distanceSquared =

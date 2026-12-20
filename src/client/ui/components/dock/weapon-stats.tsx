@@ -15,19 +15,31 @@ export const WeaponStats = ({ module }: ModuleDetails) => {
     <div class="flex items-center gap-12">
       {beam ? (
         <Stat
-          label={<abbr title="Damage per second">DPS</abbr>}
+          label={
+            <abbr tabindex="0" aria-label="Damage per second">
+              DPS
+            </abbr>
+          }
           value={moduleWeaponDps(module)}
         />
       ) : (
         <Stat label="Damage" value={weaponNumber(module.damage)} />
       )}
       <Stat
-        label={<abbr title="Rate of Fire">ROF</abbr>}
+        label={
+          <abbr tabindex="0" aria-label="Rate of fire">
+            ROF
+          </abbr>
+        }
         value={beam ? '∞' : `${weaponNumber(1 / module.fireInterval)}/s`}
       />
       {aoe > 0 && (
         <Stat
-          label={<abbr title="Area of Effect">AOE</abbr>}
+          label={
+            <abbr tabindex="0" aria-label="Area of effect">
+              AOE
+            </abbr>
+          }
           value={`${aoe} m`}
         />
       )}

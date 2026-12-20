@@ -883,6 +883,7 @@ mod tests {
         let EntityKind::Ship(ship) = &mut world.entity_mut(ship_id).unwrap().model else {
             panic!("player ship missing");
         };
+        ship.craft.docked_to = None;
         ship.craft.object.position = position;
         ship.craft.object.velocity = Vector::ZERO;
 
@@ -1014,6 +1015,7 @@ mod tests {
         let EntityKind::Ship(ship) = &mut world.entity_mut(ship_id).unwrap().model else {
             panic!("player ship missing");
         };
+        ship.craft.docked_to = None;
         ship.craft.object.position = position;
         ship.craft.object.velocity = Vector::ZERO;
         ship.craft.object.rotation = 0.75;

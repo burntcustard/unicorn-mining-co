@@ -37,7 +37,15 @@ impl SectorNpcs {
         {
             let now = access.tick() as f64 * catalog.simulation.simulation_step;
             for miner in miners {
-                miner.observe_mining_events(now, &access, events);
+                let thieves = miner.observe_mining_events(now, &access, events);
+                if thieves
+                    .into_iter()
+                    .rev()
+                    .any(|by| access.call_out(miner.ship_id, by, &catalog.miner_dialog.stolen))
+                {
+                    // A single pass can scoop up several pieces of the same seam.
+                    miner.complain_after = now + 10.0;
+                }
             }
         }
     }
@@ -82,6 +90,20 @@ impl SectorNpcs {
 }
 
 impl WorldAccess<'_, '_> {
+    pub(super) fn call_out(&mut self, sender: i64, by: i64, lines: &[String]) -> bool {
+        let Some(player) = self
+            .world
+            .players
+            .iter()
+            .find(|player| player.observer_id == by && player.connected && player.in_sector)
+        else {
+            return false;
+        };
+        let name = player.display_name.clone();
+        self.say(sender, "friendly", lines, &[("{player}", &name)]);
+        true
+    }
+
     pub(super) fn queue_cargo_demand(&mut self, id: i64, victim: &PilotId, active: bool) {
         let victim = match victim {
             PilotId::Miner(ship) => {
@@ -93,7 +115,7 @@ impl WorldAccess<'_, '_> {
             }
             PilotId::Account(account) => account,
         };
-        if let Some(sender) = self.ship_name(id).map(str::to_owned)
+        if let Some(sender) = self.speaker_name(id).map(str::to_owned)
             && self
                 .world
                 .players
@@ -107,15 +129,6 @@ impl WorldAccess<'_, '_> {
                 text: String::new(),
                 cargo_demand: Some(if active { id } else { 0 }),
             });
-        }
-    }
-
-    pub(super) fn warn_of_attack(&mut self, id: i64, victim: &PilotId, lines: &[String]) {
-        self.say(id, "hostile", lines, &[]);
-        if let PilotId::Miner(ship) = victim
-            && let Some(miner) = self.miner_mut(*ship)
-        {
-            miner.receive_attack_warning(id);
         }
     }
 }

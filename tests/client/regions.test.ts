@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { rolldown } from 'rolldown';
+import { regionGeneration } from '../../src/specs/region-generation';
 
 const bundle = await rolldown({
   input: 'regions',
@@ -65,6 +66,23 @@ assert.notDeepEqual(
   first,
 );
 
+// The Meridian rounds up from the preceding cell onto the region boundary.
+const boundary = generateRegion({
+  worldSeed: 728,
+  region: Vec.create(-8, -10),
+});
+
+const meridian = boundary.stations[0];
+
+assert.equal(meridian.definitionId, 'meridian-8');
+assert.equal(meridian.position.y, -20000);
+assert(boundary.asteroids.length);
+assert(
+  boundary.asteroids.every(
+    (rock) => Vec.distance(rock.position, meridian.position) >= 600 + 220,
+  ),
+);
+
 const nearbyDescriptions = [4, 5, 6].flatMap((x) =>
   [-1, 0, 1].map((y) =>
     generateRegion({ worldSeed: 25, region: Vec.create(x, y) }),
@@ -88,13 +106,20 @@ nearbyAsteroids.forEach((asteroid, index) => {
         `generated asteroids ${asteroid.id} and ${other.id} have room to move`,
       ),
     );
-  nearbyObstacles.forEach((other) =>
+
+  nearbyObstacles.forEach((other) => {
+    const clearance =
+      other.type === 'wreck'
+        ? other.radius + asteroidSpacing + asteroid.radius
+        : other.definitionId === 'rock-haven'
+          ? regionGeneration.rockHavenClearance + asteroid.radius
+          : regionGeneration.stationAsteroidDistance;
+
     assert(
-      Vec.distance(asteroid.position, other.position) >=
-        asteroid.radius + other.radius + asteroidSpacing,
+      Vec.distance(asteroid.position, other.position) >= clearance,
       `generated asteroid ${asteroid.id} clears station or wreck ${other.id}`,
-    ),
-  );
+    );
+  });
 });
 
 const manager = new RegionManager({ worldSeed: 25 });

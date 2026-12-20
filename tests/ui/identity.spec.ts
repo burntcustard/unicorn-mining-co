@@ -74,6 +74,10 @@ test('identity', async ({ page }) => {
   await expect(response).toBeOK();
   expect((await response.json())[0]).toBe(displayName);
 
+  await expect(page.locator('#dock')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dock')).not.toBeAttached();
+
   // Repeating a held Escape must leave the resume menu open.
   await page.keyboard.down('Escape');
   await page.keyboard.down('Escape');

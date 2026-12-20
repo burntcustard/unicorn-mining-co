@@ -114,7 +114,7 @@ impl Manager {
                     npc.state.spawned_at,
                     catalog,
                     environment,
-                    &catalog.pirate_dialog.attack,
+                    player.observer_id,
                 );
                 intercepted.push(player.observer_id);
             } else {
@@ -177,8 +177,7 @@ impl Manager {
             npc.aggressors.insert(by);
             npc.state.think_after = 0.0;
             if npc.collecting() || !npc.attacking() {
-                let lines = npc.retaliation_dialog(source.observer_id, catalog, environment);
-                npc.begin_attack(now, catalog, environment, lines);
+                npc.begin_attack(now, catalog, environment, source.observer_id);
             }
         }
     }

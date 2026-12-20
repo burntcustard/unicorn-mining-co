@@ -2,6 +2,7 @@ import { createMapIndicators, mapLabelSize } from './indicators';
 import { colors } from '../../specs/colors';
 import { senderColor } from './sender-color';
 import { type Ship } from '../objects/ship';
+import { type GameObject } from '../objects/game-object';
 import { type Pose } from '../types';
 import { type MapMarker } from '../protocol/network';
 import { replication } from '../../specs/replication';
@@ -9,6 +10,7 @@ import { withAlpha } from '../utilities/color';
 import * as Vec from '../utilities/vector';
 
 export const mapRange = replication.entityUnload * 8;
+export const isShipMarker = (marker: MapMarker) => marker.kind === 'ship';
 
 /**
  * Render a sector viewport from field descriptions and lightweight contacts.
@@ -19,6 +21,8 @@ export const renderSectorMap = ({
   poses,
   mapCenter,
   mapMarkers,
+  target,
+  pointer,
   nextPortal,
   waypoint: missionWaypoint,
   route,
@@ -32,6 +36,8 @@ export const renderSectorMap = ({
   poses: Map<number, Pose>;
   mapCenter: Vec.Value;
   mapMarkers: MapMarker[];
+  target?: GameObject | MapMarker;
+  pointer?: Vec.Value;
   nextPortal?: MapMarker;
   waypoint?: Vec.Value;
   route?: Vec.Value[];
@@ -117,32 +123,50 @@ export const renderSectorMap = ({
 
   if (route) markers.route(route, offset);
 
+  let pointed: MapMarker | undefined;
+  let nearest = (iconRadius + 5 * displayScale) ** 2;
+
   mapMarkers.forEach((marker) => {
     if (
       marker.kind === 'field' ||
-      (marker.kind === 'ship' && (marker.definitionId || marker.id === ship.id))
+      (isShipMarker(marker) && (marker.definitionId || marker.id === ship.id))
     ) {
       return;
     }
-
-    const contact = marker.kind === 'ship' ? poses.get(marker.id) : undefined;
-    const position = offset(contact?.position || marker.position);
 
     const waypoint = marker.id === nextPortal?.id;
+    const targeted = !waypoint && marker.id === target?.id;
+    const contact = targeted ? target : marker;
+    const pose = isShipMarker(marker) ? poses.get(marker.id) : undefined;
+    const position = offset(pose?.position || contact.position);
 
-    if (
-      (waypoint || marker.kind === 'station') &&
+    const atRim =
+      (waypoint || targeted || marker.kind === 'station') &&
       Vec.lengthSquared(position) >
-        (298 + (waypoint ? 0 : 10 * displayScale)) ** 2
-    ) {
-      markers.direction(position, marker);
-      return;
+        (298 + (waypoint ? 0 : 10 * displayScale)) ** 2;
+    const point = atRim
+      ? markers.direction({ offset: position, target: contact, targeted })
+      : position;
+
+    if (pointer && point) {
+      const distance = Vec.distanceSquared(pointer, point);
+
+      if (distance <= nearest) {
+        nearest = distance;
+        pointed = marker;
+      }
     }
+
+    if (atRim) return;
 
     ctx.save();
     ctx.translate(position.x, position.y);
 
-    if (marker.kind === 'ship') {
+    if (waypoint || targeted) {
+      markers.highlight(waypoint ? colors.orange[2] : colors.violet[2]);
+    }
+
+    if (isShipMarker(marker)) {
       markers.contact(marker.color);
       label(
         marker.name,
@@ -150,7 +174,6 @@ export const renderSectorMap = ({
         senderColor(marker.senderRole || ''),
       );
     } else {
-      if (waypoint) markers.highlight(colors.orange[2]);
       markers.landmark(marker);
 
       if (marker.kind === 'station') {
@@ -195,4 +218,5 @@ export const renderSectorMap = ({
   if (missionWaypoint) markers.mission(offset(missionWaypoint));
 
   ctx.restore();
+  return pointed;
 };

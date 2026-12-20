@@ -114,7 +114,8 @@
     overflow: auto;
   }
 
-  .ui-card {
+  .ui-card,
+  abbr[aria-label]::after {
     padding: 16px;
     border: 2px solid var(--ui-line);
     background: var(--ui-panel);
@@ -408,6 +409,30 @@
     color: #eef;
     white-space: pre;
     pointer-events: none;
+  }
+
+  /* For now, we accept that the tooltip itself can't be hovered or dismissed with Escape. */
+  abbr[aria-label] {
+    position: relative;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+
+    &:is(:hover, :focus-visible)::after {
+      content: attr(aria-label);
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 0;
+      z-index: 10;
+      width: max-content;
+      max-width: 16rem;
+      padding: 8px 12px;
+      color: #eef;
+      background: #222;
+      font-family: system-ui, sans-serif;
+      line-height: 1.5;
+      text-transform: none;
+      pointer-events: none;
+    }
   }
 
   .ui-icon > svg {

@@ -19,6 +19,8 @@ pub struct Station {
     pub ships_for_sale: Vec<ShipOffer>,
     pub local_movement_radius: f64,
     pub docking_bays: Vec<f64>,
+    pub bay_back: f64,
+    pub launch_offset: f64,
     pub z_index: i32,
     module_sellers: HashMap<i64, i64>,
     pub(crate) marker_replication: Option<Box<EntityReplication>>,
@@ -78,6 +80,8 @@ impl Station {
             ships_for_sale: spec.ships_for_sale.clone(),
             local_movement_radius: spec.local_movement_radius,
             docking_bays: spec.docking_bays.clone(),
+            bay_back: spec.bay_back,
+            launch_offset: spec.launch_offset,
             z_index: spec.z_index,
             module_sellers: HashMap::new(),
             marker_replication: None,
@@ -94,6 +98,7 @@ impl Station {
             object.spin,
             self.local_movement_radius,
         );
+        parent.bay_back = self.bay_back;
         parent.dead = object.dead;
         parent
     }

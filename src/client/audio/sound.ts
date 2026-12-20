@@ -9,6 +9,7 @@ import wormholeIn from '../../specs/sounds/wormhole-in';
 import wormholeOut from '../../specs/sounds/wormhole-out';
 import jumpGateOpen from '../../specs/sounds/jump-gate-open';
 import mainMenuClose from '../../specs/sounds/main-menu-close';
+import notificationDismiss from '../../specs/sounds/notification-dismiss';
 import mainMenuOpen from '../../specs/sounds/main-menu-open';
 import chatMessage from '../../specs/sounds/chat-message';
 import autogunFire from '../../specs/sounds/autogun-fire';
@@ -100,6 +101,7 @@ const effects = [
   ['wormhole-out', wormholeOut],
   ['jump-gate-open', jumpGateOpen],
   ['main-menu-close', mainMenuClose],
+  ['notification-dismiss', notificationDismiss],
   ['main-menu-open', mainMenuOpen],
   ['chat-message', chatMessage],
   ['autogun-fire', autogunFire],

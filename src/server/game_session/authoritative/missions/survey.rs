@@ -465,6 +465,7 @@ mod tests {
             (*scanned, coverage.percent())
         };
         let ship = world.entity_mut(id).and_then(ship_mut).unwrap();
+        ship.craft.docked_to = None;
         ship.craft.object.position = center;
         ship.craft.object.rotation = 0.0;
         assert!(!scan(sector, id, center, &mut job));

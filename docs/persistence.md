@@ -162,6 +162,12 @@ applies when a station is created.
 The server checks the saved seed against `WORLD_SEED` and compares a digest of
 sector generation settings, sector names and shuffle count, region generation
 settings, region size, and ordered item IDs. A mismatch requires a fresh world.
+The region settings include station weights, Rock Haven placement and asteroid
+clearance. Worlds created before the station clearance change need a fresh
+database. Corral and Meridian stations keep asteroid centers at least 820 m
+away, covering the 600 m local movement radius and the largest possible
+asteroid radius of 220 m. Rock Haven allows asteroids inside that circle
+while keeping their edges at least 350 m from the station center.
 
 A new item fits the existing tables. Appending its ID changes the digest and
 requires a fresh world unless a migration explicitly supports the previous

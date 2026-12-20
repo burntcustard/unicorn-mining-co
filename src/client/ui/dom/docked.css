@@ -39,9 +39,9 @@
     }
   }
 
-  .dock-station-icon > svg {
-    color: var(--ui-accent);
-    display: block;
+  .dock-station-icon {
+    width: 48px;
+    height: 48px;
   }
 
   .dock-summary {
@@ -490,7 +490,7 @@
       flex-direction: column;
     }
 
-    .dock-footer > div {
+    .dock-footer > div:last-child {
       display: none;
     }
   }
@@ -565,7 +565,7 @@
     margin-inline-start: auto;
   }
 
-  .dock-trade-row[aria-disabled='true'] .dock-trade-price {
+  .dock-trade-row[aria-disabled='true'] .dock-trade-price:not(.text-red) {
     opacity: 0.3;
   }
 }

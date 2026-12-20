@@ -1,15 +1,19 @@
 import type { DialogSpec } from './types';
 
 export const pirateDialog = {
-  cargoDemand: ["Give me all your cargo or I'll open fire."],
-  cargoReDemand: ["Give that back or I'll open fire."],
+  cargoDemand: ['Drop all your cargo, {player}, or I fire!'],
+  cargoReDemand: ["Give that back, {player}, or I'll open fire."],
   lootStolen: ['Hey, that was my haul!'],
   cargoFull: ["That's all I can carry. Lucky you."],
   successfulHaul: [
-    "Pleasure doing business with you {player_name}. I'll see myself out.",
+    "Pleasure doing business with you, {player}. I'll see myself out.",
   ],
   countdown: ['{seconds}'],
   countdownEnd: ['...'],
+  intercept: [
+    "I've got you in my sights, {player}!",
+    'Nowhere to hide, {player}!',
+  ],
   attack: [
     "Looks like I'm taking those items by force",
     "I'll be taking your cargo by force then",
@@ -22,7 +26,7 @@ export const pirateDialog = {
   search: ['I heard reports of mining in this area...'],
   lostPlayer: ['Where did you go?'],
   searchExpired: ['I guess they left'],
-  escaped: ["You've gotten away this time {player}"],
+  escaped: ['You got away this time, {player}!'],
   stranded: ["Oh no, I'm stuck!"],
   defeat: ["You win this time {player}, I'm leaving!"],
   destroyed: ['AHH!'],

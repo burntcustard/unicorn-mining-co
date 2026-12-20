@@ -4,14 +4,12 @@ impl AuthoritativeSession {
     pub(super) fn create_account(&mut self, now: Instant) -> Option<i64> {
         let player_number = self.next_player_number;
         let sector = self.sectors.start;
-        let nearest = self.sectors[sector].regions.nearest_station(Vector::ZERO);
-        let (position, radius) = nearest.map_or((Vector::ZERO, 0.0), |station| {
-            (station.position, station.radius)
-        });
-        let (sin, cos) = (player_number as f64 * 2.4).sin_cos();
-        let position = round_spawn(position.add_scaled(Vector::new(cos, sin), radius + 250.0));
-        let definition = "mustang".to_owned();
-        let ship_id = self.spawn_ship(sector, player_number, &definition, position, 0.0, None)?;
+        let regions = &mut self.sectors[sector].regions;
+        let station = regions.nearest_station(Vector::ZERO);
+        let position = station.as_ref().map_or(Vector::ZERO, |home| home.position);
+        let docked_to = station.map(|home| regions.id_offset + i64::from(home.id));
+        let ship_id =
+            self.spawn_ship(sector, player_number, "mustang", position, 0.0, docked_to)?;
         let hidden = self.sectors[sector].running.world.remove_entity(ship_id)?;
         let player_id = uuid::Uuid::new_v4().to_string();
         self.next_player_number += 1;
@@ -25,7 +23,7 @@ impl AuthoritativeSession {
         Some(player_number)
     }
 
-    pub(super) fn spawn_ship(
+    fn spawn_ship(
         &mut self,
         sector: usize,
         player_number: i64,

@@ -112,6 +112,10 @@ export const createSaves = () => {
     } finally {
       verify.disabled = false;
       input.readOnly = false;
+
+      // Disabling the focused submit button can leave keyboard navigation
+      // without a starting point after a failed verification.
+      if (document.activeElement === document.body) verify.focus();
     }
   };
 

@@ -1,16 +1,18 @@
 import { game } from '../game';
 import { Craft } from '../objects/craft';
-import { type GameObject } from '../objects/game-object';
+import { GameObject } from '../objects/game-object';
+import { type MapMarker } from '../protocol/network';
 import * as Vec from '../utilities/vector';
 import { renderingLayers } from '../../specs/rendering-layers';
 import { renderLandmarkIcon } from './landmark-icon';
+import { shipContactPath } from './indicators';
 
 /**
  * Render landmarks as map symbols and other targets with their actual artwork.
  */
 export const renderTargetPreview = (
   canvas: HTMLCanvasElement,
-  target: GameObject,
+  target: GameObject | MapMarker,
 ) => {
   canvas.width = 128;
   canvas.height = 144;
@@ -22,6 +24,13 @@ export const renderTargetPreview = (
   ctx.lineJoin = 'round';
 
   if (renderLandmarkIcon({ ctx, object: target, radius: 48 })) return;
+
+  if (!(target instanceof GameObject)) {
+    shipContactPath(ctx, 48);
+    ctx.fillStyle = target.color;
+    ctx.fill();
+    return;
+  }
 
   const scale = 48 / Math.max(target.radius, 1);
   const previousContext = game.ctx;

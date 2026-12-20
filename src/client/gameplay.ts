@@ -127,7 +127,7 @@ const presentItemPickup = ({
 };
 
 const updateTargetInput = () => {
-  const targetId = targeting.target?.id;
+  const targetId = targeting.targetObject?.id;
 
   if (playerInput.targetId === targetId) return;
   playerInput.targetId = targetId;
@@ -136,6 +136,10 @@ const updateTargetInput = () => {
 
 const hud = createHud({
   onMapView: (position) => network.sectorMap(position),
+  onMapTarget: (marker) => {
+    targeting.targetMarker(marker);
+    updateTargetInput();
+  },
   onToggle: (Type) => {
     if (
       ui.current ||
@@ -651,7 +655,16 @@ const gameLoop = GameLoop({
       ctx.restore();
     }
 
-    const visibleSprites = activeSprites.filter((object) => {
+    const outsideHangars = activeSprites.filter((object) => {
+      if (!(object instanceof Ship)) return true;
+
+      const prediction = predicted.entities.get(object.id);
+      const ship = prediction instanceof Ship ? prediction : object;
+
+      return !ship.insideHangar(remotePoses.get(ship.id)?.position);
+    });
+
+    const visibleSprites = outsideHangars.filter((object) => {
       // Moving craft can project beams beyond their hull. An unfitted station
       // only extends as far as its orbital guide and docking glow.
       if (
@@ -714,7 +727,7 @@ const gameLoop = GameLoop({
           : craft;
       });
 
-    const lightObjects = activeSprites.map((object) => {
+    const lightObjects = outsideHangars.map((object) => {
       const prediction = predicted.entities.get(object.id);
 
       return prediction && prediction.constructor === object.constructor
@@ -808,7 +821,7 @@ const gameLoop = GameLoop({
 
     renderDebug({
       game,
-      sprites: activeSprites,
+      sprites: outsideHangars,
       ship: renderedShip,
       poses: remotePoses,
     });
@@ -818,7 +831,8 @@ const gameLoop = GameLoop({
     // @endif
 
     syncDockedUi({
-      ship: renderedShip,
+      ship: player.ship,
+      confirmedDock: network.confirmedDock(player.ship.id),
       available: Boolean(
         !observedShip &&
         game.uiVisible &&
@@ -854,7 +868,8 @@ const gameLoop = GameLoop({
 
       targeting.update({
         game: view,
-        objects: activeSprites,
+        objects: outsideHangars,
+        mapMarkers: network.mapMarkers,
         poses: remotePoses,
         ship: renderedShip,
         pointer: worldPointer(),
@@ -918,7 +933,7 @@ const gameLoop = GameLoop({
           .translate(focus.x - camera.x, focus.y - camera.y)
           .scale(zoom, zoom)
           .translate(-focus.x, -focus.y);
-        const target = targeting.target;
+        const target = targeting.targetObject;
 
         return {
           frameTime,
@@ -944,7 +959,7 @@ const gameLoop = GameLoop({
     }
 
     chat.update(
-      targeting.target,
+      targeting.targetObject,
       gameStarted && !ui.current && network.connected,
     );
 
@@ -1059,7 +1074,13 @@ const leaveWorld = () => {
   sectorMap = undefined;
   hud.setShown(false);
   chat.update(undefined, false);
-  syncDockedUi({ ship: player.ship, available: false });
+
+  syncDockedUi({
+    ship: player.ship,
+    available: false,
+    confirmedDock: undefined,
+  });
+
   targeting.clear();
   playerInput.targetId = undefined;
   recentPickups.clear();

@@ -53,7 +53,7 @@ export async function dock(shipType: ShipId = 'mustang') {
     hangarState.busy = false;
   });
 
-  syncDockedUi({ ship, available: true });
+  syncDockedUi({ ship, available: true, confirmedDock: station.id });
   await preloadDockedUi();
   return station;
 }

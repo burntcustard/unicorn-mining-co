@@ -469,6 +469,11 @@ impl Ship {
     }
 
     pub fn fly(&mut self, forward: f64, turn: f64) {
+        let turn = if turn != 0.0 && self.craft.inside_hangar() {
+            0.0
+        } else {
+            turn
+        };
         self.forward = forward;
         self.turn = turn;
         let launch = self.launch_throttle();

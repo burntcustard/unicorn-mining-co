@@ -20,7 +20,9 @@ pub use craft::{
     Booster, CargoGeometry, CargoStock, Deployment, DrillTip, HullSegment, InitialModule,
     ModelPart, Module, MountPoint, Projectile, ProjectileExplosion, Ship, ShipOffer, Station,
 };
-pub use npc::{Collector, CollectorDialog, Marauder, Miner, NpcMovement, Pirate, PirateDialog};
+pub use npc::{
+    Collector, CollectorDialog, Marauder, Miner, MinerDialog, NpcMovement, Pirate, PirateDialog,
+};
 pub use objects::{Item, JumpGate, JumpGateDialog, NavBeacon, Portal, Wormhole};
 pub use protocol::{BinaryFields, Protocol};
 pub use simulation::{
@@ -59,6 +61,7 @@ pub struct Catalog {
     pub pirate_spec: Pirate,
     pub collector_spec: Collector,
     pub collector_dialog: CollectorDialog,
+    pub miner_dialog: MinerDialog,
     pub jump_gate_dialog: JumpGateDialog,
     pub pirate_dialog: PirateDialog,
     pub station_module_ids: Vec<String>,

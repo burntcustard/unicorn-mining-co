@@ -1,28 +1,19 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
-const cwd = fileURLToPath(new URL('..', import.meta.url));
+function run(command: string, ...args: string[]) {
+  const { error, status } = spawnSync(command, args, { stdio: 'inherit' });
 
-const build = spawn(process.execPath, ['scripts/build-server.ts'], {
-  cwd,
-  stdio: 'inherit',
-});
+  if (error) throw error;
 
-const [buildCode] = await once(build, 'exit');
+  if (status !== 0) process.exit(status ?? 1);
+}
 
-if (buildCode !== 0) process.exit(buildCode ?? 1);
+const dev = './bin/local-dev/server';
+const server = existsSync(dev) ? dev : './bin/server';
 
-const child = spawn('./bin/server', ['--reset-world'], {
-  cwd,
-  env: {
-    ...process.env,
-    APP_ENV: 'development',
-    NODE_ENV: 'development',
-  },
-  stdio: 'inherit',
-});
+if (!existsSync(server)) run(process.execPath, 'scripts/build-server.ts');
 
-const [code] = await once(child, 'exit');
-
-process.exitCode = code ?? 1;
+process.env.APP_ENV = 'development';
+process.env.NODE_ENV = 'development';
+run(server, '--reset-world');

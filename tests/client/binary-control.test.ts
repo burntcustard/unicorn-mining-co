@@ -293,6 +293,15 @@ for (const targetId of [NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
 
 for (const message of [
   {
+    type: 'sounds' as const,
+    sounds: [5, 10].map((effect) => ({
+      effect,
+      id: 42,
+      by: 7,
+      position: Vec.create(10, 20),
+    })),
+  },
+  {
     type: 'chat' as const,
     channel: 1,
     senderRole: 'user',

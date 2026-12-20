@@ -201,13 +201,11 @@ pub trait PirateEnvironment {
     fn set_input(&mut self, observer: i64, input: Input);
     fn set_state(&mut self, ship: i64, activity: Activity);
     fn cargo_demand(&mut self, ship: i64, victim: &PilotId, active: bool);
-    fn announce_cargo_demand(&mut self, ship: i64, victim: &PilotId, lines: &[String]) {
-        self.say(ship, lines, &[]);
-        self.cargo_demand(ship, victim, true);
+    fn announce_cargo_demand(&mut self, ship: i64, victim: &PilotView, lines: &[String]) {
+        self.say(ship, lines, &[("{player}", &victim.display_name)]);
+        self.cargo_demand(ship, &victim.identity, true);
     }
-    fn announce_attack(&mut self, ship: i64, _victim: &PilotId, lines: &[String]) {
-        self.say(ship, lines, &[]);
-    }
+    fn warn_of_attack(&mut self, _ship: i64, _victim: &PilotId) {}
     fn release_cargo(&mut self, ship: i64) -> bool;
     fn sell_cargo(&mut self, ship: i64, credits: &mut f64, exclude: Option<i64>);
     fn say(&mut self, ship: i64, lines: &[String], replacements: &[(&str, &str)]);
@@ -287,25 +285,6 @@ impl Pirate {
                 .is_some_and(|ship| !ship.dead && !ship.docked)
     }
 
-    pub(super) fn retaliation_dialog<'a>(
-        &self,
-        attacker: i64,
-        catalog: &'a Catalog,
-        environment: &impl PirateEnvironment,
-    ) -> &'a [String] {
-        let dialog = &catalog.pirate_dialog;
-        if !self.collecting() {
-            &dialog.attack
-        } else if environment
-            .pilot(&self.victim)
-            .is_some_and(|victim| victim.observer_id == attacker)
-        {
-            &dialog.broken_truce
-        } else {
-            &dialog.defend_loot
-        }
-    }
-
     fn begin_collection(&mut self, now: f64, catalog: &Catalog) {
         let state = &mut self.state;
         state.re_demand_after = 0.0;
@@ -325,8 +304,25 @@ impl Pirate {
         now: f64,
         catalog: &Catalog,
         environment: &mut impl PirateEnvironment,
-        lines: &[String],
+        opponent: i64,
     ) {
+        let dialog = &catalog.pirate_dialog;
+        let target = environment
+            .pilot(&self.victim)
+            .filter(|pilot| pilot.observer_id == opponent);
+        let lines = if self.collecting() {
+            if target.is_some() {
+                &dialog.broken_truce
+            } else {
+                &dialog.defend_loot
+            }
+        } else if target.is_some()
+            && (self.state.bounty || self.state.activity == Activity::Pursuing)
+        {
+            &dialog.intercept
+        } else {
+            &dialog.attack
+        };
         let state = &mut self.state;
         state.re_demand_after = 0.0;
         if state.activity != Activity::Stranded {
@@ -338,7 +334,9 @@ impl Pirate {
         state.countdown = -1;
         state.input.fire = false;
         environment.set_state(self.ship_id, state.activity);
-        environment.announce_attack(self.ship_id, &self.victim, lines);
+        let name = target.as_ref().map_or("", |pilot| &pilot.display_name);
+        environment.say(self.ship_id, lines, &[("{player}", name)]);
+        environment.warn_of_attack(self.ship_id, &self.victim);
     }
 
     fn update_attack(&mut self, now: f64, catalog: &Catalog, environment: &impl PirateEnvironment) {
@@ -391,7 +389,7 @@ impl Pirate {
             state.warned_at = state.re_demand_after + rules.re_demand_delay - rules.demand_delay;
             state.re_demand_after = 0.0;
             state.countdown = rules.countdown_from + 1;
-            environment.announce_cargo_demand(self.ship_id, &self.victim, &dialog.cargo_re_demand);
+            environment.announce_cargo_demand(self.ship_id, victim, &dialog.cargo_re_demand);
         }
         let elapsed = now - state.warned_at + 1e-9;
         let remaining =
@@ -411,7 +409,7 @@ impl Pirate {
         }
         if elapsed >= end + rules.countdown_pause && state.countdown == 0 {
             self.aggressors.insert(victim.observer_id);
-            self.begin_attack(now, catalog, environment, &dialog.attack);
+            self.begin_attack(now, catalog, environment, victim.observer_id);
         }
     }
 
@@ -438,6 +436,9 @@ impl Pirate {
             self.state.think_after = 0.0;
             if victim {
                 environment.cargo_demand(self.ship_id, &self.victim, false);
+                // Keep the pilot for the encounter cooldown, but release the ship
+                // even if another attacker keeps this pirate in combat.
+                self.state.victim_ship_id = 0;
                 self.state.victim_visible = false;
                 self.loot.clear();
                 self.state.collect_after = 0.0;
@@ -669,7 +670,11 @@ impl Pirate {
             self.state.collect_after = 0.0;
             self.state.think_after = 0.0;
         }
-        let mut victim = environment.pilot(&self.victim);
+        let mut victim = if self.state.victim_ship_id == 0 {
+            None
+        } else {
+            environment.pilot(&self.victim)
+        };
         if let Some(victim) = &mut victim {
             if now + 1e-9 >= self.state.think_after {
                 self.observe(&ship, victim, now, catalog, environment);
@@ -836,7 +841,7 @@ impl Pirate {
             state.countdown = rules.countdown_from + 1;
             state.following = false;
             state.think_after = 0.0;
-            environment.announce_cargo_demand(self.ship_id, &self.victim, &dialog.cargo_demand);
+            environment.announce_cargo_demand(self.ship_id, victim, &dialog.cargo_demand);
         }
     }
 
@@ -871,8 +876,7 @@ impl Pirate {
         if let Some(enemy) = &enemy
             && !self.attacking()
         {
-            let lines = self.retaliation_dialog(enemy.observer_id, catalog, environment);
-            self.begin_attack(now, catalog, environment, lines);
+            self.begin_attack(now, catalog, environment, enemy.observer_id);
         }
         let announcing = now + 1e-9 < self.state.attack_after;
         self.combat_dialog(enemy.is_some() && !announcing, now, catalog, environment);
@@ -961,7 +965,7 @@ impl Pirate {
             return input;
         } else if matches!(state.activity, Activity::Collecting | Activity::Returning) {
             input.autogun_active = false;
-            match self.loot_movement(ship, &victim.ship, catalog, environment) {
+            match self.loot_movement(ship, victim, catalog, environment) {
                 Some(movement) => movement,
                 None => {
                     input.cargo_hatch = pickup_hatch_in_range(
@@ -986,24 +990,24 @@ impl Pirate {
     fn loot_movement(
         &mut self,
         ship: &ShipView,
-        victim: &ShipView,
+        victim: &PilotView,
         catalog: &Catalog,
         environment: &mut impl PirateEnvironment,
     ) -> Option<Movement> {
         if self.state.activity == Activity::Collecting {
             let dialog = &catalog.pirate_dialog;
-            let (nearest, waiting) = self.select_loot(ship, victim, environment);
+            let (nearest, waiting) = self.select_loot(ship, &victim.ship, environment);
             if ship.cargo.len() >= ship.cargo_space {
                 environment.say(self.ship_id, &dialog.cargo_full, &[]);
             } else if let Some((id, item)) = nearest {
                 return Some(Movement::pickup(id, item.position, item.velocity));
-            } else if victim.releasing_cargo && waiting {
+            } else if victim.ship.releasing_cargo && waiting {
                 return None;
             } else if self.has_loot(ship) {
                 environment.say(
                     self.ship_id,
                     &dialog.successful_haul,
-                    &[("{player_name}", &victim.name)],
+                    &[("{player}", &victim.display_name)],
                 );
             }
             self.state.activity = Activity::Returning;

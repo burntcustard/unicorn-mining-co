@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { sectorGeometry } from '../../src/client/simulation/sector-generation';
 import {
+  generateFields,
   generateRegion,
   generateStations,
 } from '../../src/client/simulation/region-generation';
+import { regionGeneration } from '../../src/specs/region-generation';
 import {
   sectorNames,
   sectorNameShuffleCount,
@@ -93,6 +95,66 @@ const connected = (ids: string[], links: SectorMap['links']) => {
     world.sectors.some(({ id }) => !gateSectors.has(id)),
     'wormhole-only sectors can exist',
   );
+
+  const counts = new Map<string, number>();
+
+  for (const sector of world.sectors) {
+    const extent = sector.radiusX + 1;
+
+    const stations = generateStations({
+      worldSeed,
+      sector,
+      from: Vec.create(-extent, -extent),
+      to: Vec.create(extent, extent),
+    });
+
+    for (const { definitionId, position } of stations) {
+      counts.set(definitionId, (counts.get(definitionId) ?? 0) + 1);
+
+      if (definitionId !== 'rock-haven') continue;
+
+      const margin = regionGeneration.fieldSearchMargin;
+      const reach = Vec.create(margin, margin);
+
+      const fields = generateFields({
+        worldSeed,
+        sector,
+        from: Vec.subtract(position, reach),
+        to: Vec.add(position, reach),
+      });
+
+      assert(
+        fields.some(
+          (field) =>
+            Vec.distance(position, field.position) +
+              regionGeneration.rockHavenRadius <=
+            field.radius,
+        ),
+        'Rock Haven fits inside an accepted field',
+      );
+    }
+  }
+
+  const havens = counts.get('rock-haven') ?? 0;
+
+  assert(
+    havens >= world.sectors.length / 5 && havens <= world.sectors.length / 2,
+  );
+  const slot = ([...counts.values()].reduce((a, b) => a + b, 0) - havens) / 8;
+
+  for (const id of [
+    'corral-5',
+    'corral-6',
+    'meridian-6',
+    'meridian-8',
+    'meridian-10',
+    'meridian-12',
+  ]) {
+    const count = counts.get(id) ?? 0;
+    const expected = id.startsWith('corral') ? 2 * slot : slot;
+
+    assert(Math.abs(count - expected) < expected * 0.3, id);
+  }
 
   for (const { gateSites, wormholeSites } of world.sectors) {
     for (const { position, arrival } of [...gateSites, ...wormholeSites]) {

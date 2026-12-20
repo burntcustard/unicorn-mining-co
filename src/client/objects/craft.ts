@@ -652,13 +652,39 @@ export class Craft extends GameObject {
     );
   }
 
+  insideHangar(position = this.position) {
+    if (this.dockedTo) return true;
+
+    if (!this.launching) return false;
+
+    // A snapshot can arrive before local movement has attached the ship.
+    const stations = this.localMovementParent
+      ? [this.localMovementParent]
+      : (this.world?.entities.values() ?? game.crafts);
+
+    for (const station of stations) {
+      if (!station.bayBack) continue;
+
+      // Steering stays locked along the bay axis until the nose reaches the pad.
+      const gap = station.bayBack - Vec.distance(position, station.position);
+
+      if (gap > 0) {
+        return !this.segments.some(
+          (part) =>
+            part.hull &&
+            Array.isArray(part.points) &&
+            part.points.some(([x]) => x + part.localPosition.x >= gap),
+        );
+      }
+    }
+
+    return false;
+  }
+
   hitbox(collidingOnly = false) {
     this.updateFlightMode();
 
-    if (
-      this.transitTime ||
-      (this.dockedTo !== undefined && this.dockedTo !== 0)
-    ) {
+    if (this.transitTime || this.insideHangar()) {
       // Invalidate the geometry token so physics removes cached fixtures too.
       collisionCaches.delete(this);
 
@@ -963,6 +989,14 @@ export class Craft extends GameObject {
         bays.length === 1 ? 0 : Math.floor(this.random.next() * bays.length);
 
       this.face(station.rotation + bays[index]);
+
+      if (station.launchOffset) {
+        Vec.set(
+          this.position,
+          movePoint(station.position, this.rotation, station.launchOffset),
+        );
+      }
+
       this.spin = 0;
     }
 

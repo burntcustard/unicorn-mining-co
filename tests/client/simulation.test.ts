@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { emptyPlayerInput } from '../../src/client/protocol/input';
 import { simulationStep } from '../../src/specs/simulation';
+import { stationSpecsById } from '../../src/specs/stations';
 import { rolldown } from 'rolldown';
 
 const bundle = await rolldown({
@@ -863,29 +864,89 @@ assert.equal(
   'temporary movement cache cannot survive a tick or rollback',
 );
 
-// A timed launch must snap to either bay without turning that pose change into spin.
+// Fly through each rotating bay, then launch from it without turning the
+// instantaneous change of heading into spin.
+const bays = [...stationSpecsById].flatMap(([stationType, spec]) =>
+  spec.dockingBays.map((angle) => ({ stationType, angle })),
+);
+
 for (const rotation of [-2, 0, 0.7]) {
-  for (const angle of [0, Math.PI]) {
+  for (const { stationType, angle } of bays) {
     const launchWorld = createWorld({ seed: 25 });
 
     const station = addEntity(
       launchWorld,
       new Station({
         world: launchWorld,
-        stationType: 'corral-6',
+        stationType,
         rotation,
         spin: 0.05,
       }),
     );
 
     station.dockingBays = [angle];
+    const bearing = rotation + angle;
+
+    if (stationType.startsWith('meridian')) {
+      // Probe the two walls beside the pad and the clear space between them.
+      for (const offset of [-105, 0, 105]) {
+        const probe = createAsteroid(launchWorld, {
+          position: Vec.create(
+            station.bayBack * Math.cos(bearing) - offset * Math.sin(bearing),
+            station.bayBack * Math.sin(bearing) + offset * Math.cos(bearing),
+          ),
+          radius: 3,
+          radiusEven: 3,
+          pointCount: 6,
+        });
+
+        const contacts = detectCollisions({ entities: [station, probe] });
+
+        assert.equal(
+          contacts.some(({ collider }) => collider.physics),
+          offset !== 0,
+          `${station.name} bay ${angle} at offset ${offset}`,
+        );
+      }
+    }
+
     const ship = addEntity(
       launchWorld,
-      createPlayerShip(launchWorld, { playerNumber: 7 }),
+      createPlayerShip(launchWorld, {
+        playerNumber: 7,
+        position: Vec.scale(
+          Vec.create(Math.cos(bearing), Math.sin(bearing)),
+          500,
+        ),
+        rotation: bearing + Math.PI,
+      }),
     );
 
     addPlayer(launchWorld, { playerNumber: 7, shipId: ship.id });
-    ship.dockedTo = station.id;
+    const input = { ...emptyPlayerInput(), thrust: 1 };
+    const inputs = new Map([[7, input]]);
+
+    const flyThroughBay = () => {
+      const events = updateWorld({ world: launchWorld, inputs });
+
+      assert(
+        !events.some((event) => event.type === 'collision'),
+        `clear passage at ${station.name} bay ${angle}`,
+      );
+    };
+
+    for (let tick = 0; tick < 90 && !ship.dockedTo; tick++) {
+      flyThroughBay();
+    }
+
+    assert.equal(
+      ship.dockedTo,
+      station.id,
+      `enter ${station.name} bay at ${angle}`,
+    );
+
+    // Hold a turn from the launch command through the first visible tick.
+    input.turn = 1;
 
     updateWorld({
       world: launchWorld,
@@ -897,7 +958,7 @@ for (const rotation of [-2, 0, 0.7]) {
             changes: [
               {
                 offset: 1 / 60,
-                input: { ...emptyPlayerInput(), launch: true },
+                input: { ...input, launch: true },
               },
             ],
           },
@@ -911,17 +972,36 @@ for (const rotation of [-2, 0, 0.7]) {
     assert(Math.abs(Math.sin(ship.rotation - direction)) < 0.001);
     assert(Math.cos(ship.rotation - direction) > 0.99);
 
+    assert(ship.insideHangar());
+    assert.equal(ship.turn, 0);
+    assert.equal(ship.hitbox().length, 0);
+
     for (let tick = 0; tick < 150; tick++) {
-      updateWorld({
-        world: launchWorld,
-        inputs: new Map([[7, { ...emptyPlayerInput(), thrust: 1 }]]),
-      });
+      const hidden = ship.insideHangar();
+
+      flyThroughBay();
+
+      if (hidden) {
+        assert.equal(ship.turn, 0);
+        assert.equal(ship.spin, 0);
+      } else if (input.turn) {
+        assert(ship.launching > 0);
+        assert.equal(ship.turn, input.turn);
+        assert(ship.spin > 0);
+        input.turn = 0;
+      }
+
+      const inside =
+        Vec.distance(ship.position, station.position) + 20 < station.bayBack;
+
+      assert.equal(ship.insideHangar(), inside);
+      assert.equal(ship.hitbox().length === 0, inside);
     }
 
     assert(
       Vec.distance(ship.position, station.position) >
         station.localMovementRadius,
-      'ship leaves through the selected bay',
+      `leave ${station.name} bay at ${angle}`,
     );
     assert(Math.abs(ship.spin) < 0.1);
   }

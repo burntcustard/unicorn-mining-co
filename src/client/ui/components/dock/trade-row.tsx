@@ -23,6 +23,7 @@ export const TradeRow = ({
   const [entry, count] = row;
   const ship = player.ship;
   const selling = kind === 'cargo';
+  const unaffordable = !selling && player.credits < entry.price;
   const tradeAction = selling ? 'SELL' : buyLabel(entry.price, 'BUY');
   const delivery = selling ? readyDelivery(row) : undefined;
   const price = money(tradePrice(row));
@@ -42,9 +43,8 @@ export const TradeRow = ({
       aria-disabled={
         (!!row[2] && missionState.busy) ||
         !player.ships.length ||
-        (!selling &&
-          (ship.cargoContents.length >= ship.cargoSpace ||
-            player.credits < entry.price))
+        unaffordable ||
+        (!selling && ship.cargoContents.length >= ship.cargoSpace)
       }
     >
       <span
@@ -56,7 +56,9 @@ export const TradeRow = ({
       <small class="px-3 text-right dock-trade-supply grid">
         <span class="dock-row-text">{count.toLocaleString('en-US')}</span>
       </small>
-      <small class="px-3 text-right dock-trade-price grid">
+      <small
+        class={`px-3 text-right dock-trade-price grid${unaffordable ? ' text-red' : ''}`}
+      >
         <span class="dock-row-text">{price}</span>
       </small>
     </button>

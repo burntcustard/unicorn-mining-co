@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::npc::shared::approach_pickup::{PickupRequirement, continuing_pickup_pass};
 use crate::npc::shared::docking::DockingGuide;
@@ -239,6 +240,7 @@ pub struct Controller {
     pub observer_id: i64,
     pub state: State,
     pub(super) survey: SurveyMemory,
+    pub(in crate::npc) complain_after: f64,
     #[cfg(feature = "benchmark-fixtures")]
     pub decision: Option<(Vector, i64)>,
     #[cfg(feature = "benchmark-fixtures")]
@@ -325,7 +327,8 @@ impl Controller {
         now: f64,
         environment: &impl MinerEnvironment,
         events: &[SimulationEvent],
-    ) {
+    ) -> SmallVec<[i64; 2]> {
+        let mut thieves = SmallVec::new();
         for event in events {
             match *event {
                 SimulationEvent::DrillDamage {
@@ -413,7 +416,20 @@ impl Controller {
                     self.think_after = 0.0;
                 }
                 SimulationEvent::ItemCollected { item_id, by, .. } => {
-                    self.survey.released.remove(&item_id);
+                    let released = self.survey.released.remove(&item_id).is_some();
+                    // A hatch can collect the drop before it enters survey memory.
+                    if by != self.observer_id
+                        && now >= self.complain_after
+                        && (released
+                            || events.iter().any(|event| {
+                                matches!(event,
+                                    SimulationEvent::ItemMined { item_id: drop, by, .. }
+                                        if *drop == item_id && *by == self.observer_id
+                                )
+                            }))
+                    {
+                        thieves.push(by);
+                    }
                     if self.pickup_split.is_some_and(|split| split.item == item_id) {
                         self.pickup_split = None;
                     }
@@ -432,6 +448,7 @@ impl Controller {
                 _ => {}
             }
         }
+        thieves
     }
 
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]

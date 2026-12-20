@@ -737,7 +737,7 @@ pub fn encode_server_control(
         ServerControl::Sounds { sounds } => {
             writer.unsigned(sounds.len() as u64);
             for sound in sounds {
-                if sound.effect > 9
+                if sound.effect > 10
                     || sound.effect == 8
                     || sound.by < 0
                     || !sound.position.x.is_finite()

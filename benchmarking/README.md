@@ -225,6 +225,10 @@ launch. A miner heads home if the last nearby player leaves, sells any cargo,
 and retires on docking. The benchmark launches immediately and allows the same
 miner to leave again after five seconds in the hangar.
 
+The idle observer starts at the original flight position, 250 m beyond the
+station radius at a bearing of 2.4 radians. This keeps the same rocks loaded
+at the beginning of the shift now that new players start docked.
+
 A stock Mustang spends five trips mining in the normal procedural field.
 It returns to its home station when the hold fills or a pirate demands cargo
 in chat, then sells, repairs, and refuels. The ship, field, wallet, and
@@ -571,7 +575,9 @@ Start the game server on port 3001 and reuse the standard Vite proxy.
 Defaults are 15 seconds of warmup and 30 seconds of measurement, controlled by
 `--warmup` and `--seconds`. Setup defaults to ten minutes; use
 `--prepare-timeout N` to allow longer searches. Ships wait with neutral
-controls when ready, then start the measured workload together.
+controls when ready, then start the measured workload together. All clients
+start docked and launch through the normal queue during preparation. Weapon
+clients shop before joining the queue.
 
 Spread cruises through 1800-unit corridors checked from real snapshots. Captures
 allow up to 35 seconds; use `--repetitions N` for longer sampling.

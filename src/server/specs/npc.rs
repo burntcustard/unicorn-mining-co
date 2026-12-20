@@ -20,7 +20,7 @@ pub struct NpcMovement {
 pub struct Miner {
     #[serde(default)]
     pub enabled: bool,
-    pub name: String,
+    pub names: Vec<String>,
     pub ship: String,
     pub operating_radius: f64,
     pub threat_radius: f64,
@@ -29,6 +29,13 @@ pub struct Miner {
     pub launch_interval_max: f64,
     #[serde(default)]
     pub item_filter: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MinerDialog {
+    pub stolen: Vec<String>,
+    pub blocked_exit: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -128,6 +135,7 @@ pub struct PirateDialog {
     pub successful_haul: Vec<String>,
     pub countdown: Vec<String>,
     pub countdown_end: Vec<String>,
+    pub intercept: Vec<String>,
     pub attack: Vec<String>,
     pub taunt: Vec<String>,
     pub surrender: Vec<String>,
