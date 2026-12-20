@@ -411,6 +411,7 @@
     pointer-events: none;
   }
 
+  /* For now, we accept that the tooltip itself can't be hovered or dismissed with Escape. */
   abbr[aria-label] {
     position: relative;
     text-decoration: underline;

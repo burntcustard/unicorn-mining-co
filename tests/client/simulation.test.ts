@@ -923,7 +923,8 @@ for (const rotation of [-2, 0, 0.7]) {
     );
 
     addPlayer(launchWorld, { playerNumber: 7, shipId: ship.id });
-    const inputs = new Map([[7, { ...emptyPlayerInput(), thrust: 1 }]]);
+    const input = { ...emptyPlayerInput(), thrust: 1 };
+    const inputs = new Map([[7, input]]);
 
     const flyThroughBay = () => {
       const events = updateWorld({ world: launchWorld, inputs });
@@ -944,6 +945,9 @@ for (const rotation of [-2, 0, 0.7]) {
       `enter ${station.name} bay at ${angle}`,
     );
 
+    // Hold a turn from the launch command through the first visible tick.
+    input.turn = 1;
+
     updateWorld({
       world: launchWorld,
       inputs: new Map([
@@ -954,7 +958,7 @@ for (const rotation of [-2, 0, 0.7]) {
             changes: [
               {
                 offset: 1 / 60,
-                input: { ...emptyPlayerInput(), launch: true },
+                input: { ...input, launch: true },
               },
             ],
           },
@@ -969,10 +973,23 @@ for (const rotation of [-2, 0, 0.7]) {
     assert(Math.cos(ship.rotation - direction) > 0.99);
 
     assert(ship.insideHangar());
+    assert.equal(ship.turn, 0);
     assert.equal(ship.hitbox().length, 0);
 
     for (let tick = 0; tick < 150; tick++) {
+      const hidden = ship.insideHangar();
+
       flyThroughBay();
+
+      if (hidden) {
+        assert.equal(ship.turn, 0);
+        assert.equal(ship.spin, 0);
+      } else if (input.turn) {
+        assert(ship.launching > 0);
+        assert.equal(ship.turn, input.turn);
+        assert(ship.spin > 0);
+        input.turn = 0;
+      }
 
       const inside =
         Vec.distance(ship.position, station.position) + 20 < station.bayBack;

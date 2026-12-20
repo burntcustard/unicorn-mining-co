@@ -186,6 +186,9 @@ export const createMapIndicators = ({
     ctx.translate(dir.x * edge, dir.y * edge);
     arrow(offset, color);
     ctx.restore();
+
+    // Pointer coordinates are in canvas pixels, outside the scaled context.
+    return Vec.scale(dir, edge * displayScale, dir);
   };
 
   const pilot = () => {

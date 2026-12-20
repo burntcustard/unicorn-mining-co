@@ -211,6 +211,33 @@ assert.equal(
 
 assert.deepEqual(targetShapes, [6], 'the targeted pilot gets violet corners');
 
+// At maximum zoom the arrow is inside the rim even when its station is not.
+const station = { ...markers[3], position: Vec.create(-7000, 2000) };
+const distant = { ...station, id: 33, position: Vec.create(-40000, 2000) };
+
+const zoomed = {
+  ...options,
+  range: mapRange / 4,
+  displayScale: 2,
+  pointer: Vec.create(-282, 0),
+};
+
+assert.equal(
+  renderSectorMap({ ...zoomed, mapMarkers: [station, distant] }),
+  station,
+  'a suppressed station arrow cannot take the click from a visible one',
+);
+assert.equal(
+  renderSectorMap({ ...zoomed, mapMarkers: [distant] }),
+  undefined,
+  'a suppressed arrow leaves the rim empty',
+);
+assert.equal(
+  renderSectorMap({ ...zoomed, mapMarkers: [distant], target: distant }),
+  distant,
+  'targeting a distant station makes its arrow visible and selectable',
+);
+
 for (const marker of markers) {
   const pointed = renderSectorMap({
     ...options,
@@ -282,11 +309,12 @@ const nextPortal = {
 for (const x of [1000, 7000, 41000]) {
   labels.length = labelColors.length = orangeShapes.length = 0;
 
-  renderSectorMap({
+  const pointed = renderSectorMap({
     ...options,
     mapCenter: Vec.create(x, 2000),
     mapMarkers: [nextPortal],
     nextPortal,
+    pointer: Vec.create(290, 0),
   });
 
   const waypoint = labelColors.indexOf(colors.orange[2]);
@@ -294,9 +322,11 @@ for (const x of [1000, 7000, 41000]) {
   if (x === 41000) {
     assert.deepEqual(orangeShapes, [6]);
     assert.equal(waypoint, -1);
+    assert.equal(pointed, undefined);
   } else {
     assert.deepEqual(orangeShapes, [3]);
     assert.equal(labels[waypoint], '40km');
+    assert.equal(pointed, nextPortal);
   }
 
   assert.equal(depth, 0);

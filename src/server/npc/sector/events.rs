@@ -37,8 +37,11 @@ impl SectorNpcs {
         {
             let now = access.tick() as f64 * catalog.simulation.simulation_step;
             for miner in miners {
-                if let Some(by) = miner.observe_mining_events(now, &access, events)
-                    && access.call_out(miner.ship_id, by, &catalog.miner_dialog.stolen)
+                let thieves = miner.observe_mining_events(now, &access, events);
+                if thieves
+                    .into_iter()
+                    .rev()
+                    .any(|by| access.call_out(miner.ship_id, by, &catalog.miner_dialog.stolen))
                 {
                     // A single pass can scoop up several pieces of the same seam.
                     miner.complain_after = now + 10.0;

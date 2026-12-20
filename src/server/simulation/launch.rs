@@ -108,8 +108,9 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn meridian_launch_enables_collisions_at_the_bay() {
+    fn meridian_launch_enables_steering_and_collisions_at_the_bay() {
         use crate::gameplay::collision_world::CollisionEntity;
+        use crate::protocol::Input;
 
         let mut world = World::new(25.0, Arc::new(Catalog::load().unwrap()));
         let mut station = Station::new(
@@ -140,9 +141,18 @@ mod tests {
         ship.with_colliders(|parts| assert!(parts.is_empty()));
 
         // The Mustang nose is 20 units forward, inside its 40-unit radius.
+        let steering = Input {
+            turn: -1.0,
+            ..Input::default()
+        };
         ship.craft.object.position.x = bay - 21.0;
+        ship.control(steering, &mut Vec::new());
+        assert_eq!(ship.forward, 1.0);
+        assert_eq!(ship.turn, 0.0);
         ship.with_colliders(|parts| assert!(parts.is_empty()));
         ship.craft.object.position.x = bay - 20.0;
+        ship.control(steering, &mut Vec::new());
+        assert_eq!(ship.turn, steering.turn);
         assert!(ship.craft.tracked_collision_source().is_some());
         ship.with_colliders(|parts| assert!(!parts.is_empty()));
     }

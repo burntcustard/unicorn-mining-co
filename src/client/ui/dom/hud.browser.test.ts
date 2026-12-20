@@ -244,6 +244,36 @@ test('retries missing map data and refreshes distant pilot targets once a second
   expect(onMapView).toHaveBeenCalledTimes(6);
 });
 
+const stationMarker = (position: Vec.Value) => ({
+  id: 87,
+  kind: 'station' as const,
+  position,
+  definitionId: 'corral-6',
+  radius: 0,
+  name: '',
+  color: '',
+});
+
+test('selects a station by clicking its arrow at maximum zoom', async () => {
+  const { ship, element, update, onMapTarget } = setup();
+  const station = stationMarker(Vec.add(ship.position, Vec.create(-8000)));
+
+  update({ mapMarkers: [station] });
+  const panel = element.querySelector('.hud-map');
+  const canvas = panel.querySelector('canvas');
+  const zoom = panel.querySelector<HTMLButtonElement>('[command="--zoom-in"]');
+
+  await userEvent.click(panel.querySelector('[command="--toggle"]'));
+  await userEvent.click(zoom);
+  await userEvent.click(zoom);
+
+  await userEvent.click(canvas, {
+    position: Vec.create(9, canvas.clientHeight / 2),
+  });
+
+  expect(onMapTarget).toHaveBeenCalledWith(station);
+});
+
 test('expands from the same HUD corner and redraws immediately on zoom and drag', async () => {
   const { element, update, onMapTarget } = setup();
 
@@ -297,15 +327,7 @@ test('expands from the same HUD corner and redraws immediately on zoom and drag'
   expect(panel.classList.contains('hud-map-dragging')).toBe(false);
   expect(onMapTarget).not.toHaveBeenCalled();
 
-  const station = {
-    id: 87,
-    kind: 'station' as const,
-    position: Vec.clone(view().mapCenter),
-    definitionId: 'corral-6',
-    radius: 0,
-    name: '',
-    color: '',
-  };
+  const station = stationMarker(Vec.clone(view().mapCenter));
 
   update({ mapMarkers: [station] });
   await userEvent.click(canvas);

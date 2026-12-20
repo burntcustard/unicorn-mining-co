@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::npc::shared::approach_pickup::{PickupRequirement, continuing_pickup_pass};
 use crate::npc::shared::docking::DockingGuide;
@@ -326,8 +327,8 @@ impl Controller {
         now: f64,
         environment: &impl MinerEnvironment,
         events: &[SimulationEvent],
-    ) -> Option<i64> {
-        let mut thief = None;
+    ) -> SmallVec<[i64; 2]> {
+        let mut thieves = SmallVec::new();
         for event in events {
             match *event {
                 SimulationEvent::DrillDamage {
@@ -427,7 +428,7 @@ impl Controller {
                                 )
                             }))
                     {
-                        thief = Some(by);
+                        thieves.push(by);
                     }
                     if self.pickup_split.is_some_and(|split| split.item == item_id) {
                         self.pickup_split = None;
@@ -447,7 +448,7 @@ impl Controller {
                 _ => {}
             }
         }
-        thief
+        thieves
     }
 
     #[cfg(all(feature = "benchmark-fixtures", feature = "test-fixtures"))]

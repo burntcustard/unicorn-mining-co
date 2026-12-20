@@ -665,8 +665,7 @@ export class Craft extends GameObject {
     for (const station of stations) {
       if (!station.bayBack) continue;
 
-      // Launch points along the bay axis. A wide ship's radius can reach
-      // the pad well before its nose does.
+      // Steering stays locked along the bay axis until the nose reaches the pad.
       const gap = station.bayBack - Vec.distance(position, station.position);
 
       if (gap > 0) {

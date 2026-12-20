@@ -68,6 +68,56 @@ fn miner_protests_once_per_pass_only_for_its_own_ore() {
 }
 
 #[test]
+fn miner_protests_to_a_player_even_when_an_npc_collects_the_next_piece() {
+    let mut fixture = Fixture::new(Arc::new(Catalog::load().unwrap()));
+    let home = fixture.regions.nearest_station(Vector::ZERO).unwrap();
+    let player = fixture.new_player(home.position + Vector::new(700.0, 0.0));
+    let mut npcs = dispatch_miner(&mut fixture, home.position);
+    let miner = npcs.miners[0].observer_id;
+    // NPCs have a player number in the simulation but no account on the roster.
+    let npc = fixture
+        .running
+        .world
+        .spawn_player_ship(fixture.next_observer_id, "mustang", Default::default())
+        .unwrap();
+    for ship in [player, npc] {
+        fixture
+            .ship_mut(ship)
+            .craft
+            .set_module_active("cargoHatch", true);
+    }
+    for (tick, connected, in_sector, complaints) in [
+        (0, false, true, 0),
+        (1, true, false, 0),
+        (2, true, true, 1),
+        (3, true, true, 0),
+    ] {
+        fixture.players[0].connected = connected;
+        fixture.players[0].in_sector = in_sector;
+        fixture.running.world.tick = tick;
+        let mut events = Vec::new();
+        for ship in [npc, player, npc] {
+            let world = &mut fixture.running.world;
+            let item_id = world.ids.entity();
+            add_mined_gold(world, item_id, ObjectProperties::default());
+            events.push(SimulationEvent::ItemMined {
+                asteroid_id: 99,
+                source_id: 99,
+                item_id,
+                by: miner,
+            });
+            fixture.running.collect(ship, item_id, &mut events);
+        }
+        npcs.after_tick(fixture.context(), &events);
+        let messages: Vec<_> = npcs.drain_messages().collect();
+        assert_eq!(messages.len(), complaints);
+        for message in messages {
+            assert!(message.text.contains(&fixture.players[0].display_name));
+        }
+    }
+}
+
+#[test]
 fn miner_sells_once_and_relaunches_the_same_ship_with_its_own_credits() {
     let catalog = Arc::new(Catalog::load().unwrap());
     let mut fixture = Fixture::new(Arc::clone(&catalog));

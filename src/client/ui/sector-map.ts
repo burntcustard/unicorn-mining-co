@@ -140,23 +140,24 @@ export const renderSectorMap = ({
     const pose = isShipMarker(marker) ? poses.get(marker.id) : undefined;
     const position = offset(pose?.position || contact.position);
 
-    if (
+    const atRim =
       (waypoint || targeted || marker.kind === 'station') &&
       Vec.lengthSquared(position) >
-        (298 + (waypoint ? 0 : 10 * displayScale)) ** 2
-    ) {
-      markers.direction({ offset: position, target: contact, targeted });
-      return;
-    }
+        (298 + (waypoint ? 0 : 10 * displayScale)) ** 2;
+    const point = atRim
+      ? markers.direction({ offset: position, target: contact, targeted })
+      : position;
 
-    if (pointer) {
-      const distance = Vec.distanceSquared(pointer, position);
+    if (pointer && point) {
+      const distance = Vec.distanceSquared(pointer, point);
 
       if (distance <= nearest) {
         nearest = distance;
         pointed = marker;
       }
     }
+
+    if (atRim) return;
 
     ctx.save();
     ctx.translate(position.x, position.y);

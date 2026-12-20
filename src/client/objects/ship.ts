@@ -834,6 +834,8 @@ export class Ship extends Craft {
   }
 
   fly(forward: number, turn: number) {
+    if (turn && this.insideHangar()) turn = 0;
+
     this.forward = forward;
     this.turn = turn;
 
